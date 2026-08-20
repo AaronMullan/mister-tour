@@ -1,0 +1,436 @@
+-- RLS test suite (M1a-05).
+--
+-- One test per population per table, asserting row counts, plus the write attempts that ought to
+-- be refused. Everything happens inside one transaction that ends in ROLLBACK, so the suite
+-- leaves nothing behind and is safe to run against the real project.
+--
+-- Run it with either of:
+--   psql "$SUPABASE_DB_URL" -f supabase/tests/rls.sql
+--   the Supabase MCP execute_sql tool, pasting this file whole
+--
+-- The last SELECT is the report: one row per assertion, failures sorted to the top. `ok` false
+-- anywhere means a policy is wrong. The suite counts only rows belonging to its own two throwaway
+-- organizations, so seeded data (M1a-08) cannot move the numbers.
+--
+-- POPULATIONS
+--   admin               a Person with tour_person.access = 'admin' on the fixture Tour
+--   crew                a Person with tour_person.access = 'member' on it
+--   stranger            a Person in the same organization who is not on the Tour at all
+--   outsider            a Person in a different organization — the multi-tenant boundary
+--   share_link          logged out, holding a live Share Link for Day 1
+--   share_link_expired  logged out, holding a Share Link whose expires_at has passed
+--   share_link_revoked  logged out, holding a Share Link with revoked_at set
+--   anon                logged out with no token at all
+--
+-- Two expectations are deliberate rather than accidental and worth reading twice. `stranger` sees
+-- the organization's Venues and Accommodations: those are places, they survive across Tours, and
+-- the point of keeping them is that the next tour benefits from the last one's notes. What
+-- stranger does not see is any Tour, Day, Event, booking or Travel. And `share_link` sees exactly
+-- one Day — not the Day after it, and not one booking or one Travel row on the Day it does see.
+
+begin;
+
+-- Fixtures -------------------------------------------------------------------------------------
+
+create temporary table _fx (k text primary key, v uuid) on commit drop;
+create temporary table _tok (k text primary key, v text) on commit drop;
+
+do $$
+declare
+  org_a uuid := gen_random_uuid();
+  org_b uuid := gen_random_uuid();
+  au_admin uuid := gen_random_uuid();
+  au_crew uuid := gen_random_uuid();
+  au_stranger uuid := gen_random_uuid();
+  au_outsider uuid := gen_random_uuid();
+  p_admin uuid; p_crew uuid; p_stranger uuid; p_outsider uuid;
+  v_act uuid; v_tour uuid; v_venue1 uuid; v_venue2 uuid; v_accom uuid;
+  v_day1 uuid; v_day2 uuid;
+  tok_valid text := 'test-token-valid-' || gen_random_uuid();
+  tok_expired text := 'test-token-expired-' || gen_random_uuid();
+  tok_revoked text := 'test-token-revoked-' || gen_random_uuid();
+begin
+  insert into _fx values ('org_a', org_a), ('org_b', org_b);
+
+  insert into auth.users (id, email) values
+    (au_admin,    'admin@example.test'),
+    (au_crew,     'crew@example.test'),
+    (au_stranger, 'stranger@example.test'),
+    (au_outsider, 'outsider@example.test');
+
+  insert into public.organization (id, name) values
+    (org_a, 'Fixture Org A'), (org_b, 'Fixture Org B');
+
+  insert into public.person (organization_id, auth_user_id, full_name)
+  values (org_a, au_admin, 'Fixture Admin') returning id into p_admin;
+  insert into public.person (organization_id, auth_user_id, full_name)
+  values (org_a, au_crew, 'Fixture Crew') returning id into p_crew;
+  insert into public.person (organization_id, auth_user_id, full_name)
+  values (org_a, au_stranger, 'Fixture Stranger') returning id into p_stranger;
+  insert into public.person (organization_id, auth_user_id, full_name)
+  values (org_b, au_outsider, 'Fixture Outsider') returning id into p_outsider;
+
+  insert into public.act (organization_id, name)
+  values (org_a, 'Fixture Act') returning id into v_act;
+
+  insert into public.tour (organization_id, act_id, name, starts_on, ends_on)
+  values (org_a, v_act, 'Fixture Tour', date '2026-08-31', date '2026-09-01')
+  returning id into v_tour;
+
+  insert into public.venue (organization_id, name, city)
+  values (org_a, 'Fixture Venue One', 'Portland') returning id into v_venue1;
+  insert into public.venue (organization_id, name, city)
+  values (org_a, 'Fixture Venue Two', 'Seattle') returning id into v_venue2;
+
+  insert into public.accommodation (organization_id, name, city)
+  values (org_a, 'Fixture Accommodation', 'Portland') returning id into v_accom;
+
+  insert into public.day (organization_id, tour_id, date, day_type, venue_id, city)
+  values (org_a, v_tour, date '2026-08-31', 'show', v_venue1, 'Portland')
+  returning id into v_day1;
+  insert into public.day (organization_id, tour_id, date, day_type, venue_id, city)
+  values (org_a, v_tour, date '2026-09-01', 'show', v_venue2, 'Seattle')
+  returning id into v_day2;
+
+  insert into public.event (organization_id, day_id, title, starts_at_local) values
+    (org_a, v_day1, 'Load-in',  time '14:00'),
+    (org_a, v_day1, 'Set time', time '21:00'),
+    (org_a, v_day2, 'Doors',    time '19:00');
+
+  insert into public.accommodation_booking
+    (organization_id, day_id, accommodation_id, visibility, confirmation_code) values
+    (org_a, v_day1, v_accom, 'tour',  'FIXTURE-TOUR'),
+    (org_a, v_day1, v_accom, 'staff', 'FIXTURE-STAFF');
+
+  insert into public.travel (organization_id, day_id, mode, visibility, reference) values
+    (org_a, v_day1, 'drive',  'tour',  'FIXTURE-VAN'),
+    (org_a, v_day1, 'flight', 'staff', 'FIXTURE-FLIGHT');
+
+  insert into public.tour_person (organization_id, tour_id, person_id, role, access) values
+    (org_a, v_tour, p_admin, 'tour manager', 'admin'),
+    (org_a, v_tour, p_crew,  'FOH',          'member');
+
+  insert into public.share_link (organization_id, day_id, token_hash, label, expires_at, revoked_at)
+  values
+    (org_a, v_day1, private.hash_share_token(tok_valid),   'live',    now() + interval '7 days', null),
+    (org_a, v_day1, private.hash_share_token(tok_expired), 'expired', now() - interval '1 day',  null),
+    (org_a, v_day1, private.hash_share_token(tok_revoked), 'revoked', now() + interval '7 days', now());
+
+  insert into _fx values
+    ('au_admin', au_admin), ('au_crew', au_crew),
+    ('au_stranger', au_stranger), ('au_outsider', au_outsider),
+    ('p_admin', p_admin), ('p_crew', p_crew),
+    ('act', v_act), ('tour', v_tour), ('day1', v_day1), ('day2', v_day2),
+    ('venue1', v_venue1), ('accom', v_accom);
+
+  insert into _tok values
+    ('valid', tok_valid), ('expired', tok_expired), ('revoked', tok_revoked);
+end;
+$$;
+
+-- Expected read counts ---------------------------------------------------------------------------
+
+create temporary table _expected (population text, subject text, expected bigint) on commit drop;
+
+insert into _expected (population, subject, expected) values
+  -- admin: everything on the Tour, staff visibility included
+  ('admin', 'organization', 1), ('admin', 'person', 2), ('admin', 'venue', 2),
+  ('admin', 'accommodation', 1), ('admin', 'act', 1), ('admin', 'tour', 1),
+  ('admin', 'day', 2), ('admin', 'event', 3), ('admin', 'accommodation_booking', 2),
+  ('admin', 'travel', 2), ('admin', 'tour_person', 2), ('admin', 'share_link', 3),
+
+  -- crew: the same Tour, minus the two records marked visibility = 'staff', minus the links
+  ('crew', 'organization', 1), ('crew', 'person', 2), ('crew', 'venue', 2),
+  ('crew', 'accommodation', 1), ('crew', 'act', 1), ('crew', 'tour', 1),
+  ('crew', 'day', 2), ('crew', 'event', 3), ('crew', 'accommodation_booking', 1),
+  ('crew', 'travel', 1), ('crew', 'tour_person', 2), ('crew', 'share_link', 0),
+
+  -- stranger: in the organization, so the place library; on no Tour, so no Tour
+  ('stranger', 'organization', 1), ('stranger', 'person', 1), ('stranger', 'venue', 2),
+  ('stranger', 'accommodation', 1), ('stranger', 'act', 1), ('stranger', 'tour', 0),
+  ('stranger', 'day', 0), ('stranger', 'event', 0), ('stranger', 'accommodation_booking', 0),
+  ('stranger', 'travel', 0), ('stranger', 'tour_person', 0), ('stranger', 'share_link', 0),
+
+  -- outsider: another organization entirely. Sees their own org row and themselves, nothing of A
+  ('outsider', 'organization', 1), ('outsider', 'person', 1), ('outsider', 'venue', 0),
+  ('outsider', 'accommodation', 0), ('outsider', 'act', 0), ('outsider', 'tour', 0),
+  ('outsider', 'day', 0), ('outsider', 'event', 0), ('outsider', 'accommodation_booking', 0),
+  ('outsider', 'travel', 0), ('outsider', 'tour_person', 0), ('outsider', 'share_link', 0),
+
+  -- share_link: one Day, its Events, its Venue, and the Tour and Act names for the header.
+  -- The zeroes on accommodation_booking and travel are ADR 0002's whole reason for existing.
+  ('share_link', 'organization', 0), ('share_link', 'person', 0), ('share_link', 'venue', 1),
+  ('share_link', 'accommodation', 0), ('share_link', 'act', 1), ('share_link', 'tour', 1),
+  ('share_link', 'day', 1), ('share_link', 'event', 2), ('share_link', 'accommodation_booking', 0),
+  ('share_link', 'travel', 0), ('share_link', 'tour_person', 0), ('share_link', 'share_link', 0);
+
+-- Expired, revoked and tokenless all see nothing anywhere.
+insert into _expected (population, subject, expected)
+select p, s, 0
+from unnest(array['share_link_expired', 'share_link_revoked', 'anon']) p
+cross join unnest(array[
+  'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
+  'accommodation_booking', 'travel', 'tour_person', 'share_link'
+]) s;
+
+-- Measure --------------------------------------------------------------------------------------
+
+create temporary table _actual (population text, subject text, actual bigint, note text)
+  on commit drop;
+
+do $$
+declare
+  orgs uuid[] := array[(select v from _fx where k = 'org_a'), (select v from _fx where k = 'org_b')];
+  tables text[] := array[
+    'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
+    'accommodation_booking', 'travel', 'tour_person', 'share_link'
+  ];
+  pops text[] := array[
+    'admin', 'crew', 'stranger', 'outsider',
+    'share_link', 'share_link_expired', 'share_link_revoked', 'anon'
+  ];
+  pop text;
+  tbl text;
+  col text;
+  db_role text;
+  claims text;
+  headers text;
+  n bigint;
+  note text;
+  collected jsonb;
+begin
+  foreach pop in array pops loop
+    -- Identity for this population. Set as postgres, before dropping into the restricted role.
+    execute 'set local role none';
+
+    db_role := case when pop like 'share_link%' or pop = 'anon' then 'anon' else 'authenticated' end;
+
+    claims := case pop
+      when 'admin'    then json_build_object('sub', (select v from _fx where k = 'au_admin'),    'role', 'authenticated')::text
+      when 'crew'     then json_build_object('sub', (select v from _fx where k = 'au_crew'),     'role', 'authenticated')::text
+      when 'stranger' then json_build_object('sub', (select v from _fx where k = 'au_stranger'), 'role', 'authenticated')::text
+      when 'outsider' then json_build_object('sub', (select v from _fx where k = 'au_outsider'), 'role', 'authenticated')::text
+      else '' end;
+
+    -- Exactly the shape PostgREST puts in request.headers, so the suite exercises the real path.
+    headers := case pop
+      when 'share_link'         then json_build_object('x-share-token', (select v from _tok where k = 'valid'))::text
+      when 'share_link_expired' then json_build_object('x-share-token', (select v from _tok where k = 'expired'))::text
+      when 'share_link_revoked' then json_build_object('x-share-token', (select v from _tok where k = 'revoked'))::text
+      else '' end;
+
+    perform set_config('request.jwt.claims', claims, true);
+    perform set_config('request.headers', headers, true);
+    execute format('set local role %I', db_role);
+
+    collected := '[]'::jsonb;
+    foreach tbl in array tables loop
+      col := case when tbl = 'organization' then 'id' else 'organization_id' end;
+      begin
+        execute format('select count(*) from public.%I t where t.%I = any($1)', tbl, col)
+          into n using orgs;
+        note := 'read';
+      exception when insufficient_privilege then
+        -- No grant at all is a stronger no than an empty result. Record it as zero and say why.
+        n := 0;
+        note := 'no grant';
+      end;
+      collected := collected || jsonb_build_object('subject', tbl, 'actual', n, 'note', note);
+    end loop;
+
+    execute 'set local role none';
+    insert into _actual (population, subject, actual, note)
+    select pop, e ->> 'subject', (e ->> 'actual')::bigint, e ->> 'note'
+    from jsonb_array_elements(collected) e;
+  end loop;
+
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.headers', '', true);
+end;
+$$;
+
+-- Write attempts, and the two other things worth pinning down -------------------------------------
+
+create temporary table _writes (subject text, expected text, actual text) on commit drop;
+
+do $$
+declare
+  day1 uuid := (select v from _fx where k = 'day1');
+  org_a uuid := (select v from _fx where k = 'org_a');
+  tour uuid := (select v from _fx where k = 'tour');
+  p_stranger uuid;
+  minted_token text;
+  affected int;
+  outcome text;
+  n bigint;
+begin
+  select id into p_stranger from public.person
+   where organization_id = org_a and full_name = 'Fixture Stranger';
+
+  -- Crew cannot write ---------------------------------------------------------------------------
+  execute 'set local role none';
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_crew'), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+
+  begin
+    insert into public.event (organization_id, day_id, title) values (org_a, day1, 'Crew tried this');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew inserts an Event', 'refused', outcome);
+
+  set local role authenticated;
+  update public.day set notes = 'crew tried this' where id = day1;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew updates a Day', '0 rows', affected || ' rows');
+
+  set local role authenticated;
+  delete from public.event where day_id = day1;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew deletes Events', '0 rows', affected || ' rows');
+
+  -- A member cannot reach a staff record even to change its visibility.
+  set local role authenticated;
+  update public.travel set visibility = 'tour' where day_id = day1 and visibility = 'staff';
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew unhides a staff Travel', '0 rows', affected || ' rows');
+
+  -- Crew cannot mint a Share Link.
+  set local role authenticated;
+  begin
+    perform public.create_share_link(day1, 'crew tried this');
+    outcome := 'minted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew mints a Share Link', 'refused', outcome);
+
+  -- The private schema is not reachable by a signed-in caller, only by the policies.
+  set local role authenticated;
+  begin
+    perform private.current_person_id();
+    outcome := 'callable';
+  exception when others then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew calls a private helper', 'refused', outcome);
+
+  -- Stranger cannot add themselves to the Tour ---------------------------------------------------
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_stranger'), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin
+    insert into public.tour_person (organization_id, tour_id, person_id, access)
+    values (org_a, tour, p_stranger, 'admin');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('stranger joins the Tour', 'refused', outcome);
+
+  -- Anon cannot write at all ---------------------------------------------------------------------
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.headers',
+    json_build_object('x-share-token', (select v from _tok where k = 'valid'))::text, true);
+  set local role anon;
+  begin
+    insert into public.event (organization_id, day_id, title) values (org_a, day1, 'Anon tried this');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('share link holder inserts an Event', 'refused', outcome);
+
+  -- Admin can write, and can mint a link that then works -------------------------------------------
+  perform set_config('request.headers', '', true);
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_admin'), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+
+  begin
+    insert into public.event (organization_id, day_id, title) values (org_a, day1, 'Admin added this');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin inserts an Event', 'inserted', outcome);
+
+  set local role authenticated;
+  select share_token into minted_token from public.create_share_link(day1, 'minted by the suite');
+  execute 'set local role none';
+  insert into _writes values (
+    'admin mints a Share Link',
+    'minted',
+    case when minted_token is null then 'no token' else 'minted' end
+  );
+
+  -- ...and the minted token opens exactly the one Day.
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.headers', json_build_object('x-share-token', minted_token)::text, true);
+  set local role anon;
+  select count(*) into n from public.day d where d.organization_id = org_a;
+  execute 'set local role none';
+  insert into _writes values ('minted token opens Days', '1 rows', n || ' rows');
+
+  -- A wrong token opens nothing, so the lookup is not doing something odd with nulls.
+  perform set_config('request.headers',
+    json_build_object('x-share-token', 'definitely-not-a-real-token')::text, true);
+  set local role anon;
+  select count(*) into n from public.day d where d.organization_id = org_a;
+  execute 'set local role none';
+  insert into _writes values ('wrong token opens Days', '0 rows', n || ' rows');
+
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.headers', '', true);
+end;
+$$;
+
+-- Report -----------------------------------------------------------------------------------------
+
+-- Failures, then a summary line per kind. A clean run is two SUMMARY rows and nothing else —
+-- an empty result would be indistinguishable from a suite that never ran, which is why the
+-- summary is here rather than a bare `where not ok`.
+
+with r as (
+  select
+    'read'::text                             as kind,
+    e.population,
+    e.subject,
+    e.expected::text                         as expected,
+    coalesce(a.actual::text, 'NOT MEASURED') as actual,
+    coalesce(a.note, '')                     as note,
+    a.actual is not distinct from e.expected as ok
+  from _expected e
+  left join _actual a
+    on a.population = e.population and a.subject = e.subject
+
+  union all
+
+  select 'write', 'mixed', w.subject, w.expected, w.actual, '', w.actual = w.expected
+  from _writes w
+)
+select kind, population, subject, expected, actual, note, ok
+from r
+where not ok
+
+union all
+
+select
+  'SUMMARY',
+  kind,
+  count(*) filter (where ok)::text || ' passed',
+  count(*) filter (where not ok)::text || ' failed',
+  count(*)::text || ' asserted',
+  '',
+  count(*) filter (where not ok) = 0
+from r
+group by kind
+
+order by 1, 2, 3;
+
+rollback;

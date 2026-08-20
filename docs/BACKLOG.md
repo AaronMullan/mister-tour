@@ -25,22 +25,44 @@ Status: `[ ]` open · `[~]` in progress · `[x]` done
 Nothing here has a screen. Finish it before building UI so the read side has something real
 underneath it.
 
-- [ ] **M1a-01** RLS helper functions in `private` — resolve the signed-in identity to a Person,
+- [x] **M1a-01** RLS helper functions in `private` — resolve the signed-in identity to a Person,
       test Tour membership, test Tour admin. `security definer`, `search_path = ''`, execute
       revoked from `anon`/`authenticated`.
-- [ ] **M1a-02** RLS policies for the touring tables — Act, Tour, Day, Event, Venue,
+      Execute could not be revoked: Postgres checks function EXECUTE against the querying role
+      when it evaluates a policy, so revoking it breaks every policy rather than closing
+      anything. Unreachability comes from the schema instead — `private` grants no USAGE to
+      either role and is not an exposed PostgREST schema. Reasoning is in the migration header.
+- [x] **M1a-02** RLS policies for the touring tables — Act, Tour, Day, Event, Venue,
       Accommodation. Read for anyone on the Tour, write for Tour admins.
-- [ ] **M1a-03** RLS policies for the sensitive tables — Travel and Accommodation booking,
+      Also covers Organization, Person and tour membership, which the read side needs and which
+      would otherwise be unreachable. Grants narrowed at the same time: Supabase's defaults left
+      `anon` fully granted on every table with RLS as the only lock.
+- [x] **M1a-03** RLS policies for the sensitive tables — Travel and Accommodation booking,
       honouring `visibility = 'staff'`. This is the one that matters; see ADR 0002.
-- [ ] **M1a-04** Share Link identity — mint a scoped token for one Day, and the policies that
+      `staff` resolves to Tour admins — `tour_person.access` is the only access level the schema
+      has. If it was ever meant to be "the working crew but not the artist", that is a third
+      access level and an ADR change, not a policy change.
+- [x] **M1a-04** Share Link identity — mint a scoped token for one Day, and the policies that
       let a logged-out holder read that Day and nothing else.
-- [ ] **M1a-05** RLS test suite — one test per population (admin, crew, share link, stranger)
+      The token travels as an `x-share-token` request header, which PostgREST exposes to SQL, and
+      is stored only as a SHA-256 hash. A scoped JWT was the alternative and lost: it cannot be
+      revoked, so honouring `revoked_at` would need the same table lookup anyway.
+- [x] **M1a-05** RLS test suite — one test per population (admin, crew, share link, stranger)
       per table, asserting row counts. Depends on M1a-01…04.
+      `supabase/tests/rls.sql` — 96 read assertions across eight populations, plus twelve write
+      attempts. All passing; verified against a deliberately wrong expectation so a green run
+      means something.
 - [ ] **M1a-06** Generated TypeScript types, checked in, plus the regenerate script.
 - [ ] **M1a-07** Supabase clients — server and browser — and `.env.example`. Confirm anon key
       reads honour RLS.
 - [ ] **M1a-08** Seed the real tour: Marisol Vance, Coast Road Solo 2026, all 8 days
       31 Aug – 7 Sep with day types, venues and cities. Real data, not fixtures.
+      Must be written by the service role: nobody is an admin of an organization with no Tours,
+      so the first Tour and its first `tour_person` row cannot be inserted through RLS.
+- [ ] **M1a-09** Organization-consistency constraints. RLS says who may write a row, not whether
+      the row is well-formed: a Tour admin can currently insert a Day carrying a different
+      `organization_id` than its Tour. Same for Event, Travel, booking and tour membership.
+      Triggers or composite foreign keys, one migration.
 
 ## M1b — Look and feel
 
