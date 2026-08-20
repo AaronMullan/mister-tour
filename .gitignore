@@ -15,3 +15,6 @@ npm-debug.log*
 yarn-error.log*
 .turbo/
 coverage/
+
+# Generated design bundle — regenerate from design/*.dc.html
+design/mister-tour-screens.html

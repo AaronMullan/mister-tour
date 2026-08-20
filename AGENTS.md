@@ -7,3 +7,61 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+# Mister Tour
+
+A simplified tour-management app for live music. Chat-first data entry — paste an email or drop
+an image and an AI proposes structured changes you approve — plus a filtered read-only view so
+crew, the artist and outside parties see what they should.
+
+Single-tenant for now. Every table carries `organization_id` so multi-tenancy is a migration
+rather than a rewrite.
+
+## Start here
+
+Read these three before doing anything, in this order:
+
+1. **[CONTEXT.md](./CONTEXT.md)** — the glossary. Use these words; the `_Avoid_` lines are
+   deliberate. Say Accommodation, not Hotel; Person, not User.
+2. **[docs/adr](./docs/adr)** — five decisions that were real trade-offs. If a task looks
+   wrong, change the ADR first, not the task.
+3. **[docs/BACKLOG.md](./docs/BACKLOG.md)** — tasks with stable IDs (`M1a-01`). Update the
+   status boxes as you go.
+
+The decisions in the ADRs are settled. Don't relitigate them mid-task — flag the concern and
+carry on, or propose changing the ADR explicitly.
+
+## Environment
+
+| | |
+|---|---|
+| Supabase project | `mister-tour` · ref `thwzxmqplxcwqtveupxu` · us-west-1 |
+| Supabase org | `AaronMullan's Org` · `woundhxeghvziqdyqnqo` |
+| GitHub | `AaronMullan/mister-tour`, private |
+| Design canvas | (private design canvas, not published) |
+| Issue tracker | None, deliberately. `docs/BACKLOG.md` is it. |
+| Vercel | Not yet linked. CLI not installed (`npm i -g vercel`). |
+
+Migrations live in `supabase/migrations/` and are applied through the Supabase MCP tools.
+
+## Design
+
+Six approved screens are checked in as `design/*.dc.html` — read them for exact values rather
+than inventing any. `design/mister-tour-screens.html` is a generated bundle, not a source file;
+regenerate it rather than editing it.
+
+Palette roles, which are a system and not a mood:
+
+- **Blue** `#7fa3c0` — structure, navigation, selection
+- **Green** `#7f9c5a` — confirmed, saved, staff-only
+- **Orange** `#f26a1b` — three uses only: set time, van call, primary action
+- Ground `#101519`, panel `#182027`, ink `#e6e9e4`, dim `#8fa0aa`, rule `#2c3a45`
+- Day types — show orange, travel blue, off green, press `#4f8f8a`, rehearsal `#c79a3c`
+
+Type: Barlow Condensed for panel labels (uppercase, wide tracking), Archivo for body,
+IBM Plex Mono for every time and reference code so digits stay tabular.
+
+## The tour in the seed data
+
+Marisol Vance, Coast Road Solo 2026, 31 Aug – 7 Sep. Real dates, real venues — this is the
+tour the app gets dogfooded on, so keep it accurate.
