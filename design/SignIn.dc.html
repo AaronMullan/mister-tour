@@ -1,0 +1,81 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Archivo:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+  <style>
+    body { margin: 0; font-family: Archivo, "Helvetica Neue", sans-serif; }
+    a { color: #7fa3c0; text-decoration: none; }
+    a:hover { color: #a3c2d9; }
+  </style>
+</helmet>
+
+<div style="width: 1280px; height: 800px; background: #101519; color: #e6e9e4; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));">
+
+  <div style="background: #151d24; border-right: 1px solid #2c3a45; padding: 64px 56px; display: flex; flex-direction: column; justify-content: space-between;">
+
+    <div style="font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 18px; letter-spacing: 0.28em; color: #7fa3c0;">MISTER TOUR</div>
+
+    <div style="display: flex; flex-direction: column; gap: 28px;">
+      <div style="font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 62px; line-height: 0.94; text-wrap: balance;">EVERY DAY OF<br>THE TOUR, IN<br>ONE PLACE.</div>
+
+      <div style="display: flex; flex-direction: column; gap: 10px; padding: 22px 24px; background: #182027; border: 1px solid #2c3a45;">
+        <div style="display: flex; gap: 8px;">
+          <div style="width: 46px; height: 26px; background: #f26a1b;"></div>
+          <div style="width: 46px; height: 26px; background: #7fa3c0;"></div>
+          <div style="width: 46px; height: 26px; background: #7f9c5a;"></div>
+          <div style="width: 46px; height: 26px; background: #4f8f8a;"></div>
+          <div style="width: 46px; height: 26px; background: #c79a3c;"></div>
+        </div>
+        <div style="display: flex; gap: 8px;">
+          <div style="font-family: 'Barlow Condensed', sans-serif; font-size: 11px; letter-spacing: 0.14em; color: #8fa0aa; width: 46px;">SHOW</div>
+          <div style="font-family: 'Barlow Condensed', sans-serif; font-size: 11px; letter-spacing: 0.14em; color: #8fa0aa; width: 46px;">TRAVEL</div>
+          <div style="font-family: 'Barlow Condensed', sans-serif; font-size: 11px; letter-spacing: 0.14em; color: #8fa0aa; width: 46px;">OFF</div>
+          <div style="font-family: 'Barlow Condensed', sans-serif; font-size: 11px; letter-spacing: 0.14em; color: #8fa0aa; width: 46px;">PRESS</div>
+          <div style="font-family: 'Barlow Condensed', sans-serif; font-size: 11px; letter-spacing: 0.14em; color: #8fa0aa; width: 46px;">REHRS</div>
+        </div>
+      </div>
+    </div>
+
+    <div style="font-size: 14px; color: #8fa0aa; max-width: 380px; text-wrap: pretty;">Day sheets, schedules, venues and hotels for the whole touring party — readable in a venue with no signal.</div>
+
+  </div>
+
+  <div style="padding: 64px 88px; display: flex; flex-direction: column; justify-content: center; gap: 32px;">
+
+    <div style="display: flex; flex-direction: column; gap: 10px;">
+      <div style="font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 34px; letter-spacing: 0.04em;">SIGN IN</div>
+      <div style="font-size: 15px; color: #8fa0aa; text-wrap: pretty;">We'll email you a link. No password to forget at 2am.</div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 10px;">
+      <div style="font-family: 'Barlow Condensed', sans-serif; font-size: 13px; letter-spacing: 0.2em; color: #8fa0aa;">EMAIL</div>
+      <div style="display: flex; align-items: center; height: 52px; padding: 0 16px; background: #182027; border: 1px solid #7fa3c0;">
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 16px; color: #e6e9e4;">rae@coastroadsolo.example</div>
+        <div style="width: 2px; height: 20px; background: #7fa3c0; margin-left: 2px;"></div>
+      </div>
+    </div>
+
+    <div style="display: flex; align-items: center; justify-content: center; height: 52px; background: #f26a1b; color: #101519; font-family: 'Barlow Condensed', sans-serif; font-weight: 700; font-size: 17px; letter-spacing: 0.2em;">SEND LINK</div>
+
+    <div style="display: flex; align-items: flex-start; gap: 10px; padding-top: 12px; border-top: 1px solid #1f2932;">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#7fa3c0" stroke-width="2" stroke-linecap="square" style="flex-shrink: 0; margin-top: 2px;"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v6M12 7.5v.5"></path></svg>
+      <div style="font-size: 14px; color: #8fa0aa; text-wrap: pretty;">Access is granted by your tour manager. If your address isn't on a tour yet, the link won't sign you in.</div>
+    </div>
+
+  </div>
+
+</div>
+</x-dc>
+<script data-dc-script data-props='{}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

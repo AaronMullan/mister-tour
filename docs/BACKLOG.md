@@ -1,0 +1,112 @@
+# Backlog
+
+Tasks are sized to one sitting. IDs are stable — say "do M1-06" and it means this.
+
+Decisions behind these live in [CONTEXT.md](../CONTEXT.md) and [docs/adr](./adr). Nothing here
+re-argues a decision; if a task seems wrong, the ADR is the thing to change first.
+
+Status: `[ ]` open · `[~]` in progress · `[x]` done
+
+---
+
+## M0 — Foundations `done`
+
+- [x] **M0-01** Domain glossary and five ADRs
+- [x] **M0-02** Git repo, private GitHub remote
+- [x] **M0-03** Next.js 16 scaffold (TypeScript, Tailwind, App Router)
+- [x] **M0-04** Supabase project `mister-tour` (us-west-1)
+- [x] **M0-05** Core schema migration — 12 tables, RLS enabled, no policies yet
+- [x] **M0-06** Design canvas approved — six screens, blue/green/orange
+
+---
+
+## M1a — Data layer
+
+Nothing here has a screen. Finish it before building UI so the read side has something real
+underneath it.
+
+- [ ] **M1a-01** RLS helper functions in `private` — resolve the signed-in identity to a Person,
+      test Tour membership, test Tour admin. `security definer`, `search_path = ''`, execute
+      revoked from `anon`/`authenticated`.
+- [ ] **M1a-02** RLS policies for the touring tables — Act, Tour, Day, Event, Venue,
+      Accommodation. Read for anyone on the Tour, write for Tour admins.
+- [ ] **M1a-03** RLS policies for the sensitive tables — Travel and Accommodation booking,
+      honouring `visibility = 'staff'`. This is the one that matters; see ADR 0002.
+- [ ] **M1a-04** Share Link identity — mint a scoped token for one Day, and the policies that
+      let a logged-out holder read that Day and nothing else.
+- [ ] **M1a-05** RLS test suite — one test per population (admin, crew, share link, stranger)
+      per table, asserting row counts. Depends on M1a-01…04.
+- [ ] **M1a-06** Generated TypeScript types, checked in, plus the regenerate script.
+- [ ] **M1a-07** Supabase clients — server and browser — and `.env.example`. Confirm anon key
+      reads honour RLS.
+- [ ] **M1a-08** Seed the real tour: Marisol Vance, Coast Road Solo 2026, all 8 days
+      31 Aug – 7 Sep with day types, venues and cities. Real data, not fixtures.
+
+## M1b — Look and feel
+
+- [ ] **M1b-01** Design tokens into `globals.css` — the blue/green/orange palette, day-type
+      colours, and the type ramp. Lift exact values from `design/*.dc.html`.
+- [ ] **M1b-02** Fonts — Barlow Condensed, Archivo, IBM Plex Mono via `next/font`.
+- [ ] **M1b-03** Base primitives — section rule, day-type chip, mono time, panel button.
+
+## M1c — Screens
+
+- [ ] **M1c-01** Auth: magic-link sign-in page and callback.
+- [ ] **M1c-02** Account claim — first sign-in links the auth account to an existing Person by
+      invite, never by email match. See ADR 0005.
+- [ ] **M1c-03** Tour view — day list with legs, day types, today marker, unresolved chips.
+- [ ] **M1c-04** Day Sheet — the deliverable. Schedule with `+1` handling, venue, hotel,
+      travel, notes. Per-viewer filtered by RLS.
+- [ ] **M1c-05** Copy as text — plain-text day sheet on the clipboard, formatted to survive
+      being pasted into WhatsApp.
+- [ ] **M1c-06** Print stylesheet for the Day Sheet — PDF via the browser, no render service.
+- [ ] **M1c-07** Day editor — day type, schedule rows, venue and accommodation links,
+      visibility toggle, inline edit.
+- [ ] **M1c-08** Share Link — admin creates and revokes; logged-out view renders one Day.
+- [ ] **M1c-09** Changed-since-last-viewed highlighting on the Day Sheet.
+
+## M1d — Ship
+
+- [ ] **M1d-01** Service worker caching the current Tour's Days for offline reading.
+- [ ] **M1d-02** PWA manifest and icons — installable on a phone home screen.
+- [ ] **M1d-03** Deploy to Vercel, env vars, production domain.
+- [ ] **M1d-04** Dogfood pass — walk the real tour on a phone and write down what's wrong.
+
+---
+
+## M2 — Chat ingestion
+
+Do not start before M1a-08 and M1c-04. Extraction is graded against real existing records;
+testing it against an empty database flatters it badly (ADR 0003).
+
+- [ ] **M2-01** `source` and `changeset` tables, plus `source_id` provenance columns on every
+      extractable table. One migration.
+- [ ] **M2-02** Private storage bucket for Sources, signed access, admin-only, per-Source delete.
+- [ ] **M2-03** Grounding context builder — the Tour's Days, Venues, Accommodations and People,
+      shaped for the prompt.
+- [ ] **M2-04** Extraction call via AI Gateway — one call, union of proposed operations,
+      referencing existing records by id.
+- [ ] **M2-05** Changeset review UI — per-item approve/reject, entity resolution choice,
+      before/after on edits.
+- [ ] **M2-06** Apply approved items transactionally, writing provenance.
+- [ ] **M2-07** Paste text as a Source.
+- [ ] **M2-08** Drop an image as a Source — vision extraction.
+- [ ] **M2-09** Drop a PDF as a Source.
+- [ ] **M2-10** Extraction eval set — a dozen real emails with expected output, so changes to
+      the prompt are measurable rather than vibes.
+
+---
+
+## Deliberately not doing
+
+Recorded so they don't get re-proposed. Guest lists, set lists, accounting and settlement,
+tasks, advance templates, tour books, in-app messaging, push notifications, `.ics` import,
+structured passport/visa/medical fields, and local-first offline editing (ADR 0004).
+
+## Parked
+
+- **Email-in** — a forwarding address per Tour so an advance never needs the app opened. The
+  highest-leverage feature in the product; deliberately after M2 because it drags in inbound
+  mail infrastructure.
+- **Read-side chat** — "where are we sleeping Thursday?". Cheap once M2's tool layer exists,
+  but it must respect visibility before it ships.

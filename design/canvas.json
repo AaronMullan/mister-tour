@@ -1,0 +1,27 @@
+{
+  "artboards": [
+    { "file": "Main.dc.html", "x": 0, "y": 0, "w": 390, "h": 1180, "title": "Day Sheet — crew" },
+    { "file": "ShareLink.dc.html", "x": 470, "y": 0, "w": 390, "h": 800, "title": "Share Link — promoter" },
+    { "file": "TourView.dc.html", "x": 940, "y": 0, "w": 390, "h": 940, "title": "Tour view" },
+    { "file": "SignIn.dc.html", "x": 1420, "y": 0, "w": 1280, "h": 800, "title": "Sign in" },
+    { "file": "DayEditor.dc.html", "x": 2780, "y": 0, "w": 1280, "h": 900, "title": "Day editor" },
+    { "file": "Changeset.dc.html", "x": 4140, "y": 0, "w": 1280, "h": 960, "title": "Chat + changeset review" }
+  ],
+  "annotations": [
+    {
+      "id": "visibility-pair",
+      "x": 0,
+      "y": -170,
+      "w": 860,
+      "text": "These two are the same Day — Wed 2 Sep, Big Sur.\n\nLeft is what crew see. Right is what a promoter opens from a share link: the hotel block and confirmation code are absent rather than redacted, and the tour manager's number replaces the venue production contact."
+    },
+    {
+      "id": "color-roles",
+      "x": 1420,
+      "y": -170,
+      "w": 520,
+      "text": "Blue carries structure, navigation and selection. Green means confirmed, saved or staff-only.\n\nOrange is reserved for three things only: set time, van call, and the primary action."
+    }
+  ],
+  "launch": { "view": "canvas" }
+}
