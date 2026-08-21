@@ -1,0 +1,243 @@
+import type { DayType } from "@/lib/supabase/types";
+
+/**
+ * What the Tour view makes of a list of Days (M1c-03).
+ *
+ * Everything here is a pure function of rows that have already come back through RLS. There is no
+ * filtering in this file and there must never be — which Day a reader may see is settled by the
+ * policies, per query (docs/adr/0002). This only decides how the rows they were given read.
+ */
+
+/**
+ * The columns the Tour view asks for, kept beside the type they produce so the two cannot drift
+ * apart without the typecheck saying so.
+ *
+ * `venue` embeds by table name rather than by column: `day_venue_id_fkey` is composite as of
+ * M1a-09 — `(venue_id, organization_id)` — and PostgREST names that relationship after the table.
+ */
+export const TOUR_DAY_COLUMNS = "id, date, day_type, leg, city, timezone, venue(name, city)";
+
+export type TourDay = {
+  id: string;
+  date: string;
+  day_type: DayType;
+  leg: string | null;
+  city: string | null;
+  timezone: string;
+  venue: { name: string; city: string | null } | null;
+};
+
+/**
+ * A leg is a free label used only for grouping, so it groups *runs* rather than values.
+ *
+ * A tour that goes west coast, then Canada, then west coast again has two west-coast legs and
+ * should say so twice, in date order, rather than collecting six days under one heading and
+ * putting them out of sequence. Grouping consecutive runs is what makes that fall out for free.
+ *
+ * Days with no leg are their own group with a null label, and the caller renders no heading for
+ * one. That is not a placeholder: the seeded tour has no legs at all — the real routing has none,
+ * and M1a-08 refused to invent any because a fabricated record poisons the grounding context M2 is
+ * graded against (docs/adr/0003). So the ordinary case today is one unlabelled group, which is
+ * exactly the flat list `design/TourView.dc.html` draws.
+ */
+export type LegGroup = { leg: string | null; days: TourDay[] };
+
+export function groupByLeg(days: TourDay[]): LegGroup[] {
+  const groups: LegGroup[] = [];
+
+  for (const day of days) {
+    // Trimmed, and the trimmed value is what the group is keyed on as well as what the heading
+    // says. `leg` is free text somebody types twice; " Bay Area" and "Bay Area " are one leg.
+    const leg = present(day.leg);
+    const current = groups.at(-1);
+
+    if (current && current.leg === leg) {
+      current.days.push(day);
+    } else {
+      groups.push({ leg, days: [day] });
+    }
+  }
+
+  return groups;
+}
+
+/**
+ * Free text, trimmed, and empty is the same as absent.
+ *
+ * `city`, `leg` and a Venue's `name` are all `text` with nothing constraining their length, so an
+ * empty string is a value the database will happily hold — and `??` does not catch one. Left
+ * un-normalised, a Day whose city somebody cleared to `''` renders a row with no title at all and
+ * an amber chip beside the blank, which is the worst of both answers.
+ */
+function present(value: string | null | undefined): string | null {
+  return value?.trim() || null;
+}
+
+/** The Venue this Day names, if it names one. */
+export function venueOf(day: TourDay): string | null {
+  return present(day.venue?.name);
+}
+
+/** The place a Day names: its Venue if it has one, otherwise its city. */
+export function placeOf(day: TourDay): string | null {
+  return venueOf(day) ?? present(day.city) ?? present(day.venue?.city);
+}
+
+/**
+ * The city under a venue name, or nothing when the title already is the city.
+ *
+ * `day.city` first and the Venue's city as the fallback, because a Day's own city is what a human
+ * typed for that date and the Venue's is what the room's record says. They agree today and the
+ * Day is the more specific of the two.
+ */
+export function placeDetailOf(day: TourDay): string | null {
+  const venue = venueOf(day);
+
+  if (!venue) {
+    return null;
+  }
+
+  const detail = present(day.city) ?? present(day.venue?.city);
+  return detail && detail !== venue ? detail : null;
+}
+
+/**
+ * What a Day is called when it names no place.
+ *
+ * The artboard writes "Day off" here, and the same shape covers the other four. `Record<DayType, …>`
+ * rather than a lookup with a fallback, so adding a sixth day type in a migration fails the
+ * typecheck here until somebody has decided what it says.
+ */
+const PLACELESS_TITLE: Record<DayType, string> = {
+  show: "Show",
+  travel: "Travel",
+  off: "Day off",
+  press: "Press",
+  rehearsal: "Rehearsal",
+};
+
+export function titleOf(day: TourDay): string {
+  return placeOf(day) ?? PLACELESS_TITLE[day.day_type];
+}
+
+/**
+ * The amber chip: this Day is missing something its own type says it needs.
+ *
+ * The chip is derived from the record rather than read out of `day.notes`, and that is a decision
+ * worth stating. The artboard's chips say "LAX OR BURBANK?" and "SJC OR SFO?", which are the tour
+ * manager's own words — and in the seed those words are inside prose: "Travel in. Airport not
+ * decided — LAX or Burbank. Rental vehicle to arrange." Turning that sentence into that chip means
+ * a heuristic over free text, which fails the first time somebody writes a note differently, and
+ * fails silently, and there is no field in the schema for a short label to live in instead. So the
+ * chip asks a structural question the row can actually answer, and the sentence stays a note, which
+ * is where `design/Main.dc.html` renders it, on the Day Sheet (M1c-04).
+ *
+ * Which question depends on the day type, and it has to. A show needs a *Venue* — a show Day
+ * carrying `city = 'Portland'` and no `venue_id` is a routing hold, the most ordinary unresolved
+ * thing on a tour, and asking only "does this Day name anywhere" would let it render identically
+ * to a confirmed booking. A travel Day needs a *destination*, and a city is one; it has no Venue to
+ * be missing. So the predicate is whatever makes the label true, per type, rather than one test
+ * with five labels hung off it.
+ *
+ * On the seeded tour that produces a chip on exactly the two Days the artboard draws one on, which
+ * is the point: both travel Days have no city because both ends of the routing are still open, and
+ * all five show Days have their Venue.
+ *
+ * An off Day is the one type that needs nowhere. Where the party sleeps on a day off is an
+ * Accommodation booking, and an unbooked one is not a hole in the Day.
+ */
+const UNRESOLVED: Record<DayType, { label: string; needs: "venue" | "place" } | null> = {
+  show: { label: "Venue?", needs: "venue" },
+  travel: { label: "Destination?", needs: "place" },
+  off: null,
+  press: { label: "Venue?", needs: "venue" },
+  rehearsal: { label: "Venue?", needs: "venue" },
+};
+
+export function unresolvedLabel(day: TourDay): string | null {
+  const question = UNRESOLVED[day.day_type];
+
+  if (!question) {
+    return null;
+  }
+
+  const answered = question.needs === "venue" ? venueOf(day) : placeOf(day);
+  return answered ? null : question.label;
+}
+
+/**
+ * The Tour to open on, out of the ones this reader can see.
+ *
+ * RLS has already cut the list to the Tours they are on, so this is a handful of rows and the
+ * choice is about which one they meant rather than about scale.
+ *
+ * **`tour` carries dates and no zone, so "today" is a window rather than a date.** This started out
+ * comparing against UTC's date on the grounds that a Tour boundary a few hours out picks the same
+ * Tour either way. It does not. Take a Pacific tour ending 7 Sep and another starting 1 Oct: at
+ * 18:00 PDT on the 7th — doors on the final show — UTC is already the 8th, so the first Tour is not
+ * running by that test, the second is the next to start, and the tour manager opens the app during
+ * load-out and gets the October routing with tonight nowhere on the screen. Seventeen hours of it.
+ *
+ * So the caller passes the two ends of today across the whole planet — its date at UTC-12 and at
+ * UTC+14 — and a Tour is running if it overlaps that window at all. Which is the honest answer for
+ * a record that does not say where it is: it is still today's Tour as long as it is today's Tour
+ * anywhere. The Days inside it each carry a real zone and decide the today marker properly.
+ *
+ * The order after that: the next Tour to start, because a tour manager looking at the app in the
+ * week before a run wants the run. Then a Tour with no dates at all, which is what a Tour looks
+ * like before its routing lands — behind an upcoming run rather than in front of one, because a
+ * dated Tour ten days out is a firmer thing than a draft. Then the last one to *end*, so somebody
+ * whose touring is behind them lands on the tour they just came off. That last one is computed
+ * rather than taken from the end of the list: the list is ordered by `starts_on`, so a short tour
+ * that started later can end nine months before a long one that started earlier.
+ */
+type Dated = { starts_on: string | null; ends_on: string | null };
+
+export function chooseCurrentTour<T extends Dated>(
+  tours: T[],
+  today: { earliest: string; latest: string },
+): T | null {
+  const dated = (tour: Dated) => tour.starts_on !== null || tour.ends_on !== null;
+
+  const running = tours.find(
+    (tour) =>
+      dated(tour) &&
+      (tour.starts_on === null || tour.starts_on <= today.latest) &&
+      (tour.ends_on === null || tour.ends_on >= today.earliest),
+  );
+
+  if (running) {
+    return running;
+  }
+
+  // Callers pass the list ordered by `starts_on` ascending, so the first future Tour is the next.
+  const upcoming = tours.find((tour) => tour.starts_on !== null && tour.starts_on > today.latest);
+
+  if (upcoming) {
+    return upcoming;
+  }
+
+  const undated = tours.find((tour) => !dated(tour));
+
+  if (undated) {
+    return undated;
+  }
+
+  // Everything left is finished. The most recent is the one that ended last, and a Tour with a
+  // start and no end is dated by the only end it has.
+  return (
+    tours.reduce<T | null>((latest, tour) => {
+      const ended = tour.ends_on ?? tour.starts_on;
+      const bestSoFar = latest === null ? null : (latest.ends_on ?? latest.starts_on);
+      return ended !== null && (bestSoFar === null || ended > bestSoFar) ? tour : latest;
+    }, null) ?? null
+  );
+}
+
+/** `8 days · 5 shows` — the mono line beside the dates. Silent about shows when there are none. */
+export function tourCountsLabel(days: TourDay[]): string {
+  const shows = days.filter((day) => day.day_type === "show").length;
+  const dayCount = `${days.length} ${days.length === 1 ? "day" : "days"}`;
+
+  return shows === 0 ? dayCount : `${dayCount} · ${shows} ${shows === 1 ? "show" : "shows"}`;
+}

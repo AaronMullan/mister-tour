@@ -8,12 +8,20 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { signOut } from "../actions";
 
 /**
- * Signed in, and not on a Tour (M1c-01).
+ * Signed in, and nobody we know (M1c-01).
  *
  * This screen exists because docs/adr/0005 makes it a real state rather than an edge case. An
  * authentication account and a Person are two different things: the first is proof of an inbox,
  * the second is a human an admin put on a tour. Signing in establishes the first and says nothing
  * about the second.
+ *
+ * What it asks is precisely "does this account resolve to a Person", and as of M1c-03 the copy
+ * says that rather than talking about tours. The two are not the same question and the difference
+ * is not academic: an invite links an account to a Person and writes no `tour_person` row, so a
+ * claimed Person who is on no Tour resolves fine here and is sent to `/`. That case is answered by
+ * the Tour view, which is the only place that can answer it every time rather than once — see the
+ * note at the top of `src/app/page.tsx`. This page owns the other half: an account nobody has
+ * invited, whose fix is an invite link and not a word with a tour manager about the routing.
  *
  * Without this page that account would land on the app and find every screen empty — RLS answers
  * a caller it cannot resolve to a Person with zero rows, everywhere (M1a-01), which is the right
@@ -27,7 +35,7 @@ import { signOut } from "../actions";
  */
 
 export const metadata: Metadata = {
-  title: "Not on a tour · Mister Tour",
+  title: "Not invited yet · Mister Tour",
 };
 
 export default async function NoAccessPage() {
@@ -51,7 +59,7 @@ export default async function NoAccessPage() {
   return (
     <>
       <div className="flex flex-col gap-2.5">
-        <h2 className="font-label text-34 tracking-4 font-bold uppercase">Not on a tour yet</h2>
+        <h2 className="font-label text-34 tracking-4 font-bold uppercase">Not invited yet</h2>
         <p className="text-dim text-15 text-pretty">
           {email ? (
             <>
@@ -60,13 +68,14 @@ export default async function NoAccessPage() {
           ) : (
             <>You&rsquo;re signed in.</>
           )}{" "}
-          That address isn&rsquo;t on a tour, so there is nothing here to read yet.
+          Nobody has invited you yet, so there is nothing here to read.
         </p>
       </div>
 
       <p className="text-dim text-14 text-pretty">
-        Ask your tour manager to add you. Once they have, reload this page and the tour will be
-        here.
+        Ask your tour manager for an invite. It arrives as a link, and opening that link is what
+        connects this account to you — an email address can&rsquo;t, because a venue&rsquo;s one
+        address belongs to everybody who works there.
       </p>
 
       <form action={signOut}>

@@ -61,6 +61,16 @@
   --color-day-rehearsal: #c79a3c;
 
   /*
+   * Amber again, and not a sixth day type. Two artboards spend this colour on the same job — the
+   * Tour view's unresolved chip and the Changeset's "Pick one before this can be approved" — so it
+   * is a role, "a human still has to decide this", that happens to be the colour rehearsal wears.
+   * Declared as a reference for the same reason the day types above are, and pointing at
+   * `day-rehearsal` rather than the other way round because the day types are the closed set that
+   * was here first.
+   */
+  --color-unresolved: var(--color-day-rehearsal);
+
+  /*
    * The type ramp. Names are the pixel size at the browser's default root, values are rem so the
    * whole scale — type and Tailwind's rem-based spacing together — moves with a reader's font
    * size instead of pinning a day sheet at 15px for someone who cannot read 15px.

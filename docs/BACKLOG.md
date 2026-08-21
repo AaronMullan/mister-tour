@@ -203,17 +203,89 @@ underneath it.
       and both are fixed on that branch, where its own review found them independently. Three
       deferred, to M1c-03, M1c-07 and M1c-08; the third of those, `PanelButton`'s `h-13`/`h-touch`
       collision, turned out to be M1c-01's new code rather than M1b's and was fixed there instead.
-- [ ] **M1c-03** Tour view — day list with legs, day types, today marker, unresolved chips.
-      One thing to settle here, from M1c-02's review. `/auth/no-access` is gated on "does this
-      account resolve to a Person", but its copy — and everyone's expectation — is "are you on a
-      tour". Those differ: an invite links an account to a Person and writes no `tour_person` row,
-      and `person_select_colleague` lets anyone read their own row, so a claimed Person on no Tour
-      resolves fine and is sent to `/`. Harmless while `/` is the M1b specimen; the moment this
-      screen lands, that reader gets the unexplained empty page `/auth/no-access` exists to
-      prevent. Either the gate learns to ask about Tour membership, or this screen answers the
-      empty case itself.
+- [x] **M1c-03** Tour view — day list with legs, day types, today marker, unresolved chips.
+      Replaces the M1b specimen at `/`. Read entirely through RLS: the Tours a reader can see are
+      the Tours they are on, and the empty answer to that query is a screen rather than a failure.
+      **The `/auth/no-access` gap is closed by this screen, not by the gate.** The gate fires once,
+      on the callback, and Tour membership changes after it — somebody added on Tuesday would still
+      be bounced on Wednesday. Checking it per request means a query per navigation in the one place
+      the Next.js docs say authorization does not belong. And RLS answers it for free on a query
+      this page already makes: zero Tours _is_ the answer. So `/auth/no-access` keeps asking whether
+      the account resolves to a Person — and its copy now says that, and points at the invite link
+      that fixes it, rather than talking about tours — and the Tour view answers its own empty case
+      every time it is opened.
+      Four things the one-line entry above did not say, and what each was decided as.
+      **Legs render conditionally; the seed is unchanged.** The routing has no legs and M1a-08 would
+      not invent any (ADR 0003), and `design/TourView.dc.html` draws no leg heading either — so
+      conditional rendering is what makes the code match the approved screen rather than a fallback
+      for missing data. Verified by typing two legs into the local database and reading them back.
+      Consecutive runs, not values, so a tour that returns to a region says so twice in date order.
+      A tour that is only half legged up gets a bare rule where the heading would be, because
+      without one the unlabelled days sit flush under the last leg and read as part of it.
+      **The today marker is answered per Day, against the zone that Day carries** — a show in Big
+      Sur is still tonight's show at 01:00 in a hotel two zones away, which is ADR 0001's argument
+      about Events applied to the Day. Seen by shifting the seeded dates locally so a show landed on
+      today, and the zone half checked directly: at 05:30 UTC on 3 Sep the Los Angeles Day is still
+      the 2nd. An unusable `day.timezone` falls back to UTC rather than throwing, because `Intl`
+      rejects a name Postgres accepted and a typo should not take the tour list down.
+      **The unresolved chip is derived from the record, not parsed out of `notes`.** The artboard's
+      "LAX OR BURBANK?" is the tour manager's own words, and in the seed those words are inside
+      prose; turning that sentence into that chip is a heuristic over free text that fails silently
+      the first time somebody writes a note differently, and there is no field for a short label to
+      live in instead. So the chip asks what the row can answer — this Day names nowhere — and says
+      which field is missing. On the real tour that puts a chip on exactly the two Days the artboard
+      draws one on. The note stays a note, which is where `design/Main.dc.html` renders it (M1c-04).
+      **Names come from the data, values from the artboard**, so it is Sterling Theatre and Lantern
+      Theatre. The artboard is stale on both and PR #11 exists to have corrected them.
+      Three rows differ from the artboard and all three are the same reason — it shows information
+      the schema has no field for. The today row's "set 21:00" is an Event and needs a rule for
+      which Event is the set time, recorded against M1c-04 below. The two travel rows' titles are
+      that day's note.
+      One residual, stated rather than left to be found: an account that resolves to no Person also
+      reads zero Tours, so if it returns to `/` on a session it already has — rather than through
+      the callback, the only thing that routes to `/auth/no-access` — it gets this screen's message
+      instead of that page's. Both are true and only the more specific advice is lost. Not fixed by
+      redirecting, because `/auth/no-access` already redirects back here once a Person resolves and
+      the opposite edge would bounce somebody between two pages when the database flaps.
+      Also here: a fifth primitive, `UnresolvedChip`, and `--color-unresolved` naming the amber that
+      `design/Changeset.dc.html` spends on the same job. The rows do not link anywhere yet; their
+      destination is the Day Sheet.
+      Reviewed adversarially by a fresh-context agent before merge, which is the process (AGENTS.md).
+      Fourteen findings; eleven fixed here, one recorded below, one rejected, one answered in a
+      comment. Every one was reproduced before it was believed, and every one that was fixed was
+      re-run after. Worth naming the two that were not caught by writing the code carefully.
+      The Tour picker compared against UTC's date while the Day rows compared against their own
+      zones, so on a Pacific tour at 18:00 on the final show — UTC already the next day — the tour
+      had "ended" and the app opened on the next one, with tonight nowhere on the screen. Up to
+      seventeen hours of it, invisible on a seed with one Tour because the past-tour fallback
+      rescued it by accident. `tour` carries dates and no zone, so today is now the window it is
+      across the planet — UTC-12 to UTC+14 — and a Tour is current as long as it is current
+      anywhere. The same finding turned up two more in that function: an undated draft beat a run
+      starting in ten days, and "the most recently finished" was really the latest-_starting_,
+      because the list is ordered by `starts_on`.
+      And `placeOf` used `??` where the callers used truthiness, so a `city` cleared to `''` — free
+      text with nothing constraining it — rendered a row with no title at all _and_ an amber chip
+      beside the blank. `groupByLeg` guarded the identical hazard one function away.
+      The chip's predicate changed as well, and for the better: it asked "does this Day name
+      anywhere" while the label promised "Venue?", so a show Day holding a city with no `venue_id` —
+      a routing hold, the most ordinary unresolved thing on a tour — rendered identically to a
+      confirmed booking. The question is per day type now, so the label is true.
+      Rejected: the `Intl` formatter cache is an unbounded module-level Map keyed on `day.timezone`.
+      Only Tour admins can write that column, the keys are a handful of IANA names, and caching the
+      UTC fallback under a bad key is what makes the fallback cheap.
+      **Not addressed, and nothing owns it yet: there is no way to reach a second Tour.** RLS allows
+      a Person on two concurrent Tours and `chooseCurrentTour` collapses them to one with no
+      affordance for the others. Left alone deliberately — single-tenant, one seeded Tour, and no
+      artboard for a switcher, so building one would be inventing a screen. It becomes a task the
+      first time a second Tour exists.
 - [ ] **M1c-04** Day Sheet — the deliverable. Schedule with `+1` handling, venue, hotel,
       travel, notes. Per-viewer filtered by RLS.
+      Owns **which Event is the set time**, from M1c-03. `event` has a `title` and no type column,
+      so "the set" is a rule somebody has to write down — this screen needs it for the orange band
+      and the Tour view needs it for the `set 21:00` its artboard puts on today's row, which is the
+      one thing that screen could not build. Whatever is settled here, the Tour view reads.
+      Also owns **linking the Tour view's rows to a Day**. They are inert today because this route
+      does not exist.
 - [ ] **M1c-05** Copy as text — plain-text day sheet on the clipboard, formatted to survive
       being pasted into WhatsApp.
 - [ ] **M1c-06** Print stylesheet for the Day Sheet — PDF via the browser, no render service.

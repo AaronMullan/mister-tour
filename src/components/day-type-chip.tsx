@@ -16,6 +16,18 @@ const DAY_TYPE_CLASSES: Record<DayType, { solid: string; inline: string }> = {
   rehearsal: { solid: "bg-day-rehearsal", inline: "text-day-rehearsal" },
 };
 
+/**
+ * The day's colour as a fill, for the things that are not chips — the 4px bar down the left of a
+ * Tour view row (M1c-03).
+ *
+ * Reads the same table rather than restating it, which is the whole reason that table is typed as
+ * a `Record<DayType, …>`: two lists of five colours in two files is exactly the drift M1a-10 spent
+ * a migration deleting from the other end.
+ */
+export function dayTypeFillClass(dayType: DayType) {
+  return DAY_TYPE_CLASSES[dayType].solid;
+}
+
 type DayTypeChipProps = {
   dayType: DayType;
   /**

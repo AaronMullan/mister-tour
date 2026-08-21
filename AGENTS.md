@@ -106,7 +106,9 @@ it is commented, and two of its decisions will surprise you:
 The namespaces: surfaces `ground` `stripe` `card` `panel` `selected`, tinted bands `band-set`
 `band-confirmed`, rules `rule` `rule-soft`, ink `ink` `ink-soft` `dim` `faint` `ink-set`, roles
 `blue` `blue-bright` `green` `orange`, and `day-show` `day-travel` `day-off` `day-press`
-`day-rehearsal`. Type is `text-11` … `text-62`, tracking is `tracking-4` … `tracking-28` in
+`day-rehearsal`. `unresolved` is a sixth role added in M1c-03 — the amber two artboards spend on
+"a human still has to decide this" — and it references `day-rehearsal` rather than repeating its
+hex. Type is `text-11` … `text-62`, tracking is `tracking-4` … `tracking-28` in
 hundredths of an em, and the faces are `font-label` `font-body` `font-mono`. Two named spacing
 steps: `px-gutter` (18px, the phone gutter on every artboard) and `h-touch` (44px, what every
 row and control is built to).
@@ -116,12 +118,40 @@ Not `@theme inline`, which is what create-next-app leaves behind: `inline` never
 so Preflight resolves `--default-font-family` against a variable that does not exist and the
 whole document falls back to the system stack. That failure is visible only in the built CSS.
 
-Primitives live in `src/components/` — `SectionRule`, `DayTypeChip`, `MonoTime`, `PanelButton`.
+Primitives live in `src/components/` — `SectionRule`, `DayTypeChip`, `MonoTime`, `PanelButton`,
+`UnresolvedChip`.
 `cn` in `src/lib/cn.ts` joins class names and nothing else; there is no `tailwind-merge`, so a
 `className` that conflicts with a base class resolves by stylesheet order and is a coin toss. If
 a primitive needs to vary, add a prop rather than overriding it from outside.
 
-`src/app/page.tsx` is a specimen of the tokens and primitives, standing in until M1c-03.
+`src/app/page.tsx` is the Tour view — see below.
+
+## Reading the tour
+
+`/` is the Tour view (M1c-03) and the app's front door. Two queries, both through
+`createServerSupabaseClient`, both answered by the policies — there is no filtering written there
+and none to forget (ADR 0002). The Tours a reader can see are the Tours they are on, so **zero
+Tours is an answer and not a failure**, and the screen says so rather than rendering an empty list.
+
+That is also where the `/auth/no-access` gap landed. That page asks whether an account resolves to
+a Person; being on a Tour is a different question, and only a screen can ask it every time rather
+than once at the callback. Its copy now says what it asks, and points at the invite that fixes it.
+
+Three things about it are decisions rather than details, and all three are written out at length
+where they live:
+
+- **Legs render only where there is a leg** (`src/lib/tour/day-list.ts`). The real routing has
+  none, the artboard draws none, and inventing some in the seed would poison M2's grounding
+  context. Consecutive runs, not values.
+- **Today is per Day, in that Day's zone** (`src/lib/tour/dates.ts`). Everything else in that file
+  is a calendar date held in UTC on purpose: `new Date("2026-08-31")` formatted in Los Angeles is
+  the 30th, which would start the tour a day early for the person running it.
+- **The unresolved chip is derived, not parsed.** A Day that names no place gets a chip saying
+  which field is missing. The artboard's chip text lives inside `day.notes` as prose and there is
+  no field for a short label, so the note stays a note and the chip asks what the row can answer.
+
+The rows do not link anywhere yet; the Day Sheet is M1c-04, which also has to settle which Event
+is the set time before either screen can show one.
 
 ## Signing in
 

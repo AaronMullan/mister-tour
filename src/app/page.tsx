@@ -1,162 +1,341 @@
-import { DayTypeChip } from "@/components/day-type-chip";
-import { MonoTime } from "@/components/mono-time";
+import type { PostgrestError } from "@supabase/supabase-js";
+import { Fragment } from "react";
+
 import { PanelButton } from "@/components/panel-button";
 import { SectionRule } from "@/components/section-rule";
-import { DAY_TYPES } from "@/lib/supabase/types";
+import { cn } from "@/lib/cn";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { calendarDateIn, dateRangeLabel, todayEverywhere } from "@/lib/tour/dates";
+import type { TourDay } from "@/lib/tour/day-list";
+import {
+  TOUR_DAY_COLUMNS,
+  chooseCurrentTour,
+  groupByLeg,
+  tourCountsLabel,
+} from "@/lib/tour/day-list";
+
+import { signOut } from "./auth/actions";
+import { DayRow } from "./day-row";
+import { TourHeader, TourNav } from "./tour-chrome";
 
 /**
- * A specimen of M1b: the tokens, the three faces and the four primitives on one page.
+ * The Tour view (M1c-03) — the day list, and the app's front door.
  *
- * This is here so the look and feel can be looked at, and because leaving the create-next-app
- * splash behind would leave a page painted in a palette this milestone deleted. M1c-03 replaces
- * it with the Tour view.
+ * Read entirely through RLS. `createServerSupabaseClient` reaches Postgres as `authenticated`
+ * carrying the session's JWT, the policies resolve it to a Person and answer with the Tours that
+ * Person is on and the Days inside them (docs/adr/0002). There is no `tour_id` filter written here
+ * beyond the one that says which of *your* tours to show, no visibility check, and no service-role
+ * path — a reader who is on no Tour gets an empty array rather than a forbidden error, which is
+ * why the empty case below is a screen and not a failure.
+ *
+ * Which is the other thing this task had to settle. `/auth/no-access` is gated on "does this
+ * account resolve to a Person", and its copy read as though it were gated on "are you on a tour".
+ * They are different questions: an invite links an account to a Person and writes no `tour_person`
+ * row, so a claimed Person on no Tour resolves fine and is sent here. That was harmless while this
+ * page was the M1b specimen and stops being harmless the moment it is a day list.
+ *
+ * The gap is closed here rather than by teaching the gate to ask about Tour membership, for three
+ * reasons. The gate fires once, on the callback, and Tour membership changes afterwards — somebody
+ * added to the tour on Tuesday would still be bounced on Wednesday, and somebody whose tour is
+ * archived would not be. Checking it on every request instead means a query per navigation, in the
+ * one place the Next.js docs say authorization does not belong. And RLS already answers it, for
+ * free, on a query this page was making anyway: zero Tours *is* the answer. So `/auth/no-access`
+ * keeps asking the question it was built to ask — and its copy now says so — and this screen
+ * answers its own empty case, every time it is opened.
+ *
+ * One consequence, stated rather than left to be found. An account that resolves to no Person at
+ * all also reads zero Tours, so if it comes back to `/` on a session it already has — rather than
+ * through the callback, which is the only thing that routes to `/auth/no-access` — it gets this
+ * screen's message instead of that page's. The message is true for both ("nobody has put you on a
+ * tour, ask your tour manager") and only the more specific advice is lost, so this does not
+ * redirect there to fix it: `/auth/no-access` already redirects back here the moment a Person
+ * resolves, and adding the opposite edge would make a database that fails intermittently bounce
+ * somebody between two pages rather than show them one.
  */
 
-const SURFACES = [
-  { name: "ground", className: "bg-ground" },
-  { name: "stripe", className: "bg-stripe" },
-  { name: "card", className: "bg-card" },
-  { name: "panel", className: "bg-panel" },
-  { name: "selected", className: "bg-selected" },
-  { name: "band-set", className: "bg-band-set" },
-  { name: "band-confirmed", className: "bg-band-confirmed" },
-];
+export default async function TourPage() {
+  const supabase = await createServerSupabaseClient();
 
-const ROLES = [
-  { name: "blue", className: "bg-blue" },
-  { name: "green", className: "bg-green" },
-  { name: "orange", className: "bg-orange" },
-];
+  const { data: tours, error: toursError } = await supabase
+    .from("tour")
+    .select("id, name, starts_on, ends_on, act(name)")
+    .is("archived_at", null)
+    // `chooseCurrentTour` reads this order — the first future Tour is the next one to start.
+    .order("starts_on", { ascending: true, nullsFirst: false })
+    .order("id");
 
-const INKS = [
-  { name: "ink", className: "text-ink" },
-  { name: "ink-soft", className: "text-ink-soft" },
-  { name: "dim", className: "text-dim" },
-  { name: "faint", className: "text-faint" },
-];
+  if (toursError) {
+    return <Message title="Could not load the tour">{loadFailure("tour", toursError)}</Message>;
+  }
 
-const RAMP = [
-  { name: "62", className: "text-62" },
-  { name: "46", className: "text-46" },
-  { name: "34", className: "text-34" },
-  { name: "22", className: "text-22" },
-  { name: "15", className: "text-15" },
-  { name: "11", className: "text-11" },
-];
+  /*
+   * Today for choosing between Tours, as the window it is across the planet rather than one date.
+   * `tour` carries dates and no zone, and the Tour a reader is standing in the middle of must not
+   * stop being current because UTC has ticked over — see `chooseCurrentTour`. The today *marker* is
+   * a different question and is answered per Day, against the zone that Day carries.
+   */
+  const now = new Date();
+  const tour = chooseCurrentTour(tours, todayEverywhere(now));
 
-export default function Home() {
+  if (!tour) {
+    return (
+      <Message title="Not on a tour yet" action={<SignOutButton />}>
+        <p className="text-dim text-15 text-pretty">
+          You&rsquo;re signed in, and nobody has put you on a tour yet — so there is nothing here to
+          read.
+        </p>
+        <p className="text-dim text-14 text-pretty">
+          Ask your tour manager to add you. Once they have, reload this page and the tour will be
+          here.
+        </p>
+      </Message>
+    );
+  }
+
+  const { data: days, error: daysError } = await supabase
+    .from("day")
+    .select(TOUR_DAY_COLUMNS)
+    .eq("tour_id", tour.id)
+    .order("date");
+
+  if (daysError) {
+    return <Message title="Could not load the tour">{loadFailure("days", daysError)}</Message>;
+  }
+
+  /*
+   * Both ends of a Tour are nullable, and a run whose last date is not booked yet is an ordinary
+   * thing rather than bad data. Each end falls back to the Days there actually are, separately —
+   * a Tour with a start and no end still knows when its last Day is.
+   */
+  const range = dateRangeLabel(
+    tour.starts_on ?? days.at(0)?.date ?? null,
+    tour.ends_on ?? days.at(-1)?.date ?? null,
+  );
+
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
-      <header className="border-rule bg-panel px-gutter flex items-center justify-between border-b py-3.5">
-        <span className="font-label text-blue text-13 tracking-22 font-bold uppercase">
-          Mister Tour
+    <Screen>
+      <TourHeader />
+
+      <div className="bg-panel border-blue px-gutter border-b-2 pt-4.5 pb-4">
+        <h1 className="font-label text-30 leading-none font-bold uppercase">{tour.name}</h1>
+        {/* No count on an empty Tour: "0 days" directly above "No days on this tour yet" is the
+            same sentence twice, once as data and once as prose. */}
+        <TourFacts
+          act={tour.act?.name ?? null}
+          range={range}
+          counts={days.length === 0 ? null : tourCountsLabel(days)}
+        />
+      </div>
+
+      {days.length === 0 ? (
+        <p className="text-dim px-gutter text-15 py-8 text-pretty">
+          No days on this tour yet. They turn up here as soon as the routing is in.
+        </p>
+      ) : (
+        <DayList days={days} now={now} />
+      )}
+
+      <TourNav />
+    </Screen>
+  );
+}
+
+/**
+ * The Days, in legs.
+ *
+ * A leg is a free grouping label and most tours have none — the seeded one does not, because the
+ * real routing does not and M1a-08 would not invent any (docs/adr/0003). So the heading renders
+ * only where there is a leg to render, which leaves the flat list of eight rows the artboard
+ * draws, and grows headings the day a leg is typed in rather than the day the seed is faked.
+ *
+ * Each leg is a `<section>` named by its heading and holding its own list, because that is what a
+ * heading over a group of rows means — and because the heading is a `SectionRule`, which is a
+ * `div`. Marked up as one it is loose text in reading order and invisible to heading navigation,
+ * so it carries `role="heading"` and names the section: a screen reader gets "West Coast, heading
+ * level 2" and then a list that belongs to it, rather than two unnamed lists in a row.
+ *
+ * A tour that is only half legged up gets a bare rule where the heading would be. Without it the
+ * unlabelled days sit flush under the last leg's heading and read as part of it, which is worse
+ * than saying nothing — and there is nothing true to call them. A rule is a picture, though, so the
+ * list is labelled as well; otherwise the reader who cannot see it gets exactly the silent
+ * inheritance the rule exists to prevent. Only after a leg, and only on a tour that has one: a rule
+ * above the first row would just repeat the blue border the tour panel already draws.
+ */
+function DayList({ days, now }: { days: TourDay[]; now: Date }) {
+  const groups = groupByLeg(days);
+  const hasLegs = groups.some((group) => group.leg !== null);
+
+  /*
+   * At most one row is today, and it is picked here rather than per row. Answering per Day against
+   * that Day's zone is right and does not guarantee uniqueness: on a routing that crosses the date
+   * line — an Auckland Day dated the 2nd and a Los Angeles Day dated the 1st — both are today at
+   * 05:00 UTC on the 2nd, which would render two tinted bands, two blue rules and two
+   * `aria-current="date"`, an attribute specified to mark *the* current item. The later Day wins,
+   * because a tour moves forward and that is the one being lived. A tie-break on a rare routing,
+   * not a claim about which is more truly today.
+   */
+  const todayId =
+    days.findLast((day) => calendarDateIn(day.timezone, now) === day.date)?.id ?? null;
+
+  return (
+    <div className="flex flex-col">
+      {groups.map((group, index) => {
+        const headingId = `leg-${group.days[0].id}`;
+        const breaksFromALeg = group.leg === null && hasLegs && index > 0;
+
+        return (
+          <section key={group.days[0].id} aria-labelledby={group.leg ? headingId : undefined}>
+            {group.leg ? (
+              <div id={headingId} role="heading" aria-level={2} className="px-gutter pt-5 pb-2">
+                <SectionRule label={group.leg} />
+              </div>
+            ) : (
+              breaksFromALeg && (
+                <div className="px-gutter pt-5 pb-2">
+                  <span aria-hidden className="bg-rule block h-px" />
+                </div>
+              )
+            )}
+            <ol aria-label={breaksFromALeg ? "Days not in a leg" : undefined}>
+              {group.days.map((day) => (
+                <DayRow key={day.id} day={day} isToday={day.id === todayId} />
+              ))}
+            </ol>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * `Marisol Vance · 31 Aug – 7 Sep · 8 days · 5 shows`, separated by the artboard's 3px square.
+ *
+ * The separator is drawn between the parts that are actually there rather than after each one,
+ * because the Act and the dates are both nullable on `tour` and a run of leading dots is what
+ * "hide it with CSS" degrades into. It carries a comma for anything reading the line aloud: the
+ * square is a piece of punctuation, not a word.
+ *
+ * The counts drop to a line of their own below `sm`, and that is the one place this screen departs
+ * from `design/TourView.dc.html`. The artboard fits all three on one line at 390px and measured
+ * here they need 367px inside a 354px gutter — thirteen over, which is to say the artboard is
+ * right at the edge and every phone narrower than a Pro Max falls off it. Left to wrap on its own
+ * the line strands a separator, as a bullet at the start of the second line or as a dangling one
+ * at the end of the first, depending on which side of the gap it is put. Breaking it deliberately,
+ * where the separator can be dropped rather than orphaned, gives two clean lines on a phone and
+ * the artboard's single line on anything wider. `src/app/auth/layout.tsx` made the same kind of
+ * call for the same reason: the artboards are one width, and the phone below it is ours to decide.
+ *
+ * The threshold is `sm`, which is 640px and not the 403px the measurement above implies — so
+ * between about 410px and 640px the line stacks where it would have fitted. That is deliberate.
+ * 367px is the width of *this* act name and *these* dates; a longer act name moves the number and
+ * a pixel breakpoint fitted to one string is a guess dressed as a measurement. `sm` is a breakpoint
+ * the project already uses and errs the harmless way — an extra line of 14px type on a tablet,
+ * rather than a stranded separator on a phone.
+ */
+function TourFacts({
+  act,
+  range,
+  counts,
+}: {
+  act: string | null;
+  range: string | null;
+  counts: string | null;
+}) {
+  const written = [act, range].filter((fact): fact is string => fact !== null);
+
+  return (
+    <p className="mt-1.5 flex flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2">
+      {written.length > 0 && (
+        <span className="flex items-center gap-2">
+          {written.map((text, index) => (
+            <Fragment key={text}>
+              {index > 0 && <FactSeparator />}
+              <span className="text-dim text-14">{text}</span>
+            </Fragment>
+          ))}
         </span>
-        <span className="font-label text-dim text-13 tracking-12 uppercase">M1b specimen</span>
-      </header>
+      )}
+      {counts !== null && (
+        <span className="flex items-center gap-2">
+          {written.length > 0 && <FactSeparator className="hidden sm:block" />}
+          <span className="text-dim text-13 font-mono">{counts}</span>
+        </span>
+      )}
+    </p>
+  );
+}
 
-      <section className="px-gutter flex flex-col gap-3 pt-4 pb-2">
-        <SectionRule label="Surfaces" />
-        <div className="flex flex-wrap gap-2">
-          {SURFACES.map((surface) => (
-            <div key={surface.name} className="flex flex-col gap-1.5">
-              <div className={`border-rule h-10 w-24 border ${surface.className}`} />
-              <span className="text-dim text-11 font-mono">{surface.name}</span>
-            </div>
-          ))}
-        </div>
-      </section>
+/** The 3px square between two facts, plus the comma it stands for when the line is read aloud. */
+function FactSeparator({ className }: { className?: string }) {
+  return (
+    <>
+      <span className="sr-only">, </span>
+      <span aria-hidden className={cn("bg-rule h-0.75 w-0.75 shrink-0", className)} />
+    </>
+  );
+}
 
-      <section className="px-gutter flex flex-col gap-3 pt-4 pb-2">
-        <SectionRule label="Roles" />
-        <div className="flex flex-wrap gap-2">
-          {ROLES.map((role) => (
-            <div key={role.name} className="flex flex-col gap-1.5">
-              <div className={`h-10 w-24 ${role.className}`} />
-              <span className="text-dim text-11 font-mono">{role.name}</span>
-            </div>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-4">
-          {INKS.map((ink) => (
-            <span key={ink.name} className={`text-15 ${ink.className}`}>
-              {ink.name}
-            </span>
-          ))}
-        </div>
-      </section>
+function Screen({ children }: { children: React.ReactNode }) {
+  return <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col">{children}</main>;
+}
 
-      <section className="px-gutter flex flex-col gap-3 pt-4 pb-2">
-        <SectionRule label="Day types" />
-        <div className="flex flex-wrap items-center gap-2">
-          {DAY_TYPES.map((dayType) => (
-            <DayTypeChip key={dayType} dayType={dayType} />
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-4">
-          {DAY_TYPES.map((dayType) => (
-            <DayTypeChip key={dayType} dayType={dayType} variant="inline" />
-          ))}
-        </div>
-      </section>
+/**
+ * A screen with nothing on it and a reason why, under the same header as the day list.
+ *
+ * No tab bar: the tabs are navigation, and there is nowhere to navigate.
+ */
+function Message({
+  title,
+  children,
+  action,
+}: {
+  title: string;
+  children: React.ReactNode;
+  action?: React.ReactNode;
+}) {
+  return (
+    <Screen>
+      <TourHeader />
+      <div className="px-gutter flex flex-1 flex-col justify-center gap-5 py-12">
+        <h1 className="font-label text-34 tracking-4 font-bold uppercase">{title}</h1>
+        {children}
+        {action}
+      </div>
+    </Screen>
+  );
+}
 
-      <section className="px-gutter flex flex-col gap-3 pt-4 pb-2">
-        <SectionRule label="Type" tone="dim">
-          <span className="text-dim text-12 font-mono">17 steps</span>
-        </SectionRule>
-        <div className="flex flex-col gap-2">
-          {RAMP.map((step) => (
-            <div key={step.name} className="flex items-baseline gap-3">
-              <span className="text-dim text-11 w-6 shrink-0 font-mono">{step.name}</span>
-              <span className={`font-label leading-flush font-bold uppercase ${step.className}`}>
-                2 Sep
-              </span>
-              <span className={step.className}>Juniper Ridge Memorial Library</span>
-            </div>
-          ))}
-        </div>
-      </section>
+function SignOutButton() {
+  return (
+    <form action={signOut} className="pt-2">
+      <PanelButton type="submit" tone="dim">
+        Sign out
+      </PanelButton>
+    </form>
+  );
+}
 
-      <section className="px-gutter flex flex-col gap-3 pt-4 pb-2">
-        <SectionRule label="Schedule">
-          <span className="font-label text-ground bg-green text-11 tracking-16 px-1.5 py-0.5 uppercase">
-            Staff only
-          </span>
-        </SectionRule>
-        <div className="flex flex-col">
-          <div className="min-h-touch flex items-baseline gap-3.5 py-2.5">
-            <MonoTime time="19:00" className="w-16 shrink-0" />
-            <span className="text-15">Doors</span>
-          </div>
-          <div className="bg-band-set border-orange min-h-touch flex items-center gap-3.5 border-y px-2 py-3">
-            <MonoTime time="21:00" emphasis className="w-16 shrink-0" />
-            <span className="flex flex-col gap-0.5">
-              <span className="font-label text-orange text-20 tracking-14 font-bold uppercase">
-                Set
-              </span>
-              <span className="text-ink-set text-13">80 minutes · hard curfew 22:30</span>
-            </span>
-          </div>
-          <div className="min-h-touch flex items-center gap-3.5 py-2.5">
-            <MonoTime time="00:30" offset={1} />
-            <span className="font-label text-orange text-17 tracking-14 font-bold uppercase">
-              Van call
-            </span>
-          </div>
-        </div>
-      </section>
+/**
+ * A query that came back an error, said plainly to the reader and loudly to the log.
+ *
+ * There is no `error.tsx` under `src/app` and this does not add one — handling it here keeps the
+ * message specific and the page a Server Component. What it must not do is guess: a Postgrest
+ * error at this point is a transport or a schema problem, not "you are not on a tour", and telling
+ * the whole touring party they have been taken off the tour because a connection blipped would be
+ * the same lie `resolvePersonForAccount` is careful not to tell.
+ *
+ * The logging half is not decoration. Swallowed silently, a stale generated type or a schema-cache
+ * miss shows this sentence to everybody on the tour and leaves nothing behind to work out why —
+ * the same shape of finding M1c-01's review landed on `findClaimedPersonId`.
+ */
+function loadFailure(what: string, error: PostgrestError) {
+  console.error(`[tour] could not read ${what}`, error.code, error.message);
 
-      <section className="px-gutter flex flex-col gap-3 pt-4 pb-8">
-        <SectionRule label="Buttons" tone="dim" />
-        <div className="flex flex-wrap items-center gap-2">
-          <PanelButton variant="primary">Copy as text</PanelButton>
-          <PanelButton>Preview sheet</PanelButton>
-          <PanelButton tone="blue">Add day</PanelButton>
-          <PanelButton tone="dim">Reject</PanelButton>
-          <PanelButton tone="blue" iconOnly aria-label="Print">
-            <span aria-hidden>⎙</span>
-          </PanelButton>
-        </div>
-      </section>
-    </main>
+  return (
+    <p className="text-dim text-15 text-pretty">
+      Something went wrong reading the tour. This is not about your access — reload the page and it
+      will most likely be here.
+    </p>
   );
 }
