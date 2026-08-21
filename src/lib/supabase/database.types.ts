@@ -69,7 +69,7 @@ export type Database = {
           organization_id: string
           room_count: number | null
           updated_at: string
-          visibility: string
+          visibility: Database["public"]["Enums"]["visibility"]
         }
         Insert: {
           accommodation_id: string
@@ -83,7 +83,7 @@ export type Database = {
           organization_id: string
           room_count?: number | null
           updated_at?: string
-          visibility?: string
+          visibility?: Database["public"]["Enums"]["visibility"]
         }
         Update: {
           accommodation_id?: string
@@ -97,7 +97,7 @@ export type Database = {
           organization_id?: string
           room_count?: number | null
           updated_at?: string
-          visibility?: string
+          visibility?: Database["public"]["Enums"]["visibility"]
         }
         Relationships: [
           {
@@ -161,7 +161,7 @@ export type Database = {
           country: string | null
           created_at: string
           date: string
-          day_type: string
+          day_type: Database["public"]["Enums"]["day_type"]
           id: string
           leg: string | null
           notes: string | null
@@ -176,7 +176,7 @@ export type Database = {
           country?: string | null
           created_at?: string
           date: string
-          day_type?: string
+          day_type?: Database["public"]["Enums"]["day_type"]
           id?: string
           leg?: string | null
           notes?: string | null
@@ -191,7 +191,7 @@ export type Database = {
           country?: string | null
           created_at?: string
           date?: string
-          day_type?: string
+          day_type?: Database["public"]["Enums"]["day_type"]
           id?: string
           leg?: string | null
           notes?: string | null
@@ -464,7 +464,7 @@ export type Database = {
       }
       tour_person: {
         Row: {
-          access: string
+          access: Database["public"]["Enums"]["tour_access"]
           created_at: string
           id: string
           organization_id: string
@@ -474,7 +474,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
-          access?: string
+          access?: Database["public"]["Enums"]["tour_access"]
           created_at?: string
           id?: string
           organization_id: string
@@ -484,7 +484,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          access?: string
+          access?: Database["public"]["Enums"]["tour_access"]
           created_at?: string
           id?: string
           organization_id?: string
@@ -529,13 +529,13 @@ export type Database = {
           depart_timezone: string | null
           destination: string | null
           id: string
-          mode: string
+          mode: Database["public"]["Enums"]["travel_mode"]
           notes: string | null
           organization_id: string
           origin: string | null
           reference: string | null
           updated_at: string
-          visibility: string
+          visibility: Database["public"]["Enums"]["visibility"]
         }
         Insert: {
           arrive_at_local?: string | null
@@ -548,13 +548,13 @@ export type Database = {
           depart_timezone?: string | null
           destination?: string | null
           id?: string
-          mode?: string
+          mode?: Database["public"]["Enums"]["travel_mode"]
           notes?: string | null
           organization_id: string
           origin?: string | null
           reference?: string | null
           updated_at?: string
-          visibility?: string
+          visibility?: Database["public"]["Enums"]["visibility"]
         }
         Update: {
           arrive_at_local?: string | null
@@ -567,13 +567,13 @@ export type Database = {
           depart_timezone?: string | null
           destination?: string | null
           id?: string
-          mode?: string
+          mode?: Database["public"]["Enums"]["travel_mode"]
           notes?: string | null
           organization_id?: string
           origin?: string | null
           reference?: string | null
           updated_at?: string
-          visibility?: string
+          visibility?: Database["public"]["Enums"]["visibility"]
         }
         Relationships: [
           {
@@ -657,7 +657,10 @@ export type Database = {
       }
     }
     Enums: {
-      [_ in never]: never
+      day_type: "show" | "travel" | "off" | "press" | "rehearsal"
+      tour_access: "admin" | "member"
+      travel_mode: "flight" | "drive" | "bus" | "train" | "ferry" | "other"
+      visibility: "tour" | "staff"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -784,7 +787,12 @@ export type CompositeTypes<
 
 export const Constants = {
   public: {
-    Enums: {},
+    Enums: {
+      day_type: ["show", "travel", "off", "press", "rehearsal"],
+      tour_access: ["admin", "member"],
+      travel_mode: ["flight", "drive", "bus", "train", "ferry", "other"],
+      visibility: ["tour", "staff"],
+    },
   },
 } as const
 

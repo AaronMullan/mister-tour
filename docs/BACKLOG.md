@@ -76,11 +76,16 @@ underneath it.
       old single-column keys are dropped rather than kept: two foreign keys between the same pair
       of tables makes a PostgREST embed ambiguous. `supabase/tests/constraints.sql` covers it,
       18 assertions.
-- [ ] **M1a-10** Native Postgres enums for the closed sets — `day_type`, `visibility`,
+- [x] **M1a-10** Native Postgres enums for the closed sets — `day_type`, `visibility`,
       `tour_person.access`, travel `mode`. They are CHECK constraints today, which the type
       generator cannot see, so every one arrives in TypeScript as plain `string` and the unions in
       `src/lib/supabase/types.ts` have to be maintained by hand against them. Enums would make the
       generator emit the unions itself and delete that whole class of drift.
+      Done, and the generator emits the value arrays too, so `DAY_TYPES` and friends are derived
+      rather than restated. The one narrowing still made by hand is `DayOffset`, which is a
+      smallint bounded by a CHECK — an enum of "zero" and "one" would be worse.
+      Note for later: `alter type … add value` cannot run in the same transaction that uses the
+      new value, so adding a day type and backfilling with it is two migrations.
 
 ## M1b — Look and feel
 
