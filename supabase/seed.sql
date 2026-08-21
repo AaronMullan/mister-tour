@@ -53,8 +53,10 @@ on conflict (id) do nothing;
 -- a wrong one is the kind of error that is only discovered by a driver. They fill in from the
 -- advance — which is the whole point of M2.
 --
--- "Juniper Ridge Mem. Library" is expanded to Memorial; that abbreviation has one reading. The two
--- "Theater" spellings are left exactly as the routing had them — see the note in the PR.
+-- Two spellings differ from the routing, both confirmed rather than assumed: "Juniper Ridge Mem.
+-- Library" is expanded to Memorial, and the Sterling and the Lantern are Theatre, not Theater. Worth the
+-- fuss because a Venue outlives this tour — the next run inherits whatever is typed here, and so
+-- does every advance M2 tries to match against it.
 
 insert into public.venue (id, organization_id, name, city, country, timezone) values
   ('b1a5e000-0000-4000-8000-000000000011', 'b1a5e000-0000-4000-8000-000000000001',
@@ -64,9 +66,9 @@ insert into public.venue (id, organization_id, name, city, country, timezone) va
   ('b1a5e000-0000-4000-8000-000000000013', 'b1a5e000-0000-4000-8000-000000000001',
    'Alder Creek Estate Winery',        'Sonoma',      'US', 'America/Los_Angeles'),
   ('b1a5e000-0000-4000-8000-000000000014', 'b1a5e000-0000-4000-8000-000000000001',
-   'Sterling Theater',                   'Sacramento',  'US', 'America/Los_Angeles'),
+   'Sterling Theatre',                   'Sacramento',  'US', 'America/Los_Angeles'),
   ('b1a5e000-0000-4000-8000-000000000015', 'b1a5e000-0000-4000-8000-000000000001',
-   'Lantern Theater',                     'Santa Cruz',  'US', 'America/Los_Angeles')
+   'Lantern Theatre',                     'Santa Cruz',  'US', 'America/Los_Angeles')
 on conflict (id) do nothing;
 
 -- Days --------------------------------------------------------------------------------------------
