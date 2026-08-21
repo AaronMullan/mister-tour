@@ -20,7 +20,7 @@ Status: `[ ]` open · `[~]` in progress · `[x]` done
 
 ---
 
-## M1a — Data layer
+## M1a — Data layer `done`
 
 Nothing here has a screen. Finish it before building UI so the read side has something real
 underneath it.
@@ -55,18 +55,24 @@ underneath it.
 - [x] **M1a-06** Generated TypeScript types, checked in, plus the regenerate script.
       Generated from the local stack rather than the deployed project, so the types describe the
       migrations the repo owns. `npm run db:types`, which needs `npm run db:start` first.
-      `src/lib/supabase/types.ts` adds the glossary's names and restores the CHECK-constraint
-      unions the generator cannot see.
+      `src/lib/supabase/types.ts` adds the glossary's names on top. It used to restate the
+      CHECK-constraint unions by hand as well; M1a-10 made those native enums, so they are derived
+      now.
 - [x] **M1a-07** Supabase clients — server and browser — and `.env.example`. Confirm anon key
       reads honour RLS.
       Three clients, not two: the Share Link reader must reach Postgres as `anon` regardless of
       any session in the same browser, so it uses plain `supabase-js` rather than `@supabase/ssr`.
       Confirmed against the live REST API — with the publishable key and no token, five tables
       return no rows and the other seven are refused for lack of a grant.
-- [ ] **M1a-08** Seed the real tour: Marisol Vance, Coast Road Solo 2026, all 8 days
+- [x] **M1a-08** Seed the real tour: Marisol Vance, Coast Road Solo 2026, all 8 days
       31 Aug – 7 Sep with day types, venues and cities. Real data, not fixtures.
       Must be written by the service role: nobody is an admin of an organization with no Tours,
       so the first Tour and its first `tour_person` row cannot be inserted through RLS.
+      `supabase/seed.sql`, applied automatically on `supabase db reset`. Idempotent by fixed uuid,
+      so re-running never overwrites a dogfood edit. Venue `address` and `capacity` are null
+      rather than guessed, and no Events, Travel or Accommodation bookings are seeded — the
+      routing has none, and inventing them would poison the grounding context M2 is graded
+      against (ADR 0003).
 - [x] **M1a-09** Organization-consistency constraints. RLS says who may write a row, not whether
       the row is well-formed: a Tour admin can currently insert a Day carrying a different
       `organization_id` than its Tour. Same for Event, Travel, booking and tour membership.
