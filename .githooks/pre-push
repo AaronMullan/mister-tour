@@ -1,0 +1,102 @@
+#!/bin/sh
+#
+# Refuse direct pushes to main, and run the fast gates before anything leaves the machine.
+#
+# This exists because branch protection is unavailable: GitHub gates both the classic
+# branch-protection API and rulesets behind Pro for private repositories, and this one is private
+# on purpose. So the rule that main only moves through a pull request has nowhere to live on the
+# server side, and lives here instead.
+#
+# BE HONEST ABOUT WHAT THIS IS. A hook is local, per-clone, and `--no-verify` walks straight past
+# it. It catches the accident — the muscle-memory `git push` on the wrong branch — and it does not
+# stop anyone who means it. It is not a security control and nothing should be designed as though
+# it were. The real gate is CI, which runs on pushes to main as well as on pull requests, so a
+# direct push is still caught; it is just caught after the fact rather than before.
+#
+# Installed by `npm install`, via the `prepare` script setting core.hooksPath to .githooks.
+
+set -e
+
+PROTECTED_BRANCH="refs/heads/main"
+REMOTE_NAME="$1"
+
+pushing_to_protected=0
+has_work=0
+
+# git feeds pre-push one line per ref: <local ref> <local sha> <remote ref> <remote sha>.
+# A deletion arrives with an all-zero local sha.
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "$remote_ref" ] && continue
+
+  if [ "$remote_ref" = "$PROTECTED_BRANCH" ]; then
+    pushing_to_protected=1
+  fi
+
+  case "$local_sha" in
+    *[!0]*) has_work=1 ;;
+  esac
+done
+
+if [ "$pushing_to_protected" -eq 1 ]; then
+  branch=$(git rev-parse --abbrev-ref HEAD)
+  cat >&2 <<EOF
+
+  Refusing to push directly to main on '$REMOTE_NAME'.
+
+  main moves through a pull request. GitHub cannot enforce that on a private repo
+  without Pro, so this hook stands in for it.
+
+  You are on: $branch
+
+  If that is a working branch, push it and open a PR:
+
+      git push -u $REMOTE_NAME $branch
+      gh pr create
+
+  If you are on main with commits that should have been a branch:
+
+      git switch -c some-branch
+      git push -u $REMOTE_NAME some-branch
+
+  To override deliberately, add --no-verify. It works, and that is the point:
+  this is a guard rail, not a lock.
+
+EOF
+  exit 1
+fi
+
+# Nothing to check on a pure deletion.
+if [ "$has_work" -eq 0 ]; then
+  exit 0
+fi
+
+# The gates that need no database and no network. Formatting, lint and types run in about ten
+# seconds between them; the build and both SQL suites are left to CI, where a Postgres exists and
+# nobody is waiting on the result.
+echo "pre-push: format, lint, types…" >&2
+
+if ! npm run --silent format:check >/dev/null 2>&1; then
+  echo >&2
+  npm run --silent format:check >&2 || true
+  echo >&2
+  echo "  Formatting. Fix with: npm run format" >&2
+  echo "  Override with --no-verify." >&2
+  exit 1
+fi
+
+if ! npm run --silent lint >&2; then
+  echo >&2
+  echo "  Lint failed. Override with --no-verify." >&2
+  exit 1
+fi
+
+if ! npm run --silent typecheck >/dev/null 2>&1; then
+  echo >&2
+  npm run --silent typecheck >&2 || true
+  echo >&2
+  echo "  Typecheck failed. Override with --no-verify." >&2
+  exit 1
+fi
+
+echo "pre-push: ok" >&2
+exit 0

@@ -43,6 +43,20 @@ carry on, or propose changing the ADR explicitly.
 | Vercel           | Not yet linked. CLI not installed (`npm i -g vercel`).               |
 
 Migrations live in `supabase/migrations/` and are applied through the Supabase MCP tools.
+`supabase/seed.sql` holds the real tour and is applied on every `supabase db reset`.
+
+## Working on this
+
+`main` moves through a pull request, never a direct push. GitHub cannot enforce that here —
+branch protection and rulesets are both behind Pro for private repos — so a `pre-push` hook in
+`.githooks/` stands in for it, installed by `npm install` via the `prepare` script. If a push to
+`main` is refused, that is the hook and the answer is a branch and a PR, not `--no-verify`. The
+hook also runs format, lint and typecheck; the build and the two SQL suites are left to CI.
+
+CI gates every PR: formatting, lint, types, build, then a throwaway Postgres that replays the
+migrations from zero and runs `supabase/tests/rls.sql` and `supabase/tests/constraints.sql`
+against it, plus migration-drift and stale-generated-types checks. `npm run db:types` regenerates
+the checked-in types and needs a local stack up (`npm run db:start`).
 
 ## Design
 
