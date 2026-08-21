@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Formatting, lint, types and a real production build. Fast, no services, no secrets.
+  app:
+    name: App
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      # The two NEXT_PUBLIC_ values are inlined at build time, so `next build` needs them present.
+      # Using .env.example rather than hardcoding them here means a stale example file fails the
+      # build instead of quietly rotting — the file is the onboarding path, so it should be on a
+      # path something exercises. Both values are public by design; see docs/adr/0002.
+      - name: Provide public env
+        run: cp .env.example .env.local
+
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+
+  # The gate that matters. Brings up a throwaway Postgres, replays every migration from zero, and
+  # runs the RLS suite against the result — so this checks the migrations as well as the policies.
+  # No production credential is involved.
+  database:
+    name: Database
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Start Postgres and apply migrations
+        run: supabase db start
+
+      # Fails on the first error rather than reporting a green run over a broken suite. The suite
+      # ends in ROLLBACK, so the database is untouched either way.
+      - name: RLS test suite
+        run: |
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/tests/rls.sql
+
+      # Catches the mistake this project is most exposed to. Migrations are applied through the
+      # Supabase MCP tools, which changes the deployed schema without necessarily leaving a file
+      # behind — so a schema change can be live and uncommitted. If the migrations replayed above
+      # do not reproduce the committed schema, this diff is non-empty.
+      #
+      # Scoped to the schemas this repo owns. Without `--schema` the diff also compares
+      # `extensions`, where the local stack enables pg_net by default and a migration-built
+      # database does not — which reports a spurious `drop extension pg_net` on every run. The
+      # cost of scoping is that an extension added by hand to the deployed project would not be
+      # caught here; nothing outside public and private is ours to own.
+      - name: Migration drift
+        run: |
+          diff_output=$(supabase db diff --local --schema public,private)
+          if [ -n "$diff_output" ]; then
+            echo "::error::The local schema does not match the committed migrations."
+            echo "$diff_output"
+            exit 1
+          fi
+          echo "No drift: the committed migrations reproduce the schema exactly."
+
+      # database.types.ts is generated. If a migration lands without regenerating it, the types
+      # describe a schema that no longer exists and the compiler happily agrees with them.
+      #
+      # Generated from `--local`, i.e. from the migrations, not from whatever is deployed. That is
+      # deliberate on both counts: the repo is the source of truth, and the remote generator emits
+      # an extra `__InternalSupabase.PostgrestVersion` block that would make this diff fail
+      # forever for no reason. `npm run db:types` uses the same flags, so the two always agree.
+      - name: Generated types are current
+        run: |
+          supabase gen types --lang=typescript --local --schema public \
+            > /tmp/database.types.ts
+          if ! diff -u src/lib/supabase/database.types.ts /tmp/database.types.ts; then
+            echo "::error::src/lib/supabase/database.types.ts is stale. Run: npm run db:types"
+            exit 1
+          fi
+          echo "Generated types match the schema."
+
+  audit:
+    name: Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      # Advisory rather than blocking on low-severity noise: fail on high and critical only.
+      - run: npm audit --audit-level=high

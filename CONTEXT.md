@@ -1,7 +1,7 @@
 # Mister Tour
 
 A simplified tour-management system for live music: a chat-first way to get touring logistics
-*in*, and a filtered read-only way for everyone else to see them.
+_in_, and a filtered read-only way for everyone else to see them.
 
 ## Language
 

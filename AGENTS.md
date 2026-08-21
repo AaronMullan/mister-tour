@@ -33,14 +33,14 @@ carry on, or propose changing the ADR explicitly.
 
 ## Environment
 
-| | |
-|---|---|
-| Supabase project | `mister-tour` · ref `thwzxmqplxcwqtveupxu` · us-west-1 |
-| Supabase org | `AaronMullan's Org` · `woundhxeghvziqdyqnqo` |
-| GitHub | `AaronMullan/mister-tour`, private |
-| Design canvas | (private design canvas, not published) |
-| Issue tracker | None, deliberately. `docs/BACKLOG.md` is it. |
-| Vercel | Not yet linked. CLI not installed (`npm i -g vercel`). |
+|                  |                                                                      |
+| ---------------- | -------------------------------------------------------------------- |
+| Supabase project | `mister-tour` · ref `thwzxmqplxcwqtveupxu` · us-west-1               |
+| Supabase org     | `AaronMullan's Org` · `woundhxeghvziqdyqnqo`                         |
+| GitHub           | `AaronMullan/mister-tour`, private                                   |
+| Design canvas    | (private design canvas, not published) |
+| Issue tracker    | None, deliberately. `docs/BACKLOG.md` is it.                         |
+| Vercel           | Not yet linked. CLI not installed (`npm i -g vercel`).               |
 
 Migrations live in `supabase/migrations/` and are applied through the Supabase MCP tools.
 

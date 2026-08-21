@@ -52,9 +52,17 @@ underneath it.
       `supabase/tests/rls.sql` — 96 read assertions across eight populations, plus twelve write
       attempts. All passing; verified against a deliberately wrong expectation so a green run
       means something.
-- [ ] **M1a-06** Generated TypeScript types, checked in, plus the regenerate script.
-- [ ] **M1a-07** Supabase clients — server and browser — and `.env.example`. Confirm anon key
+- [x] **M1a-06** Generated TypeScript types, checked in, plus the regenerate script.
+      Generated from the local stack rather than the deployed project, so the types describe the
+      migrations the repo owns. `npm run db:types`, which needs `npm run db:start` first.
+      `src/lib/supabase/types.ts` adds the glossary's names and restores the CHECK-constraint
+      unions the generator cannot see.
+- [x] **M1a-07** Supabase clients — server and browser — and `.env.example`. Confirm anon key
       reads honour RLS.
+      Three clients, not two: the Share Link reader must reach Postgres as `anon` regardless of
+      any session in the same browser, so it uses plain `supabase-js` rather than `@supabase/ssr`.
+      Confirmed against the live REST API — with the publishable key and no token, five tables
+      return no rows and the other seven are refused for lack of a grant.
 - [ ] **M1a-08** Seed the real tour: Marisol Vance, Coast Road Solo 2026, all 8 days
       31 Aug – 7 Sep with day types, venues and cities. Real data, not fixtures.
       Must be written by the service role: nobody is an admin of an organization with no Tours,
@@ -63,6 +71,11 @@ underneath it.
       the row is well-formed: a Tour admin can currently insert a Day carrying a different
       `organization_id` than its Tour. Same for Event, Travel, booking and tour membership.
       Triggers or composite foreign keys, one migration.
+- [ ] **M1a-10** Native Postgres enums for the closed sets — `day_type`, `visibility`,
+      `tour_person.access`, travel `mode`. They are CHECK constraints today, which the type
+      generator cannot see, so every one arrives in TypeScript as plain `string` and the unions in
+      `src/lib/supabase/types.ts` have to be maintained by hand against them. Enums would make the
+      generator emit the unions itself and delete that whole class of drift.
 
 ## M1b — Look and feel
 
