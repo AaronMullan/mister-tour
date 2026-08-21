@@ -12,7 +12,9 @@
     "typecheck": "next typegen && tsc --noEmit",
     "db:start": "supabase db start",
     "db:types": "supabase gen types --lang=typescript --local --schema public > src/lib/supabase/database.types.ts",
-    "db:test": "psql \"$SUPABASE_DB_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/rls.sql"
+    "db:test": "npm run db:test:rls && npm run db:test:constraints",
+    "db:test:rls": "psql \"$SUPABASE_DB_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/rls.sql",
+    "db:test:constraints": "psql \"$SUPABASE_DB_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/constraints.sql"
   },
   "dependencies": {
     "@supabase/ssr": "0.12.4",

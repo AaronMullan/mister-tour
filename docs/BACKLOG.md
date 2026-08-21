@@ -67,10 +67,15 @@ underneath it.
       31 Aug – 7 Sep with day types, venues and cities. Real data, not fixtures.
       Must be written by the service role: nobody is an admin of an organization with no Tours,
       so the first Tour and its first `tour_person` row cannot be inserted through RLS.
-- [ ] **M1a-09** Organization-consistency constraints. RLS says who may write a row, not whether
+- [x] **M1a-09** Organization-consistency constraints. RLS says who may write a row, not whether
       the row is well-formed: a Tour admin can currently insert a Day carrying a different
       `organization_id` than its Tour. Same for Event, Travel, booking and tour membership.
       Triggers or composite foreign keys, one migration.
+      Composite foreign keys, not triggers — eleven references widened to carry `organization_id`,
+      so Postgres enforces the pairing on insert and update without a function to maintain. The
+      old single-column keys are dropped rather than kept: two foreign keys between the same pair
+      of tables makes a PostgREST embed ambiguous. `supabase/tests/constraints.sql` covers it,
+      18 assertions.
 - [ ] **M1a-10** Native Postgres enums for the closed sets — `day_type`, `visibility`,
       `tour_person.access`, travel `mode`. They are CHECK constraints today, which the type
       generator cannot see, so every one arrives in TypeScript as plain `string` and the unions in

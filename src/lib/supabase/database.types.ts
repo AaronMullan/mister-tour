@@ -102,17 +102,17 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "accommodation_booking_accommodation_id_fkey"
-            columns: ["accommodation_id"]
+            columns: ["accommodation_id", "organization_id"]
             isOneToOne: false
             referencedRelation: "accommodation"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "organization_id"]
           },
           {
             foreignKeyName: "accommodation_booking_day_id_fkey"
-            columns: ["day_id"]
+            columns: ["day_id", "organization_id"]
             isOneToOne: false
             referencedRelation: "day"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "organization_id"]
           },
           {
             foreignKeyName: "accommodation_booking_organization_id_fkey"
@@ -211,17 +211,17 @@ export type Database = {
           },
           {
             foreignKeyName: "day_tour_id_fkey"
-            columns: ["tour_id"]
+            columns: ["tour_id", "organization_id"]
             isOneToOne: false
             referencedRelation: "tour"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "organization_id"]
           },
           {
             foreignKeyName: "day_venue_id_fkey"
-            columns: ["venue_id"]
+            columns: ["venue_id", "organization_id"]
             isOneToOne: false
             referencedRelation: "venue"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "organization_id"]
           },
         ]
       }
@@ -274,10 +274,10 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "event_day_id_fkey"
-            columns: ["day_id"]
+            columns: ["day_id", "organization_id"]
             isOneToOne: false
             referencedRelation: "day"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "organization_id"]
           },
           {
             foreignKeyName: "event_organization_id_fkey"
@@ -390,17 +390,17 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "share_link_created_by_fkey"
-            columns: ["created_by"]
+            columns: ["created_by", "organization_id"]
             isOneToOne: false
             referencedRelation: "person"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "organization_id"]
           },
           {
             foreignKeyName: "share_link_day_id_fkey"
-            columns: ["day_id"]
+            columns: ["day_id", "organization_id"]
             isOneToOne: false
             referencedRelation: "day"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "organization_id"]
           },
           {
             foreignKeyName: "share_link_organization_id_fkey"
@@ -448,10 +448,10 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "tour_act_id_fkey"
-            columns: ["act_id"]
+            columns: ["act_id", "organization_id"]
             isOneToOne: false
             referencedRelation: "act"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "organization_id"]
           },
           {
             foreignKeyName: "tour_organization_id_fkey"
@@ -503,17 +503,17 @@ export type Database = {
           },
           {
             foreignKeyName: "tour_person_person_id_fkey"
-            columns: ["person_id"]
+            columns: ["person_id", "organization_id"]
             isOneToOne: false
             referencedRelation: "person"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "organization_id"]
           },
           {
             foreignKeyName: "tour_person_tour_id_fkey"
-            columns: ["tour_id"]
+            columns: ["tour_id", "organization_id"]
             isOneToOne: false
             referencedRelation: "tour"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "organization_id"]
           },
         ]
       }
@@ -578,10 +578,10 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "travel_day_id_fkey"
-            columns: ["day_id"]
+            columns: ["day_id", "organization_id"]
             isOneToOne: false
             referencedRelation: "day"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "organization_id"]
           },
           {
             foreignKeyName: "travel_organization_id_fkey"

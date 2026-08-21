@@ -52,13 +52,23 @@ jobs:
       - name: Start Postgres and apply migrations
         run: supabase db start
 
-      # Fails on the first error rather than reporting a green run over a broken suite. The suite
-      # ends in ROLLBACK, so the database is untouched either way.
+      # Fails on the first error rather than reporting a green run over a broken suite. Both suites
+      # end in ROLLBACK, so the database is untouched either way.
+      #
+      # Two suites because they fail differently. rls.sql asks who may read and write a row.
+      # constraints.sql asks whether the row means anything — a record filed under an organization
+      # it does not belong to is invisible to the Tour that owns it, and no policy catches that.
       - name: RLS test suite
         run: |
           psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
             -v ON_ERROR_STOP=1 \
             -f supabase/tests/rls.sql
+
+      - name: Organization-consistency test suite
+        run: |
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/tests/constraints.sql
 
       # Catches the mistake this project is most exposed to. Migrations are applied through the
       # Supabase MCP tools, which changes the deployed schema without necessarily leaving a file

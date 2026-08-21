@@ -396,26 +396,26 @@ $$;
 -- an empty result would be indistinguishable from a suite that never ran, which is why the
 -- summary is here rather than a bare `where not ok`.
 
-with r as (
-  select
-    'read'::text                             as kind,
-    e.population,
-    e.subject,
-    e.expected::text                         as expected,
-    coalesce(a.actual::text, 'NOT MEASURED') as actual,
-    coalesce(a.note, '')                     as note,
-    a.actual is not distinct from e.expected as ok
-  from _expected e
-  left join _actual a
-    on a.population = e.population and a.subject = e.subject
+create temporary table _report on commit drop as
+select
+  'read'::text                             as kind,
+  e.population,
+  e.subject,
+  e.expected::text                         as expected,
+  coalesce(a.actual::text, 'NOT MEASURED') as actual,
+  coalesce(a.note, '')                     as note,
+  a.actual is not distinct from e.expected as ok
+from _expected e
+left join _actual a
+  on a.population = e.population and a.subject = e.subject
 
-  union all
+union all
 
-  select 'write', 'mixed', w.subject, w.expected, w.actual, '', w.actual = w.expected
-  from _writes w
-)
+select 'write', 'mixed', w.subject, w.expected, w.actual, '', w.actual = w.expected
+from _writes w;
+
 select kind, population, subject, expected, actual, note, ok
-from r
+from _report
 where not ok
 
 union all
@@ -428,9 +428,23 @@ select
   count(*)::text || ' asserted',
   '',
   count(*) filter (where not ok) = 0
-from r
+from _report
 group by kind
 
 order by 1, 2, 3;
+
+-- Exit non-zero when anything failed. Without this the suite reports failures as rows and psql
+-- still exits 0, so CI would go green over a broken policy — the report would be right and nobody
+-- would be reading it. The select above has already printed by the time this raises.
+do $$
+declare
+  failed int;
+begin
+  select count(*) into failed from _report where not ok;
+  if failed > 0 then
+    raise exception 'RLS suite: % assertion(s) failed — see the report above', failed;
+  end if;
+end;
+$$;
 
 rollback;
