@@ -1,26 +1,178 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/*
+ * Design tokens (M1b-01).
+ *
+ * Every value below is lifted from an approved artboard in `design/*.dc.html`. AGENTS.md makes
+ * those the source of exact values and its own palette section a summary, so where the two could
+ * disagree the artboards won. Two things here are not in any artboard and are marked where they
+ * appear: `color-scheme`, and the focus ring.
+ *
+ * Tailwind's default palette, type ramp and tracking scale are cleared rather than extended. The
+ * palette is a closed system rather than a mood — `bg-zinc-800` is not a near miss, it is a
+ * different application — and clearing the namespace makes a stray utility render as nothing
+ * visible instead of quietly working. `transparent` and `currentColor` survive: they are built
+ * into the utilities, not theme values.
+ */
+@theme {
+  --color-*: initial;
+
+  /* Surfaces, darkest first. Ground is the page; the rest sit on it. */
+  --color-ground: #101519;
+  --color-stripe: #141b21;
+  --color-card: #151d24;
+  --color-panel: #182027;
+  --color-selected: #1a2530;
+
+  /* The two tinted bands. Orange behind a set time or a van call, green behind a settled thing. */
+  --color-band-set: #2a1a10;
+  --color-band-confirmed: #18241c;
+
+  /* Rules. `rule` divides sections; `rule-soft` separates rows within one. */
+  --color-rule: #2c3a45;
+  --color-rule-soft: #1f2932;
+
+  /* Ink, brightest first. `faint` is placeholder and not-yet-actionable text. */
+  --color-ink: #e6e9e4;
+  --color-ink-soft: #b9c6cc;
+  --color-dim: #8fa0aa;
+  --color-faint: #5d6b74;
+
+  /* Body text inside the orange band, where plain `ink-soft` goes muddy. */
+  --color-ink-set: #d6b89c;
+
+  /*
+   * The three roles. Blue is structure, navigation and selection; green is confirmed, saved and
+   * staff-only; orange has exactly three uses — set time, van call, primary action.
+   */
+  --color-blue: #7fa3c0;
+  --color-blue-bright: #a3c2d9;
+  --color-green: #7f9c5a;
+  --color-orange: #f26a1b;
+
+  /*
+   * Day types. Three of them deliberately reuse a role colour rather than introducing a fourth,
+   * fifth and sixth hue, so they are declared as references and not as repeated hex.
+   */
+  --color-day-show: var(--color-orange);
+  --color-day-travel: var(--color-blue);
+  --color-day-off: var(--color-green);
+  --color-day-press: #4f8f8a;
+  --color-day-rehearsal: #c79a3c;
+
+  /*
+   * The type ramp. Names are the pixel size at the browser's default root, values are rem so the
+   * whole scale — type and Tailwind's rem-based spacing together — moves with a reader's font
+   * size instead of pinning a day sheet at 15px for someone who cannot read 15px.
+   *
+   * Seventeen steps looks profligate for a ramp and is not: every one is in an artboard, and the
+   * three faces share the scale rather than each having their own.
+   */
+  --text-*: initial;
+  --text-11: 0.6875rem;
+  --text-12: 0.75rem;
+  --text-13: 0.8125rem;
+  --text-14: 0.875rem;
+  --text-15: 0.9375rem;
+  --text-16: 1rem;
+  --text-17: 1.0625rem;
+  --text-18: 1.125rem;
+  --text-19: 1.1875rem;
+  --text-20: 1.25rem;
+  --text-22: 1.375rem;
+  --text-26: 1.625rem;
+  --text-30: 1.875rem;
+  --text-34: 2.125rem;
+  --text-40: 2.5rem;
+  --text-46: 2.875rem;
+  --text-62: 3.875rem;
+
+  /*
+   * Tracking, named in hundredths of an em. Barlow Condensed carries every panel label in the app
+   * and is unreadable in caps without it, so the scale runs far wider than Tailwind's, whose
+   * widest step is 0.1em. Roughly: 0.04–0.06 on display headings, 0.14–0.16 on small labels and
+   * buttons, 0.18–0.20 on section headings, 0.22–0.28 on the wordmark.
+   */
+  --tracking-*: initial;
+  --tracking-4: 0.04em;
+  --tracking-6: 0.06em;
+  --tracking-12: 0.12em;
+  --tracking-14: 0.14em;
+  --tracking-16: 0.16em;
+  --tracking-18: 0.18em;
+  --tracking-20: 0.2em;
+  --tracking-22: 0.22em;
+  --tracking-28: 0.28em;
+
+  /* Added to Tailwind's leading scale, not replacing it. Both are in the artboards. */
+  --leading-flush: 0.9;
+  --leading-prose: 1.65;
+
+  /*
+   * Two named spacing steps. The phone gutter is 18px on every artboard, and 44px is the touch
+   * target every schedule row, chip and button is built to. The rest of the spacing the design
+   * uses falls out of Tailwind's 0.25rem base, including the odd sizes — `p-4.5` is 18px.
+   */
+  --spacing-gutter: 1.125rem;
+  --spacing-touch: 2.75rem;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+/*
+ * The three faces, wired to the CSS variables `next/font` declares on <html> (M1b-02).
+ *
+ * Barlow Condensed for panel labels, uppercase and tracked. Archivo for body. IBM Plex Mono for
+ * every time and reference code, so digits stay tabular down a column.
+ *
+ * Not `@theme inline`, which is what create-next-app leaves behind and is wrong here. `inline`
+ * substitutes a token's value into the utility and never emits the token itself, so Preflight's
+ * `--default-font-family: var(--font-body)` would resolve against a variable that does not exist
+ * and the document would silently fall back to the system stack — visible in the built CSS, not
+ * in the source. Declared plainly, `--font-body` reaches `:root`, and because `:root` is <html>
+ * — the same element `next/font` puts `--font-archivo` on — the reference resolves.
+ */
+@theme {
+  --font-*: initial;
+
+  --font-label: var(--font-barlow-condensed), "Helvetica Neue", sans-serif;
+  --font-body: var(--font-archivo), "Helvetica Neue", sans-serif;
+  --font-mono: var(--font-ibm-plex-mono), ui-monospace, monospace;
+
+  /* Preflight resolves the document default and <code>/<pre> through these. */
+  --default-font-family: var(--font-body);
+  --default-mono-font-family: var(--font-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  html {
+    /*
+     * Not in any artboard, but the app is dark and only dark — there is no light mode to switch
+     * to — and without this the browser paints form controls, scrollbars and the space past the
+     * end of a short page in its light defaults.
+     */
+    color-scheme: dark;
   }
-}
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  body {
+    background-color: var(--color-ground);
+    color: var(--color-ink);
+  }
+
+  a {
+    color: var(--color-blue);
+    text-decoration: none;
+  }
+
+  a:hover {
+    color: var(--color-blue-bright);
+  }
+
+  /*
+   * Also not in any artboard: the screens were drawn as static states and none of them shows
+   * focus. Shipping without a visible focus ring would make the app unusable by keyboard, so it
+   * borrows the blue that already means selection everywhere else.
+   */
+  :focus-visible {
+    outline: 2px solid var(--color-blue);
+    outline-offset: 2px;
+  }
 }

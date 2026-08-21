@@ -93,12 +93,30 @@ underneath it.
       Note for later: `alter type … add value` cannot run in the same transaction that uses the
       new value, so adding a day type and backfilling with it is two migrations.
 
-## M1b — Look and feel
+## M1b — Look and feel `done`
 
-- [ ] **M1b-01** Design tokens into `globals.css` — the blue/green/orange palette, day-type
+- [x] **M1b-01** Design tokens into `globals.css` — the blue/green/orange palette, day-type
       colours, and the type ramp. Lift exact values from `design/*.dc.html`.
-- [ ] **M1b-02** Fonts — Barlow Condensed, Archivo, IBM Plex Mono via `next/font`.
-- [ ] **M1b-03** Base primitives — section rule, day-type chip, mono time, panel button.
+      Tailwind's default palette, type ramp and tracking scale are cleared rather than extended,
+      so a stray `bg-zinc-800` renders as nothing visible instead of quietly working. Type is
+      named in px and valued in rem, so the ramp and Tailwind's rem-based spacing move together
+      when a reader enlarges their font. Two values are not in any artboard and are commented as
+      such: `color-scheme: dark`, and a focus ring, which the screens do not depict and which the
+      app cannot ship a keyboard path without.
+- [x] **M1b-02** Fonts — Barlow Condensed, Archivo, IBM Plex Mono via `next/font`.
+      Self-hosted, which matters more here than usually: a stylesheet fetched from Google at
+      load-in is a request that does not come back (ADR 0004). Archivo loads as one variable
+      file; the other two have no variable cut, so they list exactly the weights the artboards
+      use. Declared in a plain `@theme`, not the `@theme inline` create-next-app leaves behind —
+      `inline` never emits the token, so Preflight's `--default-font-family` resolved against a
+      variable that did not exist and the document silently fell back to the system stack. That
+      was visible in the built CSS and not in the source.
+- [x] **M1b-03** Base primitives — section rule, day-type chip, mono time, panel button.
+      In `src/components/`, with a `cn` that joins and nothing more: no `tailwind-merge`, because
+      the primitives are shaped so nothing needs overriding — what varies between artboards is a
+      prop, and a caller's `className` never collides with a base class. The 32/38/40px buttons
+      and the green approved button belong to the editor and the Changeset review, so they are
+      left for the screens that need them rather than guessed at.
 
 ## M1c — Screens
 
