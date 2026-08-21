@@ -56,3 +56,32 @@ export function ChatIcon(props: IconProps) {
     </Icon>
   );
 }
+
+/**
+ * The lamp `design/Main.dc.html` draws beside a Day's note. Traced from the artboard like the
+ * three above, including the two-stroke shade and the stand.
+ */
+export function NoteIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M3 18a9 9 0 0 1 18 0" />
+      <path d="M12 3v3M4 7l2 2M20 7l-2 2" />
+      <path d="M9 21h6" />
+    </Icon>
+  );
+}
+
+/**
+ * Not in any artboard, and here for the same reason the focus ring in `globals.css` is: the
+ * screens were drawn as standalone states and nothing in them is a route back. The Day Sheet is
+ * reached from the Tour view and is the one screen the app installs to a home screen for
+ * (M1d-02), where a standalone window has no browser back button at all — so without this it is
+ * a dead end on exactly the device it was built for.
+ */
+export function ChevronLeftIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M15 5l-7 7 7 7" />
+    </Icon>
+  );
+}

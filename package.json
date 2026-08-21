@@ -14,6 +14,7 @@
     "invite": "node --env-file-if-exists=.env.local scripts/invite.mts",
     "db:start": "supabase db start",
     "db:types": "supabase gen types --lang=typescript --local --schema public > src/lib/supabase/database.types.ts",
+    "db:fixture": "psql \"$SUPABASE_DB_URL\" -v ON_ERROR_STOP=1 -f supabase/fixtures/day-sheet.sql",
     "db:test": "npm run db:test:rls && npm run db:test:constraints",
     "db:test:rls": "psql \"$SUPABASE_DB_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/rls.sql",
     "db:test:constraints": "psql \"$SUPABASE_DB_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/constraints.sql"

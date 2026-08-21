@@ -30,6 +30,13 @@ export const VISIBILITIES = Constants.public.Enums.visibility;
 export type TourAccess = Enums<"tour_access">;
 export const TOUR_ACCESS_LEVELS = Constants.public.Enums.tour_access;
 
+/**
+ * Which Event the Day Sheet draws in orange, or null for an ordinary schedule row. Never inferred
+ * from an Event's title — see the migration that adds it (M1c-04).
+ */
+export type EventKind = Enums<"event_kind">;
+export const EVENT_KINDS = Constants.public.Enums.event_kind;
+
 /** How a Travel moves people. */
 export type TravelMode = Enums<"travel_mode">;
 export const TRAVEL_MODES = Constants.public.Enums.travel_mode;

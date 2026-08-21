@@ -83,6 +83,11 @@ export function weekdayLabel(date: Date) {
   return WEEKDAY.format(date);
 }
 
+/** `WEDNESDAY` — the Day Sheet header writes the weekday out where the Tour view abbreviates it. */
+export function weekdayFullLabel(date: Date) {
+  return FULL_WEEKDAY.format(date);
+}
+
 export function dayOfMonthLabel(date: Date) {
   return DAY_OF_MONTH.format(date);
 }
@@ -209,4 +214,188 @@ export function todayEverywhere(instant: Date): { earliest: string; latest: stri
     earliest: calendarDateIn("Etc/GMT+12", instant),
     latest: calendarDateIn("Etc/GMT-14", instant),
   };
+}
+
+/**
+ * `PDT` — which zone the times on this Day are in.
+ *
+ * The Day Sheet has to say this. Every Event's time is local wall time at the place it happens
+ * (docs/adr/0001), so a sheet that prints "21:00" and nothing else is printing a number whose
+ * meaning depends on where the reader is standing — which is exactly the confusion the storage
+ * decision was made to avoid, reintroduced at the last step.
+ *
+ * The abbreviation is a property of an *instant*, not of a zone: the same Los Angeles Day is PDT
+ * in September and PST in December. So it is resolved at midday local on the Day in question, and
+ * midday is found rather than assumed. Local noon on date D is `D 12:00 UTC` shifted by the zone's
+ * offset, and offsets run from -12 to +14 — so `D 12:00 UTC` reads as somewhere between 00:00 and
+ * 26:00 local, which is date D unless the zone is east of UTC+12. `D 00:00 UTC` covers those, at
+ * 12:00–14:00 local. Two candidates, and one of them is always inside the day.
+ *
+ * A zone name `Intl` will not take falls back the same way `calendarDateIn` does — see
+ * `zoneFormatter` — and `en-US` prints an offset like `GMT+2` where a zone has no common
+ * abbreviation, which is honest rather than a failure.
+ */
+const zoneNameFormatters = new Map<string, Intl.DateTimeFormat | null>();
+
+/**
+ * Null rather than a fallback, and that is the difference between this and `zoneFormatter` above.
+ *
+ * `day.timezone` is free text with `not null default 'UTC'` and nothing validating it, so a zone
+ * `Intl` will not take is one typo away in both functions. `calendarDateIn` falls back to UTC
+ * because its answer is a comparison nobody reads — the documented cost is a today marker up to a
+ * day out. This answer is *printed*, in the header, next to every time on the sheet. Falling back
+ * would render `Big Sur · UTC` over a page of Pacific times: confidently wrong, and impossible to
+ * tell from a tour that really is on UTC. Saying nothing is the honest failure, and the caller
+ * already drops a null part rather than leaving a gap.
+ */
+function zoneNameFormatter(timeZone: string) {
+  const cached = zoneNameFormatters.get(timeZone);
+
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  let formatter: Intl.DateTimeFormat | null;
+  try {
+    formatter = new Intl.DateTimeFormat(LOCALE, { timeZone, timeZoneName: "short" });
+  } catch {
+    formatter = null;
+  }
+
+  zoneNameFormatters.set(timeZone, formatter);
+  return formatter;
+}
+
+export function zoneAbbreviation(timeZone: string, date: Date): string | null {
+  const formatter = zoneNameFormatter(timeZone);
+
+  if (!formatter) {
+    return null;
+  }
+
+  const target = calendarDateIn("UTC", date);
+
+  const middaySomewhere =
+    [12, 0]
+      .map((hour) => new Date(date.getTime() + hour * 3_600_000))
+      .find((candidate) => calendarDateIn(timeZone, candidate) === target) ?? date;
+
+  const part = formatter
+    .formatToParts(middaySomewhere)
+    .find((candidate) => candidate.type === "timeZoneName");
+
+  return part?.value ?? null;
+}
+
+/**
+ * `21:00` from the `HH:MM:SS` a Postgres `time` column arrives as.
+ *
+ * Truncated rather than formatted, deliberately. `Intl` would need an instant to format, which
+ * means resolving a wall time against a zone to print the same digits back — and the digits are
+ * the point: this is the number somebody typed into the advance, and it is rendered unconverted
+ * (docs/adr/0001). Anything that is not `HH:MM…` comes back as-is rather than being mangled.
+ */
+const WALL_TIME = /^(\d{2}):(\d{2})/;
+
+export function wallTimeLabel(value: string): string {
+  const match = WALL_TIME.exec(value);
+  return match ? `${match[1]}:${match[2]}` : value;
+}
+
+/**
+ * A wall time on a Day, resolved against its zone into the instant it actually happens.
+ *
+ * This exists for one line in docs/adr/0001: "chronological sorting must resolve wall time against
+ * zone rather than comparing stored strings". A Day that crosses zones is an ordinary travel day,
+ * and on one of them the strings lie — leave Tokyo at 10:00 JST, land in Los Angeles at 04:00 PDT
+ * the same Day, and sorting the text puts the landing before the departure.
+ *
+ * `offsetDays` is the Event's `day_offset`: an Event after midnight belongs to the Day it followed
+ * and its wall time is on the next calendar date, which has to be part of the instant or a 00:30
+ * van call sorts to the top of the sheet.
+ *
+ * Two passes, which is the standard shape and not a hedge. The first guesses the offset by asking
+ * what the zone read at the wall time treated as UTC; the second re-asks at the resulting instant,
+ * which is what fixes the hour on either side of a daylight-saving change. A wall time that does
+ * not exist at all — 02:30 on a spring-forward morning — resolves to a neighbouring instant rather
+ * than throwing, which for a sort is exactly enough.
+ *
+ * Returns null when the date or the time is unparseable, and the caller sorts those to the end
+ * rather than dropping them: an Event with no time is malformed under CONTEXT.md, and losing it
+ * silently off a day sheet is worse than showing it last with an empty time column.
+ */
+const zoneOffsetFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function zoneOffsetFormatter(timeZone: string) {
+  const cached = zoneOffsetFormatters.get(timeZone);
+
+  if (cached) {
+    return cached;
+  }
+
+  const options: Intl.DateTimeFormatOptions = {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  };
+
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat(LOCALE, { ...options, timeZone });
+  } catch {
+    formatter = new Intl.DateTimeFormat(LOCALE, { ...options, timeZone: "UTC" });
+  }
+
+  zoneOffsetFormatters.set(timeZone, formatter);
+  return formatter;
+}
+
+/** How far ahead of UTC a zone reads at a given instant, in milliseconds. */
+function zoneOffsetMs(timeZone: string, instant: number): number {
+  const parts = zoneOffsetFormatter(timeZone).formatToParts(new Date(instant));
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((candidate) => candidate.type === type)?.value);
+
+  /*
+   * `hour12: false` yields hour 24 for midnight in some engines rather than 0, and `Date.UTC`
+   * rolls that into the next day — which is the answer we want, so it is left alone rather than
+   * normalised into a special case.
+   */
+  const asUTC = Date.UTC(
+    part("year"),
+    part("month") - 1,
+    part("day"),
+    part("hour"),
+    part("minute"),
+    part("second"),
+  );
+
+  return asUTC - instant;
+}
+
+export function instantOfWallTime(
+  date: string,
+  time: string | null,
+  timeZone: string,
+  offsetDays = 0,
+): number | null {
+  const day = parseCalendarDate(date);
+  const match = time ? WALL_TIME.exec(time) : null;
+
+  if (!day || !match) {
+    return null;
+  }
+
+  const naive =
+    day.getTime() +
+    offsetDays * 86_400_000 +
+    Number(match[1]) * 3_600_000 +
+    Number(match[2]) * 60_000;
+
+  const firstPass = naive - zoneOffsetMs(timeZone, naive);
+  return naive - zoneOffsetMs(timeZone, firstPass);
 }

@@ -278,19 +278,140 @@ underneath it.
       affordance for the others. Left alone deliberately — single-tenant, one seeded Tour, and no
       artboard for a switcher, so building one would be inventing a screen. It becomes a task the
       first time a second Tour exists.
-- [ ] **M1c-04** Day Sheet — the deliverable. Schedule with `+1` handling, venue, hotel,
+- [x] **M1c-04** Day Sheet — the deliverable. Schedule with `+1` handling, venue, hotel,
       travel, notes. Per-viewer filtered by RLS.
-      Owns **which Event is the set time**, from M1c-03. `event` has a `title` and no type column,
-      so "the set" is a rule somebody has to write down — this screen needs it for the orange band
-      and the Tour view needs it for the `set 21:00` its artboard puts on today's row, which is the
-      one thing that screen could not build. Whatever is settled here, the Tour view reads.
-      Also owns **linking the Tour view's rows to a Day**. They are inert today because this route
-      does not exist.
+      `/day/[id]`, from `design/Main.dc.html`. One query with embedded resources, and PostgREST
+      resolves an embed as the same role in the same statement — so `event`, `travel` and
+      `accommodation_booking` each come back filtered by their own policies, the staff/tour split
+      included. There is no `visibility` filter in the screen and there must not be (docs/adr/0002).
+      A Day you may not read and a Day that does not exist are the same 404, deliberately: a 403 on
+      a real id beside a 404 on an invented one is an oracle for which Days exist, which is exactly
+      what a Share Link holder must not be able to ask (M1c-08).
+      Four things the one-line entry did not say, and what each was decided as.
+      **Which Event is the set time: a column, `event.kind`, and never the title.** `event` has free
+      text and no type, so "the set" had to be written down somewhere. Matching on the word fails
+      silently the first time somebody types "Showtime" or "Vance — 80 min", and it fails by
+      rendering an ordinary grey row where the one thing everybody opens the sheet for is meant to
+      be; M1c-03 turned down the identical shortcut for the unresolved chip. The enum has two values
+      and not a vocabulary of event types — `set` and `van_call` — because those are the two rows
+      the design draws in orange and every other row renders identically, so a wider column would be
+      structure no screen reads. **The label still comes from `title`**, so a bus tour writes "Bus
+      call" and gets BUS CALL; `kind` decides emphasis and nothing else. Nothing forbids two sets on
+      one Day — a matinee and an evening show is real, the sheet draws both, and the Tour view takes
+      the first and says so. Easier to add that constraint later than to unpick one.
+      The Tour view reads it, which closes M1c-03's open item: today's row now says `set 21:00`
+      where every other row says its city. A second query rather than an embed, so a sixty-date
+      routing does not drag every Event across the wire for ten of them, and it lands on the partial
+      index the migration adds. It fails soft — an Event query that blips logs and leaves the city.
+      **The seed has nothing for most of this screen, and the answer was not to seed more.** No
+      Events, no Travel, no bookings, no venue addresses, because the real routing has none and
+      M1a-08 would not invent any (docs/adr/0003). So every section renders only when it has
+      content, and the schedule — the reason anybody opens a day sheet — has an empty state naming
+      where times come from rather than a blank. On the real tour that is a true header, a true day
+      type and the tour manager's own note on three of the eight Days, and it fills in from the day
+      editor (M1c-07) or from extraction (M2).
+      That is not checkable by reading it, so there is also `supabase/fixtures/day-sheet.sql`, which
+      loads `design/Main.dc.html` into a local stack — the artboard's own times, notes and names,
+      not new fiction — and puts the built screen beside the approved one. Not the seed: nothing
+      applies it, `db reset` wipes it, CI never sees it, and every row carries an `f1c7` uuid.
+      **The PRODUCTION contact the artboard draws has no table, so it is not drawn.** A venue-side
+      production manager is not in the schema — `venue` has a name, an address and a note, a Person
+      is organization-scoped with no link to a room, and `design/DayEditor.dc.html` has no field for
+      one either, so a migration inventing that relationship would be inventing it for nobody. What
+      the schema does hold is who is running this Tour, which is what `design/ShareLink.dc.html`
+      draws in the same slot — so the sheet renders the Tour's admins, labelled with their `role`.
+      Under their own CONTACTS heading rather than inside VENUE, because filing a tour manager under
+      a heading that says VENUE says they work at the venue, and because three of the eight Days
+      have no venue at all. The gap is recorded against M1c-07 below.
+      **Seeing per-viewer filtering needs two accounts**, and one account cannot: signed in as the
+      seeded admin every record is visible and the staff-only branch never runs. The fixture adds a
+      second Person with `access = 'member'`, and the two were opened side by side — the member gets
+      the tour-visible hotel on 31 Aug and no HOTEL section at all on 2 Sep, and no TRAVEL section
+      where the staff-only flight is. Absent, not redacted, which is what whole-record visibility
+      means: there is no middle state to draw and nothing downstream has to know how to draw one.
+      Smaller things. Events sort by **instant**, resolved wall-time-against-zone, which docs/adr/0001
+      asks for in as many words — a Day that leaves Tokyo at 10:00 JST and lands in Los Angeles at
+      04:00 PDT sorts backwards on strings. `day_offset` rides inside the instant, so a 00:30 van
+      call lands after a 22:30 load-out without a second rule, and an Event whose zone differs from
+      the Day's says which zone it is in. An Event with no time sorts last and keeps its empty time
+      column rather than being dropped; CONTEXT.md says that is not an Event, and losing it silently
+      is worse than showing it. `MonoTime` grew the second orange size M1b-03 deferred until a screen
+      proved it needed one, and the `+1` badge became its own primitive placed beside the label —
+      the time column is a fixed 58px so a column of times aligns, and a badge does not fit in it.
+      The header says `Big Sur · PDT` where the artboard says "Big Sur, California", because there is
+      no state on `venue` or `day` and a two-letter country code reads worse than nothing.
+      Two things are on the screen that no artboard draws, both stated rather than smuggled: a back
+      chevron on the wordmark, because the artboards are standalone states and this is the screen
+      M1d-02 installs to a home screen, where a standalone window has no browser back button; and a
+      TRAVEL section built in HOTEL's shape, because the backlog asks the sheet for travel and it is
+      one of the two records the whole visibility split exists for. The footer the artboard draws —
+      COPY AS TEXT and print — is _not_ here: those are M1c-05 and M1c-06, and an orange primary
+      action that does nothing is worse than an absent one, which is the call M1c-03 made about its
+      two dead tabs.
+      Reviewed adversarially by a fresh-context agent before merge, which is the process
+      (AGENTS.md). Fifteen findings; thirteen fixed here, two rejected with a reason, none deferred.
+      Every one was reproduced before it was believed. Four are worth naming.
+      **Travel times printed with no zone, and the two zone columns were fetched and thrown away.**
+      A JFK→LAX leg rendered `08:00 – 11:00` under a header naming one zone, turning six hours into
+      three — on the record type most likely to cross a zone, eight lines below the function written
+      to stop exactly that happening to an Event, and under a header comment claiming the rule held
+      for every time on the sheet. Fixed, and the fixture grew the leg that shows it.
+      **The comment justifying a 1000-character unbreakable select string was false**, and it is the
+      shape AGENTS.md warns about — written, as it happens, in the same hour as a paragraph about
+      not writing them. It claimed newlines in the string make supabase-js infer `any`. Both halves
+      of the library eat whitespace: the type parser defines `Whitespace` as space, newline or tab
+      and strips it before every identifier, and `select()` strips it at runtime before building the
+      URL. Checked at both levels; the string is wrapped now and the inference is identical.
+      **One section rule per record.** `travel.map` and `bookings.map` each drew a full heading, so
+      a Day with a drive and a flight stacked two TRAVEL headings — invisible in a fixture holding
+      one of each, which is why the fixture now holds three. Fixing it moved the STAFF ONLY badge,
+      and the badge had to stay true: on the rule it speaks for the whole section, so it goes there
+      only when every record under it is staff-only — which is the single-record case the artboard
+      draws — and a mixed section labels the records instead. Confirmed as a member, who sees a
+      section with no badge rather than a gap where one was.
+      **`zoneAbbreviation` fell back to UTC on a zone `Intl` will not take**, so one typo in
+      `day.timezone` would print `Big Sur · UTC` over a page of Pacific times. It answers null now.
+      That is the opposite of `calendarDateIn`'s deliberate UTC fallback, and the difference is
+      whether the answer is compared or printed — both are commented with which they are.
+      The rest, briefly: `tel:` folded extension digits into the number, so "(831) 555-0147 x2"
+      dialled an eleven-digit number that connects to nothing — the very string the comment above it
+      claimed to handle. `setTimeOf` compared wall-time strings twelve lines below a comment
+      refusing to, and could not do better because the query omitted `timezone`; it takes the Day
+      and sorts by instant now. Five sections had no headings or landmarks on the longest screen in
+      the app. `aria-current` stayed on the `<li>` when the link moved inside it. A duplicated
+      `sr-only` announced "set time set 21:00". Contact keys collided on role plus name. Four
+      selected columns were never read, and `country`, `tour.id`, `ends_at_local` and
+      `accommodation.city` are gone. `CONTEXT.md` said "bus call" where the enum says `van_call`, and
+      the glossary now records which spelling the schema uses and why. The fixture's header claimed
+      "both phone numbers" when it has one, and stitched two artboards' venue notes without saying
+      so. `AGENTS.md` pointed at `npm run db:fixture` without the `psql`-is-not-installed caveat it
+      gives the SQL suites one paragraph later.
+      Rejected, both with reasons. The partial index this migration originally added on `kind` was
+      **removed rather than defended** — the reviewer was right that `event_day_id_order_idx` already
+      leads on `day_id` with the same column list, and filtering ten rows is free; the migration now
+      says why there is no index instead. And filtering the `tour_person` embed to admins in the
+      query was declined: it is a tour's roster, a handful of rows, RLS already says the roster is
+      readable to the tour, and a filter on a doubly-nested embed is a PGRST-shaped footgun for no
+      measurable gain. The dead columns beside it were removed, which was the half worth having.
+      One thing the review did not find and cost an hour anyway, now in AGENTS.md: a `next start`
+      from an earlier build held port 3000, so every `npm run dev` after it silently deferred to the
+      old server and three rounds of fixes appeared not to work. `rm -rf .next` does not help,
+      because the problem is which process is answering.
 - [ ] **M1c-05** Copy as text — plain-text day sheet on the clipboard, formatted to survive
       being pasted into WhatsApp.
 - [ ] **M1c-06** Print stylesheet for the Day Sheet — PDF via the browser, no render service.
 - [ ] **M1c-07** Day editor — day type, schedule rows, venue and accommodation links,
       visibility toggle, inline edit.
+      Owns **`event.kind`**, from M1c-04. The column decides which schedule row is the set and which
+      is the van call, and today the only thing that can write it is SQL — so the editor needs a
+      control for it, and it is the one field on a schedule row whose value is not free text.
+      Also inherits **the venue contact that has no table**, from the same task. `design/Main.dc.html`
+      prints a PRODUCTION contact under the venue and nothing in the schema can hold one: `venue` has
+      a name, an address and a note, and a Person is organization-scoped with no link to a room. It
+      needs a schema decision before it needs a screen — columns on `venue` are the cheap answer and
+      wrong the second a room has two contacts or a new promoter takes it over; a `venue_person`
+      join is the honest one and is a table nothing else asks for yet. Whichever it is, this artboard
+      is the one that would grow the field, so the decision belongs here.
       Two things left over from M1c-01 have to be settled before this screen writes anything, and
       both are harmless only while nothing mutates.
       **Login CSRF.** The callback establishes a session from a bare GET, so a link requested for
@@ -328,6 +449,14 @@ underneath it.
       landing on `/` therefore loses "that link has expired" and shows a bare sign-in form. With
       the list correct the link lands on `/auth/callback`, which answers `?error=link` and says
       so. Nothing in the app can recover the fragment server-side, so the allow-list is the fix.
+      **The deployed project is behind the repo and has to be caught up here.** As of M1c-04 it has
+      eight migrations and `supabase/migrations/` has ten: `person_invite` (M1c-02) and `event_kind`
+      (M1c-04) were never applied to it. Neither was an oversight worth fixing in place — applying
+      one out of order leaves a history that diverges from the files, and nothing is deployed
+      against that project yet. CI replays from zero into a throwaway Postgres and the drift check
+      compares against the committed files, so the repo has stayed the source of truth throughout.
+      Reconciling is part of deploying: apply the missing migrations in order, then confirm
+      `supabase db diff` against the remote is empty before pointing a domain at it.
 - [ ] **M1d-04** Dogfood pass — walk the real tour on a phone and write down what's wrong.
 
 ---

@@ -23,6 +23,12 @@ _Avoid_: Date, show, gig
 **Event**:
 Something happening at a clock time on a Day: lobby call, load-in, soundcheck, doors, set time,
 bus call. Anything without a time is not an Event.
+Two of those are not just examples. The **set** is what the Day exists for and the **van call** is
+the deadline that ends it, and a Day Sheet draws both differently from every other Event — so they
+are the two values of `event.kind`, and every other Event carries none (M1c-04). The vehicle is
+whatever the tour is on, so a bus tour writes "Bus call" in the Event's own title and that is what
+renders; the enum is spelled `van_call` because that is the word the approved artboards use, and it
+names the role rather than the vehicle.
 _Avoid_: Schedule item, appointment, activity
 
 **Venue**:

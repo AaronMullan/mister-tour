@@ -5,14 +5,16 @@ import { PanelButton } from "@/components/panel-button";
 import { SectionRule } from "@/components/section-rule";
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { calendarDateIn, dateRangeLabel, todayEverywhere } from "@/lib/tour/dates";
+import { dateRangeLabel, todayEverywhere } from "@/lib/tour/dates";
 import type { TourDay } from "@/lib/tour/day-list";
 import {
   TOUR_DAY_COLUMNS,
   chooseCurrentTour,
   groupByLeg,
+  todayDayId,
   tourCountsLabel,
 } from "@/lib/tour/day-list";
+import { setTimeOf } from "@/lib/tour/day-sheet";
 
 import { signOut } from "./auth/actions";
 import { DayRow } from "./day-row";
@@ -103,6 +105,38 @@ export default async function TourPage() {
   }
 
   /*
+   * The set time on today's row, which is the one thing `design/TourView.dc.html` draws that
+   * M1c-03 could not build: `event` has a free-text title and no type column, so "the set" was a
+   * rule nobody had written down. M1c-04 wrote it down as `event.kind`, and this reads it.
+   *
+   * A second query rather than an embed on the one above, and deliberately. At most one Day is
+   * today, so this asks about one Day rather than dragging every Event on a sixty-date routing
+   * across the wire to use ten of them. It is skipped entirely when the tour is not running, which
+   * is most days of most years.
+   */
+  const today = days.find((day) => day.id === todayDayId(days, now)) ?? null;
+  let setTime: string | null = null;
+
+  if (today) {
+    const { data: sets, error: setsError } = await supabase
+      .from("event")
+      // `timezone` because "the first set" is resolved against zone rather than by comparing the
+      // stored strings — see `setTimeOf`, and docs/adr/0001 behind it.
+      .select("starts_at_local, day_offset, timezone, kind")
+      .eq("day_id", today.id)
+      .eq("kind", "set");
+
+    // Not a reason to fail the screen. The day list is the screen; the set time is one line on one
+    // row of it, and a tour list that refuses to render because an Event query blipped is worse
+    // than a tour list with a city where a time would have been.
+    if (setsError) {
+      console.error("[tour] could not read today's set time", setsError.code, setsError.message);
+    } else {
+      setTime = setTimeOf(sets, today);
+    }
+  }
+
+  /*
    * Both ends of a Tour are nullable, and a run whose last date is not booked yet is an ordinary
    * thing rather than bad data. Each end falls back to the Days there actually are, separately —
    * a Tour with a start and no end still knows when its last Day is.
@@ -132,7 +166,7 @@ export default async function TourPage() {
           No days on this tour yet. They turn up here as soon as the routing is in.
         </p>
       ) : (
-        <DayList days={days} now={now} />
+        <DayList days={days} todayId={today?.id ?? null} setTime={setTime} />
       )}
 
       <TourNav />
@@ -161,21 +195,17 @@ export default async function TourPage() {
  * inheritance the rule exists to prevent. Only after a leg, and only on a tour that has one: a rule
  * above the first row would just repeat the blue border the tour panel already draws.
  */
-function DayList({ days, now }: { days: TourDay[]; now: Date }) {
+function DayList({
+  days,
+  todayId,
+  setTime,
+}: {
+  days: TourDay[];
+  todayId: string | null;
+  setTime: string | null;
+}) {
   const groups = groupByLeg(days);
   const hasLegs = groups.some((group) => group.leg !== null);
-
-  /*
-   * At most one row is today, and it is picked here rather than per row. Answering per Day against
-   * that Day's zone is right and does not guarantee uniqueness: on a routing that crosses the date
-   * line — an Auckland Day dated the 2nd and a Los Angeles Day dated the 1st — both are today at
-   * 05:00 UTC on the 2nd, which would render two tinted bands, two blue rules and two
-   * `aria-current="date"`, an attribute specified to mark *the* current item. The later Day wins,
-   * because a tour moves forward and that is the one being lived. A tie-break on a rare routing,
-   * not a claim about which is more truly today.
-   */
-  const todayId =
-    days.findLast((day) => calendarDateIn(day.timezone, now) === day.date)?.id ?? null;
 
   return (
     <div className="flex flex-col">
@@ -198,7 +228,12 @@ function DayList({ days, now }: { days: TourDay[]; now: Date }) {
             )}
             <ol aria-label={breaksFromALeg ? "Days not in a leg" : undefined}>
               {group.days.map((day) => (
-                <DayRow key={day.id} day={day} isToday={day.id === todayId} />
+                <DayRow
+                  key={day.id}
+                  day={day}
+                  isToday={day.id === todayId}
+                  setTime={day.id === todayId ? setTime : null}
+                />
               ))}
             </ol>
           </section>

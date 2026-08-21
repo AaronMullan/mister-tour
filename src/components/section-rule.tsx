@@ -11,6 +11,12 @@ type SectionRuleProps = {
    * the artboards have two section rules, not one with a colour knob.
    */
   tone?: "blue" | "dim";
+  /**
+   * Makes the label a heading and names it, for a screen that stacks several sections. Passed
+   * rather than assumed, because the rule is also used where there is nothing to be a heading of —
+   * the Tour view's bare divider between legs.
+   */
+  headingId?: string;
   /** Sits past the rule: a STAFF ONLY badge, a timezone, a count. */
   children?: ReactNode;
   className?: string;
@@ -22,10 +28,19 @@ type SectionRuleProps = {
  * Carries no padding of its own. Every artboard pads it differently because the padding belongs
  * to the surface around it, not to the rule.
  */
-export function SectionRule({ label, tone = "blue", children, className }: SectionRuleProps) {
+export function SectionRule({
+  label,
+  tone = "blue",
+  headingId,
+  children,
+  className,
+}: SectionRuleProps) {
   return (
     <div className={cn("flex items-center gap-2", className)}>
       <span
+        id={headingId}
+        role={headingId ? "heading" : undefined}
+        aria-level={headingId ? 2 : undefined}
         className={cn(
           "font-label font-semibold uppercase",
           tone === "blue" ? "text-blue text-13 tracking-20" : "text-dim text-12 tracking-20",

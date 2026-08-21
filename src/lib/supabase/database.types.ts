@@ -232,6 +232,7 @@ export type Database = {
           day_offset: number
           ends_at_local: string | null
           id: string
+          kind: Database["public"]["Enums"]["event_kind"] | null
           location: string | null
           notes: string | null
           organization_id: string
@@ -247,6 +248,7 @@ export type Database = {
           day_offset?: number
           ends_at_local?: string | null
           id?: string
+          kind?: Database["public"]["Enums"]["event_kind"] | null
           location?: string | null
           notes?: string | null
           organization_id: string
@@ -262,6 +264,7 @@ export type Database = {
           day_offset?: number
           ends_at_local?: string | null
           id?: string
+          kind?: Database["public"]["Enums"]["event_kind"] | null
           location?: string | null
           notes?: string | null
           organization_id?: string
@@ -731,6 +734,7 @@ export type Database = {
     }
     Enums: {
       day_type: "show" | "travel" | "off" | "press" | "rehearsal"
+      event_kind: "set" | "van_call"
       tour_access: "admin" | "member"
       travel_mode: "flight" | "drive" | "bus" | "train" | "ferry" | "other"
       visibility: "tour" | "staff"
@@ -862,6 +866,7 @@ export const Constants = {
   public: {
     Enums: {
       day_type: ["show", "travel", "off", "press", "rehearsal"],
+      event_kind: ["set", "van_call"],
       tour_access: ["admin", "member"],
       travel_mode: ["flight", "drive", "bus", "train", "ferry", "other"],
       visibility: ["tour", "staff"],

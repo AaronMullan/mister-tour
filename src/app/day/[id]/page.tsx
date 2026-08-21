@@ -1,0 +1,310 @@
+import type { PostgrestError } from "@supabase/supabase-js";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+
+import { DayTypeChip } from "@/components/day-type-chip";
+import { UnresolvedChip } from "@/components/unresolved-chip";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
+import type { Visibility } from "@/lib/supabase/types";
+import {
+  dayAndMonthLabel,
+  fullDateLabel,
+  parseCalendarDate,
+  weekdayFullLabel,
+  zoneAbbreviation,
+} from "@/lib/tour/dates";
+import { placeDetailOf, titleOf, unresolvedLabel } from "@/lib/tour/day-list";
+import {
+  DAY_SHEET_COLUMNS,
+  type SheetDay,
+  bookingLines,
+  contactsOf,
+  joinParts,
+  scheduleRows,
+  travelLines,
+} from "@/lib/tour/day-sheet";
+
+import { ChevronLeftIcon, NoteIcon } from "../../icons";
+import { Schedule } from "./schedule";
+import { Contact, LabelledLine, Section, SectionHeading, StaffOnlyBadge } from "./sections";
+
+/**
+ * The Day Sheet (M1c-04) — `design/Main.dc.html`, and the thing this product is for.
+ *
+ * Read entirely through RLS, and more of it than any screen so far. `createServerSupabaseClient`
+ * reaches Postgres as `authenticated` carrying the session's JWT, and the embedded resources below
+ * are resolved in the same statement as the same role — so `event`, `travel` and
+ * `accommodation_booking` are each filtered by their own policies on the way out, including the
+ * staff/tour split that ADR 0002 was written for. There is no `visibility` filter in this file and
+ * there must never be one.
+ *
+ * **A Day you may not read and a Day that does not exist are the same answer**, and that is not a
+ * missing case. RLS answers both with zero rows, so both land on `notFound()` — which is the
+ * behaviour you want: a 403 on a real id and a 404 on a made-up one is an oracle for which Days
+ * exist, on a table whose ids will shortly be handed to outsiders in Share Links (M1c-08).
+ *
+ * **WHAT THE SEED DOES NOT HAVE, AND WHAT THIS DOES ABOUT IT.** The real tour has no Events, no
+ * Travel, no Accommodation bookings and no venue addresses, because the real routing has none and
+ * M1a-08 refused to invent any — the seed is the grounding context M2's extraction gets graded
+ * against, and a plausible fabricated record there is worse than an absent one (docs/adr/0003).
+ * That leaves almost the whole body of this screen with nothing to draw on the tour it is built
+ * for, and AGENTS.md says the screen has to decide what to do about that and say which it chose.
+ *
+ * It chose to render honestly and say so on the screen. Every section below appears only when it
+ * has content, except the schedule, which is the reason anybody opens a day sheet and so has an
+ * empty state that names where the schedule comes from instead of a blank. On the seeded tour that
+ * gives a real header, a real day type, and the tour manager's own note on three of the eight
+ * Days — which is exactly as much as is true — and the sections fill in as the advance arrives,
+ * either through the day editor (M1c-07) or through extraction (M2).
+ *
+ * That is unverifiable by reading it, so it is not the whole answer. `supabase/fixtures/day-sheet.sql`
+ * loads `design/Main.dc.html` into a local stack — the artboard's own times, notes and names, not
+ * new fiction — so the built screen can be put beside the approved one. It is not the seed, `db
+ * reset` does not apply it, and CI does not run it.
+ */
+
+export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
+  const { id } = await params;
+  const supabase = await createServerSupabaseClient();
+
+  const { data, error } = await supabase
+    .from("day")
+    .select(DAY_SHEET_COLUMNS)
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error) {
+    /*
+     * An id that is not a uuid reaches Postgres as one and is refused by the type, not by a
+     * policy — `22P02 invalid input syntax for type uuid`. That is "no such day" rather than a
+     * fault, and it is the shape a crawler or a mistyped link arrives in, so it is answered the
+     * same way a real miss is rather than logged as a failure.
+     */
+    if (error.code === "22P02") {
+      notFound();
+    }
+
+    return <LoadFailure error={error} />;
+  }
+
+  if (!data) {
+    notFound();
+  }
+
+  const day: SheetDay = data;
+
+  const date = parseCalendarDate(day.date);
+  const zone = date ? zoneAbbreviation(day.timezone, date) : null;
+  const rows = scheduleRows(day);
+  const contacts = contactsOf(day);
+  const travel = travelLines(day);
+  const bookings = bookingLines(day);
+
+  const unresolved = unresolvedLabel(day);
+  const placeLine = joinParts([placeDetailOf(day), zone]);
+  const venueAddress = day.venue?.address?.trim() || null;
+  const venueNotes = day.venue?.notes?.trim() || null;
+
+  return (
+    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col pb-6">
+      <TopBar tourName={day.tour?.name ?? null} />
+
+      <header className="bg-panel border-blue px-gutter border-b-2 pt-5 pb-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-col gap-0.5">
+            <span className="font-label text-dim text-13 tracking-20 uppercase">
+              {date ? weekdayFullLabel(date) : ""}
+            </span>
+            {/*
+             * The whole date is here for anything reading the page aloud, because "2 Sep" beside a
+             * weekday is a fragment — the same call `src/app/day-row.tsx` makes about its two-line
+             * date column, and made the same way rather than left to `dateTime`, which no screen
+             * reader announces.
+             */}
+            <h1 className="font-label text-46 leading-flush font-bold uppercase">
+              <span className="sr-only">{date ? fullDateLabel(date) : day.date}</span>
+              <span aria-hidden>{date ? dayAndMonthLabel(date) : day.date}</span>
+            </h1>
+          </div>
+          <DayTypeChip dayType={day.day_type} />
+        </div>
+
+        <div className="mt-3.5 flex flex-col gap-0.75">
+          <p className="flex flex-wrap items-center gap-2">
+            <span className="text-19 font-semibold">{titleOf(day)}</span>
+            {/*
+             * The same chip the Tour view puts on this Day's row, on the screen that row links to.
+             * Derived from the record rather than parsed out of the note (M1c-03), and it says
+             * which field is missing rather than that something is.
+             */}
+            {unresolved && <UnresolvedChip label={unresolved} />}
+          </p>
+          {/*
+           * `Big Sur · PDT`. The artboard writes "Big Sur, California" and there is no state on
+           * `venue` or on `day` to write — country is a two-letter code, which reads worse than
+           * nothing. The zone is not decoration: every time on this sheet is local wall time at
+           * the place it happens (docs/adr/0001), so a sheet that prints 21:00 and does not say
+           * where is printing a number whose meaning depends on the reader.
+           */}
+          {placeLine && <p className="text-dim text-14">{placeLine}</p>}
+        </div>
+      </header>
+
+      {day.notes?.trim() && (
+        <div className="bg-selected border-rule px-gutter flex items-start gap-2.5 border-b py-3">
+          {/*
+           * The artboard draws this lamp in the same amber as the unresolved chip, and it means
+           * the same thing in a different tense: a human wrote this down because a human needs to
+           * read it. So it takes the `unresolved` role rather than introducing a sixth hue.
+           */}
+          <NoteIcon size={16} className="text-unresolved mt-px shrink-0" />
+          <p className="text-ink-soft text-13 text-pretty">{day.notes}</p>
+        </div>
+      )}
+
+      <section aria-labelledby="schedule-heading" className="flex flex-col">
+        <SectionHeading id="schedule-heading" label="Schedule" />
+        {rows.length === 0 ? (
+          <p className="text-dim px-gutter text-15 pt-1 pb-4 text-pretty">
+            No schedule on this day yet. Times arrive from the advance — load-in, soundcheck, doors
+            and the set — and turn up here as soon as they are in.
+          </p>
+        ) : (
+          <Schedule rows={rows} />
+        )}
+      </section>
+
+      {(venueAddress || venueNotes) && (
+        <Section label="Venue">
+          {venueAddress && <p className="text-15 text-pretty">{venueAddress}</p>}
+          {venueNotes && (
+            <LabelledLine label="Note">
+              <span className="text-ink-soft">{venueNotes}</span>
+            </LabelledLine>
+          )}
+        </Section>
+      )}
+
+      {/*
+       * Under their own heading, and not inside VENUE where both artboards draw a contact.
+       * `design/Main.dc.html` puts the venue's own production manager there and there is no table
+       * for one — so the contacts this screen *can* render are the Tour's, and filing Rae Okafor
+       * under a heading that says VENUE would say she works at the Juniper Ridge Library. It also
+       * has to survive a Day with no venue at all, which is three of the eight on the seeded tour.
+       */}
+      {contacts.length > 0 && (
+        <Section label="Contacts">
+          {contacts.map((contact) => (
+            <Contact key={contact.id} contact={contact} />
+          ))}
+        </Section>
+      )}
+
+      {/*
+       * One rule for the section, not one per record. A Day with a drive to the airport and a
+       * flight out of it has two Travel records and one TRAVEL heading — the first version drew
+       * the rule inside the map and stacked two identical headings, which the fixture could not
+       * show because it holds one of each.
+       *
+       * Which moves the STAFF ONLY badge, and the badge has to stay true. On the rule it is a
+       * statement about the whole section, so it goes there only when every record under it is
+       * staff-only — the single-record case `design/Main.dc.html` draws, and the case the artboard
+       * is therefore still honoured in. A mixed section labels the records instead, because a rule
+       * saying STAFF ONLY over a booking the whole tour can read is worse than no badge at all.
+       */}
+      {travel.length > 0 && (
+        <Section label="Travel" badge={sectionBadge(travel)}>
+          {travel.map((leg) => (
+            <div key={leg.id} className="flex flex-col gap-1">
+              <p className="text-15 flex flex-wrap items-baseline gap-2">
+                <span>{leg.headline}</span>
+                {leg.arrivesNextDay && <span className="text-dim text-13">arrives next day</span>}
+                {entryBadge(travel, leg.visibility)}
+              </p>
+              {leg.meta && <p className="text-dim text-14 font-mono">{leg.meta}</p>}
+              {leg.notes && <p className="text-ink-soft text-13 text-pretty">{leg.notes}</p>}
+            </div>
+          ))}
+        </Section>
+      )}
+
+      {bookings.length > 0 && (
+        <Section label="Hotel" badge={sectionBadge(bookings)}>
+          {bookings.map((booking) => (
+            <div key={booking.id} className="flex flex-col gap-1">
+              <p className="text-15 flex flex-wrap items-baseline gap-2 text-pretty">
+                <span>{booking.headline}</span>
+                {entryBadge(bookings, booking.visibility)}
+              </p>
+              {booking.meta && <p className="text-dim text-14 font-mono">{booking.meta}</p>}
+            </div>
+          ))}
+        </Section>
+      )}
+    </main>
+  );
+}
+
+/** STAFF ONLY on the rule, but only while it is true of everything under it. */
+function sectionBadge(records: { visibility: Visibility }[]) {
+  return records.every((record) => record.visibility === "staff") ? <StaffOnlyBadge /> : undefined;
+}
+
+/** …and on the record itself when the section is mixed, where the rule cannot speak for it. */
+function entryBadge(records: { visibility: Visibility }[], visibility: Visibility) {
+  const uniform = records.every((record) => record.visibility === "staff");
+  return !uniform && visibility === "staff" ? <StaffOnlyBadge /> : null;
+}
+
+/**
+ * The bar across the top, and the only way back.
+ *
+ * `design/Main.dc.html` draws the wordmark and the tour's name and neither is a link, because the
+ * artboards are standalone states — nothing in them arrives from anywhere. This one does: the Tour
+ * view's rows point here as of this task, and this is the screen M1d-02 installs to a home screen,
+ * where a standalone window has no browser back button. So the wordmark is the way back, with the
+ * chevron that makes it look like one.
+ *
+ * The footer `design/Main.dc.html` draws — COPY AS TEXT and the print button — is not here. Those
+ * are M1c-05 and M1c-06, and an orange primary action that does nothing is a worse thing to ship
+ * than an absent one; M1c-03 made the same call about its two dead tabs.
+ */
+function TopBar({ tourName }: { tourName: string | null }) {
+  return (
+    <div className="border-rule bg-panel px-gutter flex items-center justify-between gap-3 border-b pt-3.5 pb-3">
+      <Link href="/" className="text-blue -ml-1 flex items-center gap-1">
+        <ChevronLeftIcon size={16} />
+        <span className="font-label text-13 tracking-22 font-bold uppercase">Mister Tour</span>
+      </Link>
+      {tourName && (
+        <span className="font-label text-dim text-13 tracking-12 truncate uppercase">
+          {tourName}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A query that came back an error, said plainly and logged loudly — the shape `src/app/page.tsx`
+ * settled on, and for the reason written there: a Postgrest error here is a transport or a schema
+ * problem, and telling somebody they are off the tour because a connection blipped is a lie.
+ */
+function LoadFailure({ error }: { error: PostgrestError }) {
+  console.error("[day sheet] could not read the day", error.code, error.message);
+
+  return (
+    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
+      <TopBar tourName={null} />
+      <div className="px-gutter flex flex-1 flex-col justify-center gap-5 py-12">
+        <h1 className="font-label text-34 tracking-4 font-bold uppercase">
+          Could not load this day
+        </h1>
+        <p className="text-dim text-15 text-pretty">
+          Something went wrong reading it. This is not about your access — reload the page and it
+          will most likely be here.
+        </p>
+      </div>
+    </main>
+  );
+}

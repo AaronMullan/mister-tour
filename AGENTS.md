@@ -45,6 +45,10 @@ carry on, or propose changing the ADR explicitly.
 
 Migrations live in `supabase/migrations/` and are applied through the Supabase MCP tools.
 `supabase/seed.sql` holds the real tour and is applied on every `supabase db reset`.
+`supabase/fixtures/` is **not** the seed — nothing applies it, CI does not run it, and it exists so
+a screen with no data in the real routing can still be looked at (M1c-04). `npm run db:fixture`
+shells out to `psql` like `db:test` does, so it does not run here either; the docker form below
+does.
 
 ## Working on this
 
@@ -106,6 +110,23 @@ sentences get skimmed along with the rest.
 - A function EXECUTE denial raised under `set local role` **segfaults** the Postgres image the local
   stack and CI both run, reproducibly. Assert grants with `has_function_privilege` instead. It does
   not happen through PostgREST, where an ungranted RPC is an ordinary 401.
+- **A file convention added while `next dev` is running may not be picked up, and the symptom is a
+  blank page rather than an error.** Turbopack served a bare `<html id="__next_error__">` for a
+  `notFound()` with the new `not-found.tsx` sitting right there on disk — the copy was in the HTML
+  and the client wiped it. `rm -rf .next` and start again.
+- **`npm run dev` does not fail when something else already holds port 3000 — it defers to it**,
+  prints "You can access the existing server at http://localhost:3000", and exits 0. A `next start`
+  left over from a build therefore keeps serving the code that was built, and every subsequent
+  `npm run dev` looks like it worked while the browser shows a tree three rounds of edits old.
+  `rm -rf .next` does not help, because the problem is which process is answering. Check with
+  `lsof -nP -iTCP:3000 -sTCP:LISTEN` before believing that an edit had no effect; note that both
+  `next dev` and `next start` show up in `ps` as `next-server`, so `pkill -f "next dev"` misses one.
+- A `supabase db diff` that is interrupted can leave its shadow database running on `shadow_port`
+  (54320), and every later diff then fails with "Try stopping the running project". It is an
+  unnamed container carrying `com.supabase.cli.project=mister-tour`; remove it and retry.
+- **`supabase/tests/rls.sql` owns five addresses** — `admin@`, `crew@`, `stranger@`, `outsider@`
+  and `invitee@example.test` — and `auth.users` is unique on email. `npm run invite` to any of them
+  makes the suite fail while building its own fixtures, on a database with nothing wrong with it.
 
 ## Design
 

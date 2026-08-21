@@ -1,4 +1,5 @@
 import type { DayType } from "@/lib/supabase/types";
+import { calendarDateIn } from "@/lib/tour/dates";
 
 /**
  * What the Tour view makes of a list of Days (M1c-03).
@@ -232,6 +233,27 @@ export function chooseCurrentTour<T extends Dated>(
       return ended !== null && (bestSoFar === null || ended > bestSoFar) ? tour : latest;
     }, null) ?? null
   );
+}
+
+/**
+ * Which Day is today, out of the ones on this Tour — or null when the tour is not running.
+ *
+ * Lifted out of the Tour view as of M1c-04, because the page needs the answer before it renders:
+ * today's row is the one that carries the set time, and fetching that is a query about one Day.
+ *
+ * Answered per Day against the zone that Day carries, which is docs/adr/0001's argument about
+ * Events applied to the Day itself — a show in Big Sur is still tonight's show to somebody checking
+ * their phone at 01:00 in a hotel two zones away.
+ *
+ * That is right and does not guarantee uniqueness. On a routing that crosses the date line — an
+ * Auckland Day dated the 2nd beside a Los Angeles Day dated the 1st — both are today at 05:00 UTC
+ * on the 2nd, which would render two tinted bands and two `aria-current="date"`, an attribute
+ * specified to mark *the* current item. The later Day wins, because a tour moves forward and that
+ * is the one being lived. A tie-break on a rare routing, not a claim about which is more truly
+ * today.
+ */
+export function todayDayId(days: TourDay[], now: Date): string | null {
+  return days.findLast((day) => calendarDateIn(day.timezone, now) === day.date)?.id ?? null;
 }
 
 /** `8 days · 5 shows` — the mono line beside the dates. Silent about shows when there are none. */

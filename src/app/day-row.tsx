@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { DayTypeChip, dayTypeFillClass } from "@/components/day-type-chip";
 import { UnresolvedChip } from "@/components/unresolved-chip";
 import { cn } from "@/lib/cn";
@@ -15,12 +17,19 @@ import { placeDetailOf, placeOf, titleOf, unresolvedLabel } from "@/lib/tour/day
  * whichever Tailwind happened to write later in the stylesheet. Same reason `PanelButton` keeps its
  * heights out of its type ramp.
  *
- * The row does not link anywhere yet. Its destination is the Day Sheet, which is M1c-04.
+ * The row is a link to the Day Sheet as of M1c-04, which is what the whole row has been shaped
+ * like since M1b — 44px tall, the touch target the design is built to. The anchor wraps the row's
+ * contents rather than the `<li>`, so the list stays a list of items and each item holds exactly
+ * one thing to press.
+ *
+ * Its accessible name is the day, the place and the day type in that order — which is what the row
+ * already says visually, so nothing is added for a screen reader that a sighted reader does not
+ * get. The `sr-only` full date inside it does the work `<time datetime>` looks like it should.
  */
 
 const ROW = {
   today: "bg-selected border-blue border-y py-3.5",
-  other: "border-rule-soft border-b py-3",
+  other: "border-rule-soft hover:bg-stripe border-b py-3",
 } as const;
 
 const WEEKDAY = { today: "text-blue", other: "text-dim" } as const;
@@ -29,7 +38,21 @@ const BAR = { today: "h-10", other: "h-8.5" } as const;
 const STACK = { today: "gap-0.75", other: "gap-0.5" } as const;
 const TITLE = { today: "text-16 font-semibold", other: "text-15" } as const;
 
-export function DayRow({ day, isToday }: { day: TourDay; isToday: boolean }) {
+export function DayRow({
+  day,
+  isToday,
+  setTime,
+}: {
+  day: TourDay;
+  isToday: boolean;
+  /**
+   * `21:00` on today's row, from the Day's Event marked `kind = 'set'` (M1c-04). Null on every
+   * other row, and on a today that is not a show — `design/TourView.dc.html` draws it on one row
+   * only, because on the day you are living the useful fact is when you go on, and which city you
+   * are in is the one thing you already know.
+   */
+  setTime: string | null;
+}) {
   const state = isToday ? "today" : "other";
 
   const date = parseCalendarDate(day.date);
@@ -38,59 +61,84 @@ export function DayRow({ day, isToday }: { day: TourDay; isToday: boolean }) {
   const unresolved = unresolvedLabel(day);
 
   return (
-    // `aria-current="date"` rather than "true": this is the row for today's date, and the TODAY
-    // badge beside it is the same fact drawn.
-    <li
-      aria-current={isToday ? "date" : undefined}
-      className={cn("px-gutter min-h-touch flex items-center gap-3", ROW[state])}
-    >
-      {/*
-       * The column shows two lines, "MON" and "31", which is all anyone needs beside seven other
-       * rows and is useless read out on its own. `dateTime` is machine-readable and looks like the
-       * fix; it is not, because no screen reader announces the attribute — left at that, the
-       * accessible name is still "Mon" "31", and with no text node between the two spans it can
-       * come out as "Mon31". So the whole date is here as text and the two halves are hidden from
-       * the accessibility tree, rather than said twice.
-       */}
-      <time dateTime={day.date} className="flex w-10 shrink-0 flex-col items-center text-center">
-        <span className="sr-only">{date ? fullDateLabel(date) : day.date}</span>
+    <li>
+      <Link
+        href={`/day/${day.id}`}
+        // On the link rather than on the `<li>`, because the link is the thing a reader lands on:
+        // in a screen reader's list of links, current-item state on the element around it is state
+        // nobody reaches. The TODAY badge beside it is the same fact drawn, and `"date"` rather
+        // than `"true"` because this is the row for today's date.
+        aria-current={isToday ? "date" : undefined}
+        /*
+         * `text-ink` because the row is an anchor now, and `globals.css` paints every anchor blue
+         * — which is right for a phone number in a day sheet and wrong for a whole row, where the
+         * venue name would come out the colour the design reserves for structure and navigation. A
+         * utility beats the base layer whatever the state, so this holds through `a:hover` too, and
+         * the hover cue is a background rather than a colour. Chosen once per state in the table
+         * above for the usual reason: `cn` joins and does not resolve.
+         */
+        className={cn("px-gutter min-h-touch text-ink flex items-center gap-3", ROW[state])}
+      >
+        {/*
+         * The column shows two lines, "MON" and "31", which is all anyone needs beside seven other
+         * rows and is useless read out on its own. `dateTime` is machine-readable and looks like the
+         * fix; it is not, because no screen reader announces the attribute — left at that, the
+         * accessible name is still "Mon" "31", and with no text node between the two spans it can
+         * come out as "Mon31". So the whole date is here as text and the two halves are hidden from
+         * the accessibility tree, rather than said twice.
+         */}
+        <time dateTime={day.date} className="flex w-10 shrink-0 flex-col items-center text-center">
+          <span className="sr-only">{date ? fullDateLabel(date) : day.date}</span>
+          <span
+            aria-hidden
+            className={cn("font-label text-11 tracking-14 uppercase", WEEKDAY[state])}
+          >
+            {date ? weekdayLabel(date) : ""}
+          </span>
+          <span aria-hidden className={cn("font-label leading-none font-bold", DAY_NUMBER[state])}>
+            {date ? dayOfMonthLabel(date) : day.date}
+          </span>
+        </time>
+
+        {/* The day type, as a colour. The word for it is in the chip below. */}
         <span
           aria-hidden
-          className={cn("font-label text-11 tracking-14 uppercase", WEEKDAY[state])}
-        >
-          {date ? weekdayLabel(date) : ""}
-        </span>
-        <span aria-hidden className={cn("font-label leading-none font-bold", DAY_NUMBER[state])}>
-          {date ? dayOfMonthLabel(date) : day.date}
-        </span>
-      </time>
+          className={cn("w-1 shrink-0", BAR[state], dayTypeFillClass(day.day_type))}
+        />
 
-      {/* The day type, as a colour. The word for it is in the chip below. */}
-      <span
-        aria-hidden
-        className={cn("w-1 shrink-0", BAR[state], dayTypeFillClass(day.day_type))}
-      />
+        <span className={cn("flex min-w-0 grow flex-col", STACK[state])}>
+          {/*
+           * A venue name is the day, so it takes full ink. "Travel" or "Day off" is a label for the
+           * absence of one and steps back to `ink-soft`, which is what the artboard does on both.
+           */}
+          <span className={cn("truncate", TITLE[state], !place && "text-ink-soft")}>
+            {titleOf(day)}
+          </span>
+          <span className="flex min-w-0 items-center gap-2">
+            <DayTypeChip dayType={day.day_type} variant="inline" />
+            {/*
+             * On today's row the set time takes the slot the city has on every other row, which is
+             * what `design/TourView.dc.html` draws — and it is the right trade rather than a
+             * shortage of space. On the day you are living, "Big Sur" is the one fact you have
+             * already got; what you keep reopening the app for is what time you go on. The city is
+             * still on the Day Sheet this row links to, one tap away.
+             */}
+            {setTime ? (
+              // "set 21:00" is already a phrase, unlike the bare "+1" the badge prefixes.
+              <span className="text-ink-soft text-13 font-mono">set {setTime}</span>
+            ) : (
+              detail && <span className="text-dim text-13 truncate">{detail}</span>
+            )}
+            {unresolved && <UnresolvedChip label={unresolved} className="shrink-0" />}
+          </span>
+        </span>
 
-      <span className={cn("flex min-w-0 grow flex-col", STACK[state])}>
-        {/*
-         * A venue name is the day, so it takes full ink. "Travel" or "Day off" is a label for the
-         * absence of one and steps back to `ink-soft`, which is what the artboard does on both.
-         */}
-        <span className={cn("truncate", TITLE[state], !place && "text-ink-soft")}>
-          {titleOf(day)}
-        </span>
-        <span className="flex min-w-0 items-center gap-2">
-          <DayTypeChip dayType={day.day_type} variant="inline" />
-          {detail && <span className="text-dim text-13 truncate">{detail}</span>}
-          {unresolved && <UnresolvedChip label={unresolved} className="shrink-0" />}
-        </span>
-      </span>
-
-      {isToday && (
-        <span className="font-label text-ground bg-blue text-11 tracking-16 shrink-0 px-1.75 py-0.75 font-bold uppercase">
-          Today
-        </span>
-      )}
+        {isToday && (
+          <span className="font-label text-ground bg-blue text-11 tracking-16 shrink-0 px-1.75 py-0.75 font-bold uppercase">
+            Today
+          </span>
+        )}
+      </Link>
     </li>
   );
 }
