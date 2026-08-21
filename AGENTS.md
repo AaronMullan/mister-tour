@@ -75,6 +75,38 @@ Palette roles, which are a system and not a mood:
 Type: Barlow Condensed for panel labels (uppercase, wide tracking), Archivo for body,
 IBM Plex Mono for every time and reference code so digits stay tabular.
 
+## Look and feel
+
+All of the above is tokenised in `src/app/globals.css` under `@theme` (M1b). Use the tokens; the
+hex above is the summary and the artboards are the source. Read that file before writing UI —
+it is commented, and two of its decisions will surprise you:
+
+- **Tailwind's default palette, type ramp and tracking scale are cleared, not extended.** The
+  palette is a closed system, so `bg-zinc-800` and `text-lg` are not near misses — they are
+  classes that do not exist and will render as nothing at all.
+- **The type ramp is named in px and valued in rem.** `text-15` is 15px at the default root and
+  scales with the reader's font size, as does Tailwind's rem-based spacing alongside it.
+
+The namespaces: surfaces `ground` `stripe` `card` `panel` `selected`, tinted bands `band-set`
+`band-confirmed`, rules `rule` `rule-soft`, ink `ink` `ink-soft` `dim` `faint` `ink-set`, roles
+`blue` `blue-bright` `green` `orange`, and `day-show` `day-travel` `day-off` `day-press`
+`day-rehearsal`. Type is `text-11` … `text-62`, tracking is `tracking-4` … `tracking-28` in
+hundredths of an em, and the faces are `font-label` `font-body` `font-mono`. Two named spacing
+steps: `px-gutter` (18px, the phone gutter on every artboard) and `h-touch` (44px, what every
+row and control is built to).
+
+Fonts are loaded by `next/font` in `src/app/layout.tsx` and declared in a **plain `@theme`**.
+Not `@theme inline`, which is what create-next-app leaves behind: `inline` never emits the token,
+so Preflight resolves `--default-font-family` against a variable that does not exist and the
+whole document falls back to the system stack. That failure is visible only in the built CSS.
+
+Primitives live in `src/components/` — `SectionRule`, `DayTypeChip`, `MonoTime`, `PanelButton`.
+`cn` in `src/lib/cn.ts` joins class names and nothing else; there is no `tailwind-merge`, so a
+`className` that conflicts with a base class resolves by stylesheet order and is a coin toss. If
+a primitive needs to vary, add a prop rather than overriding it from outside.
+
+`src/app/page.tsx` is a specimen of the tokens and primitives, standing in until M1c-03.
+
 ## The tour in the seed data
 
 Marisol Vance, Coast Road Solo 2026, 31 Aug – 7 Sep. Real dates, real venues — this is the
