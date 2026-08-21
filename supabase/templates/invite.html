@@ -1,0 +1,36 @@
+<!--
+  The invite email (M1c-02).
+
+  Overridden for the same reason the magic-link template is, and one more.
+
+  The reason it shares: the stock invite template sends `{{ .ConfirmationURL }}`, which goes
+  through the auth server's own `/verify` and comes back as a PKCE code. A code only works in the
+  browser that asked for the link, and nobody asked for this one — an invite is unsolicited by
+  definition, so the browser that "asked" is a server in another region. A `{{ .TokenHash }}`
+  verifies anywhere, which is what lets an invite be opened on a phone.
+
+  The reason it does not: `{{ .RedirectTo }}` here is `/auth/callback/<invite token>`, and that
+  token is the whole of the claim. The auth link proves an inbox; the invite token names the Person
+  the account is being linked to. One click carries both, because an address cannot be trusted to
+  name a Person — one `info@` belongs to three people at the same venue (docs/adr/0005).
+
+  The token is a path segment rather than a query parameter on purpose; the callback route says
+  why, at some length.
+-->
+<h2>You're on the tour</h2>
+
+<p>
+  You've been added to a tour on Mister Tour — day sheets, schedules, venues and where everyone is
+  sleeping, for the whole touring party.
+</p>
+
+<p>
+  <a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=invite">Open Mister Tour</a>
+</p>
+
+<p>Open it on whichever device you want to read the tour on. It expires in an hour.</p>
+
+<p>
+  If you didn't expect this, nothing has happened yet and you can ignore it — the link is the only
+  thing that would sign you in.
+</p>

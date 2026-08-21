@@ -22,6 +22,10 @@
 --   share_link_revoked  logged out, holding a Share Link with revoked_at set
 --   anon                logged out with no token at all
 --
+-- `person_invite` (M1c-02) joins them as a thirteenth table, and the claim itself is exercised in
+-- the write block: a valid token links an account to the Person it names, and an expired, revoked,
+-- spent or wrong-account one links nothing.
+--
 -- Two expectations are deliberate rather than accidental and worth reading twice. `stranger` sees
 -- the organization's Venues and Accommodations: those are places, they survive across Tours, and
 -- the point of keeping them is that the next tour benefits from the last one's notes. What
@@ -43,12 +47,16 @@ declare
   au_crew uuid := gen_random_uuid();
   au_stranger uuid := gen_random_uuid();
   au_outsider uuid := gen_random_uuid();
-  p_admin uuid; p_crew uuid; p_stranger uuid; p_outsider uuid;
+  au_invitee uuid := gen_random_uuid();
+  p_admin uuid; p_crew uuid; p_stranger uuid; p_outsider uuid; p_invitee uuid;
   v_act uuid; v_tour uuid; v_venue1 uuid; v_venue2 uuid; v_accom uuid;
   v_day1 uuid; v_day2 uuid;
   tok_valid text := 'test-token-valid-' || gen_random_uuid();
   tok_expired text := 'test-token-expired-' || gen_random_uuid();
   tok_revoked text := 'test-token-revoked-' || gen_random_uuid();
+  inv_live text := 'test-invite-live-' || gen_random_uuid();
+  inv_expired text := 'test-invite-expired-' || gen_random_uuid();
+  inv_revoked text := 'test-invite-revoked-' || gen_random_uuid();
 begin
   insert into _fx values ('org_a', org_a), ('org_b', org_b);
 
@@ -56,7 +64,9 @@ begin
     (au_admin,    'admin@example.test'),
     (au_crew,     'crew@example.test'),
     (au_stranger, 'stranger@example.test'),
-    (au_outsider, 'outsider@example.test');
+    (au_outsider, 'outsider@example.test'),
+    -- An account with no Person at all, which is what everyone looks like before they claim.
+    (au_invitee,  'invitee@example.test');
 
   insert into public.organization (id, name) values
     (org_a, 'Fixture Org A'), (org_b, 'Fixture Org B');
@@ -69,6 +79,11 @@ begin
   values (org_a, au_stranger, 'Fixture Stranger') returning id into p_stranger;
   insert into public.person (organization_id, auth_user_id, full_name)
   values (org_b, au_outsider, 'Fixture Outsider') returning id into p_outsider;
+
+  -- Nobody's account yet, and not on the Tour: an invite links an account to a Person and grants
+  -- nothing by itself, so this row is what the claim assertions below aim at.
+  insert into public.person (organization_id, full_name, email)
+  values (org_a, 'Fixture Invitee', 'invitee@example.test') returning id into p_invitee;
 
   insert into public.act (organization_id, name)
   values (org_a, 'Fixture Act') returning id into v_act;
@@ -116,15 +131,28 @@ begin
     (org_a, v_day1, private.hash_share_token(tok_expired), 'expired', now() - interval '1 day',  null),
     (org_a, v_day1, private.hash_share_token(tok_revoked), 'revoked', now() + interval '7 days', now());
 
+  -- Three invites for one Person, in the three states the claim has to tell apart.
+  insert into public.person_invite
+    (organization_id, person_id, email, token_hash, expires_at, revoked_at, created_by)
+  values
+    (org_a, p_invitee, 'invitee@example.test', private.hash_invite_token(inv_live),
+     now() + interval '7 days', null, p_admin),
+    (org_a, p_invitee, 'invitee@example.test', private.hash_invite_token(inv_expired),
+     now() - interval '1 day', null, p_admin),
+    (org_a, p_invitee, 'invitee@example.test', private.hash_invite_token(inv_revoked),
+     now() + interval '7 days', now(), p_admin);
+
   insert into _fx values
-    ('au_admin', au_admin), ('au_crew', au_crew),
+    ('au_admin', au_admin), ('au_crew', au_crew), ('au_invitee', au_invitee),
+    ('p_invitee', p_invitee), ('p_outsider', p_outsider),
     ('au_stranger', au_stranger), ('au_outsider', au_outsider),
     ('p_admin', p_admin), ('p_crew', p_crew),
     ('act', v_act), ('tour', v_tour), ('day1', v_day1), ('day2', v_day2),
     ('venue1', v_venue1), ('accom', v_accom);
 
   insert into _tok values
-    ('valid', tok_valid), ('expired', tok_expired), ('revoked', tok_revoked);
+    ('valid', tok_valid), ('expired', tok_expired), ('revoked', tok_revoked),
+    ('invite_live', inv_live), ('invite_expired', inv_expired), ('invite_revoked', inv_revoked);
 end;
 $$;
 
@@ -138,31 +166,36 @@ insert into _expected (population, subject, expected) values
   ('admin', 'accommodation', 1), ('admin', 'act', 1), ('admin', 'tour', 1),
   ('admin', 'day', 2), ('admin', 'event', 3), ('admin', 'accommodation_booking', 2),
   ('admin', 'travel', 2), ('admin', 'tour_person', 2), ('admin', 'share_link', 3),
+  ('admin', 'person_invite', 3),
 
   -- crew: the same Tour, minus the two records marked visibility = 'staff', minus the links
   ('crew', 'organization', 1), ('crew', 'person', 2), ('crew', 'venue', 2),
   ('crew', 'accommodation', 1), ('crew', 'act', 1), ('crew', 'tour', 1),
   ('crew', 'day', 2), ('crew', 'event', 3), ('crew', 'accommodation_booking', 1),
   ('crew', 'travel', 1), ('crew', 'tour_person', 2), ('crew', 'share_link', 0),
+  ('crew', 'person_invite', 0),
 
   -- stranger: in the organization, so the place library; on no Tour, so no Tour
   ('stranger', 'organization', 1), ('stranger', 'person', 1), ('stranger', 'venue', 2),
   ('stranger', 'accommodation', 1), ('stranger', 'act', 1), ('stranger', 'tour', 0),
   ('stranger', 'day', 0), ('stranger', 'event', 0), ('stranger', 'accommodation_booking', 0),
   ('stranger', 'travel', 0), ('stranger', 'tour_person', 0), ('stranger', 'share_link', 0),
+  ('stranger', 'person_invite', 0),
 
   -- outsider: another organization entirely. Sees their own org row and themselves, nothing of A
   ('outsider', 'organization', 1), ('outsider', 'person', 1), ('outsider', 'venue', 0),
   ('outsider', 'accommodation', 0), ('outsider', 'act', 0), ('outsider', 'tour', 0),
   ('outsider', 'day', 0), ('outsider', 'event', 0), ('outsider', 'accommodation_booking', 0),
   ('outsider', 'travel', 0), ('outsider', 'tour_person', 0), ('outsider', 'share_link', 0),
+  ('outsider', 'person_invite', 0),
 
   -- share_link: one Day, its Events, its Venue, and the Tour and Act names for the header.
   -- The zeroes on accommodation_booking and travel are ADR 0002's whole reason for existing.
   ('share_link', 'organization', 0), ('share_link', 'person', 0), ('share_link', 'venue', 1),
   ('share_link', 'accommodation', 0), ('share_link', 'act', 1), ('share_link', 'tour', 1),
   ('share_link', 'day', 1), ('share_link', 'event', 2), ('share_link', 'accommodation_booking', 0),
-  ('share_link', 'travel', 0), ('share_link', 'tour_person', 0), ('share_link', 'share_link', 0);
+  ('share_link', 'travel', 0), ('share_link', 'tour_person', 0), ('share_link', 'share_link', 0),
+  ('share_link', 'person_invite', 0);
 
 -- Expired, revoked and tokenless all see nothing anywhere.
 insert into _expected (population, subject, expected)
@@ -170,7 +203,7 @@ select p, s, 0
 from unnest(array['share_link_expired', 'share_link_revoked', 'anon']) p
 cross join unnest(array[
   'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
-  'accommodation_booking', 'travel', 'tour_person', 'share_link'
+  'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite'
 ]) s;
 
 -- Measure --------------------------------------------------------------------------------------
@@ -183,7 +216,7 @@ declare
   orgs uuid[] := array[(select v from _fx where k = 'org_a'), (select v from _fx where k = 'org_b')];
   tables text[] := array[
     'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
-    'accommodation_booking', 'travel', 'tour_person', 'share_link'
+    'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite'
   ];
   pops text[] := array[
     'admin', 'crew', 'stranger', 'outsider',
@@ -259,7 +292,21 @@ declare
   org_a uuid := (select v from _fx where k = 'org_a');
   tour uuid := (select v from _fx where k = 'tour');
   p_stranger uuid;
+  p_invitee uuid := (select v from _fx where k = 'p_invitee');
+  p_outsider uuid := (select v from _fx where k = 'p_outsider');
+  au_invitee uuid := (select v from _fx where k = 'au_invitee');
   minted_token text;
+  claimed uuid;
+  -- Read out of the temp tables here, before any `set local role`: a restricted role has no grant
+  -- on a temporary table, so a subquery against _tok inside the claim would fail on the grant
+  -- rather than on the policy under test.
+  inv_live text := (select v from _tok where k = 'invite_live');
+  inv_expired text := (select v from _tok where k = 'invite_expired');
+  inv_revoked text := (select v from _tok where k = 'invite_revoked');
+  -- Hashed here too: `private` grants no USAGE to `authenticated`, so a policy test that reached
+  -- for the hash mid-statement would fail on the schema rather than on the policy.
+  inv_revoked_hash text := private.hash_invite_token((select v from _tok where k = 'invite_revoked'));
+  crew_hash text := private.hash_invite_token('crew tried this');
   affected int;
   outcome text;
   n bigint;
@@ -309,6 +356,37 @@ begin
   end;
   execute 'set local role none';
   insert into _writes values ('crew mints a Share Link', 'refused', outcome);
+
+  -- Nor an invite: minting one is organization-admin, because a Person exists before they are put
+  -- on any Tour and there is no Tour to test against (M1c-02).
+  set local role authenticated;
+  begin
+    perform public.create_person_invite(p_invitee);
+    outcome := 'minted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew mints an invite', 'refused', outcome);
+
+  -- ...nor by writing the row directly, which is the door the minting function does not use.
+  set local role authenticated;
+  begin
+    insert into public.person_invite (organization_id, person_id, email, token_hash, expires_at)
+    values (org_a, p_invitee, 'crew@example.test',
+            crew_hash, now() + interval '1 day');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew writes an invite row', 'refused', outcome);
+
+  -- Revoking is an update, and crew cannot see the row to make one.
+  set local role authenticated;
+  update public.person_invite set revoked_at = now()
+   where organization_id = org_a and revoked_at is null;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew revokes an invite', '0 rows', affected || ' rows');
 
   -- The private schema is not reachable by a signed-in caller, only by the policies.
   set local role authenticated;
@@ -384,6 +462,131 @@ begin
   select count(*) into n from public.day d where d.organization_id = org_a;
   execute 'set local role none';
   insert into _writes values ('wrong token opens Days', '0 rows', n || ' rows');
+
+  -- Admin can mint an invite, and cannot mint one for somebody else's organization.
+  perform set_config('request.headers', '', true);
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_admin'), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin
+    perform public.create_person_invite(p_invitee);
+    outcome := 'minted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin mints an invite', 'minted', outcome);
+
+  set local role authenticated;
+  begin
+    perform public.create_person_invite(p_outsider);
+    outcome := 'minted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin mints an invite for another org', 'refused', outcome);
+
+  -- An admin can revoke, which is the only edit this table takes.
+  set local role authenticated;
+  update public.person_invite set revoked_at = now()
+   where organization_id = org_a and token_hash = inv_revoked_hash;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('admin revokes an invite', '1 rows', affected || ' rows');
+
+  -- The claim ------------------------------------------------------------------------------------
+  -- Every refusal below has to come back as null rather than as an exception: the callback turns
+  -- null into /auth/no-access, and an exception into a 500 for someone who is already signed in.
+
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', au_invitee, 'role', 'authenticated')::text, true);
+
+  set local role authenticated;
+  select public.claim_person_invite(inv_expired) into claimed;
+  execute 'set local role none';
+  insert into _writes values (
+    'expired invite claims nothing', 'null',
+    case when claimed is null then 'null' else 'a Person' end);
+
+  set local role authenticated;
+  select public.claim_person_invite(inv_revoked) into claimed;
+  execute 'set local role none';
+  insert into _writes values (
+    'revoked invite claims nothing', 'null',
+    case when claimed is null then 'null' else 'a Person' end);
+
+  set local role authenticated;
+  select public.claim_person_invite('definitely-not-a-real-invite') into claimed;
+  execute 'set local role none';
+  insert into _writes values (
+    'unknown invite claims nothing', 'null',
+    case when claimed is null then 'null' else 'a Person' end);
+
+  -- An account that already holds a Person in this organization cannot take a second one. This is
+  -- ADR 0005's own example — two Persons at one venue sharing an `info@` — and without the guard
+  -- the unique key raises instead of returning.
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_stranger'), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin
+    select public.claim_person_invite(inv_live) into claimed;
+    outcome := case when claimed is null then 'null' else 'a Person' end;
+  exception when others then outcome := 'raised (' || sqlstate || ')';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('an account already on a Person claims a second', 'null', outcome);
+
+  -- ...and the live one, by an account with no Person, links it.
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', au_invitee, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select public.claim_person_invite(inv_live) into claimed;
+  execute 'set local role none';
+  insert into _writes values (
+    'live invite links the account', 'the invited Person',
+    case when claimed = p_invitee then 'the invited Person' else coalesce(claimed::text, 'null') end);
+
+  select count(*) into n from public.person
+   where id = p_invitee and auth_user_id = au_invitee;
+  insert into _writes values ('the Person now carries the account', '1 rows', n || ' rows');
+
+  -- Re-opening the same link signs the same account in again rather than failing.
+  set local role authenticated;
+  select public.claim_person_invite(inv_live) into claimed;
+  execute 'set local role none';
+  insert into _writes values (
+    'spent invite, same account', 'the invited Person',
+    case when claimed = p_invitee then 'the invited Person' else coalesce(claimed::text, 'null') end);
+
+  -- ...but not somebody else's account.
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_outsider'), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select public.claim_person_invite(inv_live) into claimed;
+  execute 'set local role none';
+  insert into _writes values (
+    'spent invite, another account', 'null',
+    case when claimed is null then 'null' else 'a Person' end);
+
+  /*
+   * A logged-out caller cannot reach either invite function: neither is granted to `anon`, so the
+   * refusal happens before any argument is looked at.
+   *
+   * Asserted against the catalog rather than by calling them, which is not squeamishness. On the
+   * Postgres image the local stack and CI both run, a function EXECUTE denial raised under
+   * `set local role` segfaults the backend — reproducible with `public.create_share_link` too, so
+   * it predates any of this and is not ours to fix. It does not happen through PostgREST, where an
+   * ungranted RPC is an ordinary 401, and that is the only door `anon` has. `has_function_privilege`
+   * asserts the same fact without stepping on the mine.
+   */
+  perform set_config('request.jwt.claims', '', true);
+  insert into _writes values (
+    'anon may execute the claim', 'no',
+    case when has_function_privilege('anon', 'public.claim_person_invite(text)', 'execute')
+         then 'yes' else 'no' end);
+  insert into _writes values (
+    'anon may execute the minter', 'no',
+    case when has_function_privilege('anon', 'public.create_person_invite(uuid, text, interval)', 'execute')
+         then 'yes' else 'no' end);
 
   perform set_config('request.jwt.claims', '', true);
   perform set_config('request.headers', '', true);

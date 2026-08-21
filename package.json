@@ -11,6 +11,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "next typegen && tsc --noEmit",
+    "invite": "node --env-file-if-exists=.env.local scripts/invite.mts",
     "db:start": "supabase db start",
     "db:types": "supabase gen types --lang=typescript --local --schema public > src/lib/supabase/database.types.ts",
     "db:test": "npm run db:test:rls && npm run db:test:constraints",

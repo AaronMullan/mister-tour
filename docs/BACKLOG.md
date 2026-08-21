@@ -161,9 +161,57 @@ underneath it.
       The fourth was rejected: it claimed the proxy should forward `?error=` to the callback, but
       the auth server returns that in the URL fragment, which no server ever sees. The residual —
       no "link expired" message when the allow-list is wrong — is recorded against M1d-03.
-- [ ] **M1c-02** Account claim — first sign-in links the auth account to an existing Person by
+- [x] **M1c-02** Account claim — first sign-in links the auth account to an existing Person by
       invite, never by email match. See ADR 0005.
+      A `person_invite` table shaped like `share_link` — token held only as a SHA-256 hash,
+      `expires_at`, `revoked_at`, `organization_id` carried through composite foreign keys — plus
+      the two functions that use it. `create_person_invite` mints one for an organization admin;
+      `claim_person_invite` validates and links in a single statement and returns null rather than
+      raising on anything spent, revoked, expired or already taken. It has to be a function
+      because someone mid-claim is nobody: `person_update_org_admin` asks whether you are an
+      organization admin, and the answer resolves through a Person that does not exist yet.
+      Both live in `public` rather than `private` despite the wording here, for the reason
+      `create_share_link` does: `private` is not an exposed schema, so a function there cannot be
+      called at all. The rule is still in the database, next to the policies, which was the point.
+      The token rides as a path segment — `/auth/callback/<token>` — and the callback route says
+      why at length. Short version: the email template appends `?token_hash=…` to `RedirectTo`, so
+      a query parameter there collides, and the `&` fix turns Supabase's silent allow-list
+      fallback from a soft landing into a URL no browser will open.
+      Nothing matches on an email address. The invite token is the authority, and the address on
+      the row is there so an admin can see who was written to. An invite for a Person somebody
+      else has already claimed refuses, and so does a second invite claimed by an account that
+      already holds a Person in the same organization — which is ADR 0005's own `info@` example,
+      and would otherwise be a unique-key violation raised at someone mid-sign-in.
+      **Invites are created by a script** (`npm run invite`), not a screen and not a UI-less
+      Server Function. M1c has no admin surface, the invite needs the secret key regardless, and a
+      POST endpoint with no caller is a worse thing to leave lying around than a command. The
+      admin check lives in the database so the screen that eventually appears inherits it.
+      Coverage: `rls.sql` grew a thirteenth table and the whole claim path (104 read, 25 write
+      assertions), `constraints.sql` four more. One assertion is written against the catalog
+      rather than by calling the function — a function EXECUTE denial under `set local role`
+      segfaults the Postgres image the local stack and CI both run, reproducibly, including for
+      `create_share_link`, which predates this. It does not happen through PostgREST, where an
+      ungranted RPC is an ordinary 401.
+      Reviewed adversarially by a fresh-context agent before merge, which is now the process (see
+      AGENTS.md). Nine findings; four fixed here — a race where two live invites for one Person
+      let both claims win and silently overwrite each other, a script that would send a
+      guaranteed-dead invite to a Person already claimed by another account, a throw that would
+      500 a request already carrying a session, and a test whose comment claimed a null-minter
+      assertion it never made (the shape every service-role-minted invite has). Two more findings
+      were M1c-01's rather than this task's — the proxy dropping the `Cache-Control` that must
+      accompany a `Set-Cookie`, and the signed-in gate swallowing the callback's `?error=link` —
+      and both are fixed on that branch, where its own review found them independently. Three
+      deferred, to M1c-03, M1c-07 and M1c-08; the third of those, `PanelButton`'s `h-13`/`h-touch`
+      collision, turned out to be M1c-01's new code rather than M1b's and was fixed there instead.
 - [ ] **M1c-03** Tour view — day list with legs, day types, today marker, unresolved chips.
+      One thing to settle here, from M1c-02's review. `/auth/no-access` is gated on "does this
+      account resolve to a Person", but its copy — and everyone's expectation — is "are you on a
+      tour". Those differ: an invite links an account to a Person and writes no `tour_person` row,
+      and `person_select_colleague` lets anyone read their own row, so a claimed Person on no Tour
+      resolves fine and is sent to `/`. Harmless while `/` is the M1b specimen; the moment this
+      screen lands, that reader gets the unexplained empty page `/auth/no-access` exists to
+      prevent. Either the gate learns to ask about Tour membership, or this screen answers the
+      empty case itself.
 - [ ] **M1c-04** Day Sheet — the deliverable. Schedule with `+1` handling, venue, hotel,
       travel, notes. Per-viewer filtered by RLS.
 - [ ] **M1c-05** Copy as text — plain-text day sheet on the clipboard, formatted to survive
@@ -185,6 +233,14 @@ underneath it.
       are not automatically. Check authorization inside each Server Function — the Next.js docs
       say the same, at `01-app/03-api-reference/03-file-conventions/proxy.md`.
 - [ ] **M1c-08** Share Link — admin creates and revokes; logged-out view renders one Day.
+      Check `hasSignInToken` in `src/proxy.ts` before adding a route, from M1c-02's review. It
+      forwards any non-`/auth` request carrying a `code` query parameter to the auth callback,
+      query intact — and `code` is a generic enough name that a Share Link or a promoter code
+      would be silently hijacked into a sign-in attempt, becoming a 405 if it was a POST. It could
+      not be tightened at the time without giving up the documented fallback it exists for: a
+      `redirect_to` missing from Supabase's allow-list is replaced by the bare Site URL, and the
+      stock PKCE template's `?code=` is exactly what lands. The `token_hash` half is already
+      unambiguous. Latent today — nothing uses `code`.
 - [ ] **M1c-09** Changed-since-last-viewed highlighting on the Day Sheet.
 
 ## M1d — Ship

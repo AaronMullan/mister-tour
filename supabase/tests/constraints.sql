@@ -186,6 +186,40 @@ begin
   end;
   insert into _results values ('Share Link minted by another org Person', 'refused', outcome);
 
+  -- Invites (M1c-02). An invite names the Person an account will be claimed onto, so a row that
+  -- reaches across organizations is a link into somebody else's directory rather than a filing
+  -- error.
+  begin
+    insert into public.person_invite (organization_id, person_id, email, token_hash, expires_at)
+      values (org_a, person_b, 'cross@example.test',
+              private.hash_invite_token('cross-c'), now() + interval '1 day');
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Invite names another org Person', 'refused', outcome);
+
+  begin
+    insert into public.person_invite
+      (organization_id, person_id, email, token_hash, expires_at, created_by)
+      values (org_a, person_a, 'cross@example.test',
+              private.hash_invite_token('cross-d'), now() + interval '1 day', person_b);
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Invite minted by another org Person', 'refused', outcome);
+
+  -- Claimed is one fact in two columns. Half of it means an invite that has been spent by nobody,
+  -- which the claim would then hand to the next caller.
+  begin
+    insert into public.person_invite
+      (organization_id, person_id, email, token_hash, expires_at, claimed_at)
+      values (org_a, person_a, 'half@example.test',
+              private.hash_invite_token('half'), now() + interval '1 day', now());
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Invite claimed by nobody', 'refused', outcome);
+
   -- Legitimate writes still work ---------------------------------------------------------------
   -- A constraint that also refuses correct rows is worse than no constraint. These are the shapes
   -- the app actually writes.
@@ -225,6 +259,31 @@ begin
   end;
   insert into _results values ('Deleting a Venue clears day.venue_id', 'cleared', outcome);
 
+  -- A well-formed invite is ordinary.
+  begin
+    insert into public.person_invite
+      (organization_id, person_id, email, token_hash, expires_at, created_by)
+      values (org_a, person_a, 'fine@example.test',
+              private.hash_invite_token('fine'), now() + interval '1 day', person_a);
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Same-org invite', 'accepted', outcome);
+
+  -- ...and so is one with no minter on record, which is not an edge case: `create_person_invite`
+  -- writes `private.current_person_id()`, and that is null for the service role — so this is the
+  -- shape of every invite `npm run invite` produces today. It is also the shape the composite key
+  -- has to leave behind when the minter is deleted.
+  begin
+    insert into public.person_invite
+      (organization_id, person_id, email, token_hash, expires_at)
+      values (org_a, person_a, 'nominter@example.test',
+              private.hash_invite_token('no-minter'), now() + interval '1 day');
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Invite with no minter', 'accepted', outcome);
+
   begin
     delete from public.person where id = person_a;
     select count(*) into n from public.share_link where created_by is null and organization_id = org_a;
@@ -232,6 +291,11 @@ begin
   exception when others then outcome := 'delete refused (' || sqlstate || ')';
   end;
   insert into _results values ('Deleting a Person clears share_link.created_by', 'cleared', outcome);
+
+  -- ...and takes their invites with them. An invite outliving the Person it names is a token that
+  -- claims nothing, and `on delete cascade` is what makes removing somebody actually remove them.
+  select count(*) into n from public.person_invite where person_id = person_a;
+  insert into _results values ('Deleting a Person deletes their invites', '0 left', n || ' left');
 end;
 $$;
 

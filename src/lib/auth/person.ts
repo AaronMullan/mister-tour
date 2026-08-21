@@ -14,12 +14,15 @@ import type { Database } from "@/lib/supabase/database.types";
  *
  * It is also not allowed to match by email. Venues and promoters share generic addresses: one
  * `info@` belongs to three people at the same room, so an address identifies an inbox and not a
- * human. The link is established by an invite, which is M1c-02.
+ * human.
  *
- * Until then this function only resolves an already-claimed account, and returns null for one
- * that has not been claimed. Null is a real and expected state, not an error — RLS answers a
- * caller with no Person with zero rows everywhere (M1a-01), so the failure is closed by
- * construction and the caller's job is to say so rather than to recover.
+ * The link is established by an invite (M1c-02). An account arriving with an invite token in the
+ * URL it was emailed hands that token to the database, which validates it and sets `auth_user_id`
+ * in one statement; an account arriving without one resolves only if it has been claimed already.
+ *
+ * Null is a real and expected state, not an error — RLS answers a caller with no Person with zero
+ * rows everywhere (M1a-01), so the failure is closed by construction and the caller's job is to
+ * say so rather than to recover.
  */
 
 /**
@@ -56,49 +59,80 @@ export async function findClaimedPersonId(
 }
 
 /**
- * Resolve this account to a Person, claiming an invite if one is waiting for it.
+ * Spend an invite token, and answer with the Person it named.
  *
- * The shape M1c-02 fills in, and the reason the callback is written around this call rather than
- * around an upsert: an account that resolves to nothing must stay resolving to nothing. There is
- * no branch here that creates a Person, and there is no branch that looks one up by address —
- * adding either is a change to ADR 0005 first (see AGENTS.md).
+ * All of the deciding happens in `public.claim_person_invite` — it reads the invite as its owner,
+ * checks revocation, expiry and whether it has been spent, and writes `auth_user_id` in the same
+ * statement, so there is no window between validating and linking. See the M1c-02 migration for
+ * why that cannot be an update from here: someone mid-claim is nobody, and `person`'s update
+ * policy asks whether you are an organization admin.
+ *
+ * Every refusal comes back as null and they are deliberately indistinguishable. A transport
+ * failure is different — that is our fault rather than the invite's — but it is still logged and
+ * swallowed rather than thrown. Throwing would 500 a request that has already established a
+ * session, which leaves someone signed in, staring at an error, with nothing to click. Null sends
+ * them to `/auth/no-access`, which explains itself and recovers on a reload.
+ *
+ * Nothing about the token is logged. It is a bearer credential for the length of one claim.
+ */
+async function claimInvite(
+  supabase: SupabaseClient<Database>,
+  inviteToken: string,
+): Promise<string | null> {
+  const { data, error } = await supabase.rpc("claim_person_invite", { p_token: inviteToken });
+
+  if (error) {
+    console.error("[auth] claim_person_invite failed", error.code, error.message);
+    return null;
+  }
+
+  return data ?? null;
+}
+
+/**
+ * Resolve this account to a Person, claiming an invite if one came with it.
+ *
+ * The reason the callback is written around this call rather than around an upsert: an account
+ * that resolves to nothing must stay resolving to nothing. There is no branch here that creates a
+ * Person, and there is no branch that looks one up by address — adding either is a change to
+ * ADR 0005 first (see AGENTS.md).
+ *
+ * The invite is tried first, so a fresh account gets its Person on the same request that signed it
+ * in. The already-claimed lookup is the fallback rather than the fast path because it also has to
+ * answer for an invite that has been spent: opening last week's link again should sign you in, not
+ * strand you.
+ *
+ * This is also the resilient boundary, and that is why the throw in `findClaimedPersonId` stops
+ * here. Both callers reach this function on a request that has *already* established a session —
+ * the callback moments after `verifyOtp`, `/auth/no-access` on every render — and there is no
+ * `error.tsx` anywhere under `src/app`, so an escaping throw ends sign-in on Next's default error
+ * page. That reader cannot even retry: reloading the callback re-verifies an OTP that has been
+ * spent, which answers `?error=link`. Their session exists and nothing on screen says so. Null
+ * instead, which sends them to `/auth/no-access` — a page that explains itself and recovers on a
+ * reload, and the outcome `claimInvite` swallows errors to reach.
+ *
+ * What that costs, stated plainly: a database that is failing tells every signed-in person they
+ * are not on a tour. That is the fail-closed direction and the same answer RLS would give — zero
+ * rows everywhere — but it is a lie by omission, so it is logged loudly rather than passed over.
+ * `findClaimedPersonId` keeps throwing, because a transport failure is not "no Person" and the
+ * primitive should not pretend otherwise.
  */
 export async function resolvePersonForAccount(
   supabase: SupabaseClient<Database>,
   authUserId: string,
+  inviteToken?: string | null,
 ): Promise<string | null> {
-  /*
-   * The resilient boundary, and the reason `findClaimedPersonId` may throw while this may not.
-   *
-   * Both callers reach here on a request that has *already* established a session — the callback
-   * moments after `verifyOtp`, `/auth/no-access` on every render — and there is no `error.tsx`
-   * anywhere under `src/app`, so an escaping throw ends sign-in on Next's default error page.
-   * That reader cannot even retry: reloading the callback re-verifies an OTP that has been spent,
-   * which answers `?error=link`. Their session exists and nothing on screen says so.
-   *
-   * Null instead, which sends them to `/auth/no-access` — a page that explains itself and
-   * recovers on a reload. What it costs, stated plainly: a database that is failing tells every
-   * signed-in person they are not on a tour. That is the fail-closed direction and the same
-   * answer RLS would give, but it is a lie by omission, so it is logged loudly rather than
-   * passed over.
-   */
-  let claimed: string | null;
+  if (inviteToken) {
+    const claimed = await claimInvite(supabase, inviteToken);
+    if (claimed) {
+      return claimed;
+    }
+  }
 
   try {
-    claimed = await findClaimedPersonId(supabase, authUserId);
+    return await findClaimedPersonId(supabase, authUserId);
   } catch (error) {
     console.error("[auth] could not resolve the signed-in account to a Person", error);
     return null;
   }
-
-  if (claimed) {
-    return claimed;
-  }
-
-  /*
-   * M1c-02 lands here. An unclaimed account looks for an invite addressed to it and links itself
-   * to the Person that invite names, in one transaction that fails closed if the invite has been
-   * spent, revoked or has expired. Nothing else belongs in this branch.
-   */
-  return null;
 }

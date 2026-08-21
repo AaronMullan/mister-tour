@@ -58,6 +58,22 @@ migrations from zero and runs `supabase/tests/rls.sql` and `supabase/tests/const
 against it, plus migration-drift and stale-generated-types checks. `npm run db:types` regenerates
 the checked-in types and needs a local stack up (`npm run db:start`).
 
+**Every PR gets an adversarial review, and it is not optional.** The moment a PR is opened, spawn a
+subagent with **fresh context** — not a fork of the author's — and have it run the `code-review`
+skill at **high** effort against the PR number. It reviews and reports; it does not fix. The author
+then triages the findings and acts on them, in the same session, before the PR is considered done.
+
+Fresh context is the whole point. An agent that just wrote the code has already convinced itself,
+and it re-reads its own reasoning rather than the diff. M1c-01 is the argument: it shipped with a
+comment above the sign-in action explaining why the form must not be an email-enumeration oracle,
+and the code directly underneath was one. Nine real defects came out of that review, one of which
+falsified the PR's own security claim.
+
+Triage means deciding, in writing, on each finding: fix it now, record it against a later backlog
+task, or reject it with a reason. A finding that contradicts a settled ADR is not a finding — say
+so and move on. Everything fixed or rejected goes in the PR; everything deferred goes in
+`docs/BACKLOG.md` against the task that will own it, the way two of M1c-01's landed on M1c-07.
+
 ## Design
 
 Six approved screens are checked in as `design/*.dc.html` — read them for exact values rather
@@ -121,32 +137,62 @@ Two things about it are load-bearing, and both come from ADR 0005.
   creating one — there is no branch there that upserts from an email address, because one `info@`
   belongs to three people at the same venue. An account that resolves to nothing is signed in and
   reads zero rows everywhere, which is fail-closed and would be baffling, so it lands on
-  `/auth/no-access` instead. The claim itself is M1c-02 and slots into the seam marked in that
-  file.
+  `/auth/no-access` instead.
 - **Sign-in creates no accounts** (`shouldCreateUser: false`). An address nobody has invited gets
   no email — and the same "check your email" back, because the alternative is a logged-out form
   that answers whether a given person works for this tour.
 
-Together those mean there is no self-serve way in until M1c-02 lands. To sign in locally, make an
-account and claim it by hand — this is exactly what the invite will automate:
+## Invites
+
+The link between an account and a Person is made by an invite and by nothing else (M1c-02). The
+whole of it is `supabase/migrations/*_person_invite.sql`: a `person_invite` row naming one Person,
+carrying a token stored only as a SHA-256 hash, with an `expires_at` and a `revoked_at` — the same
+shape as a Share Link, for the same reasons.
+
+Two functions, and both are `security definer` in `public` because they have to be callable over
+PostgREST, exactly as `create_share_link` is:
+
+- `create_person_invite(person, email, expires_in)` mints one and returns its plaintext token
+  once. Organization admins, plus the service role while there is no admin screen.
+- `claim_person_invite(token)` links the signed-in account to the Person the invite names and
+  spends the invite, in one statement. It returns null — never an error — for an invite that is
+  unknown, expired, revoked, already spent, or aimed at a Person somebody else has claimed.
+  Someone mid-claim is nobody, so they cannot write `person.auth_user_id` through RLS; that is why
+  this is a function and not an update.
+
+The token travels as a **path segment**, `/auth/callback/<token>`, not a query parameter. The
+callback route explains why at length: the email template appends `?token_hash=…` to whatever
+`RedirectTo` holds, so a query parameter there produces one parameter holding two values, and
+writing the template with `&` instead turns Supabase's silent allow-list fallback into a URL no
+browser will open. `supabase/templates/invite.html` is overridden for the same reason the
+magic-link one is — a `TokenHash` verifies from any browser, a PKCE code does not.
+
+**Creating invites is a script, not a screen** — `npm run invite`. M1c has no admin surface to hang
+one on, and the invite needs the secret key regardless (it is what brings the authentication
+account into being). The rule about who may invite still lives in the database, so the admin screen
+that turns up later calls the same function as the signed-in admin.
 
 ```sh
 supabase start && supabase db reset       # keys are printed by `supabase status`
-curl -s -X POST http://127.0.0.1:54321/auth/v1/admin/users \
-  -H "apikey: $SUPABASE_SECRET_KEY" -H "Authorization: Bearer $SUPABASE_SECRET_KEY" \
-  -H "content-type: application/json" \
-  -d '{"email":"you@example.com","email_confirm":true}'
+npm run invite -- b1a5e000-0000-4000-8000-000000000004 you@example.com
 ```
 
-```sql
--- Claim it onto the seeded Person, who is the tour admin.
-update public.person
-   set auth_user_id = (select id from auth.users where email = 'you@example.com')
- where id = 'b1a5e000-0000-4000-8000-000000000004';
-```
+That is the seeded Person, who is the tour admin. Read the mail at http://127.0.0.1:54324 and open
+the link; you are signed in and claimed in one click. Re-running it withdraws whatever was still
+outstanding for that Person and sends a fresh one, which is also the answer when a link has expired
+in somebody's inbox — the sign-in half of it is good for an hour, the invite for a week.
+
+An invite grants nothing on its own. It links an account to a Person; what that Person may read is
+`tour_person` and the policies in M1a-02. So invite somebody who is on no Tour and they sign in
+successfully and read nothing — they do **not** land on `/auth/no-access`, because that page asks
+whether the account resolves to a Person and it now does. `person_select_colleague` lets everyone
+read their own row, so the resolve succeeds and the callback sends them to `/`. Put the
+`tour_person` row in before you send the invite. M1c-03 owns closing the gap properly.
 
 `.env.local` has to point at the local stack rather than the deployed project, or the form emails
 a real address. Sent mail is caught by the local stack and read at http://127.0.0.1:54324.
+Template changes in `supabase/config.toml` are read when the containers start, so a `db reset`
+alone will not pick them up — `supabase stop && supabase start` will.
 
 The magic-link email is a checked-in template (`supabase/templates/magic-link.html`) rather than
 Supabase's default, so the link lands on `/auth/callback` carrying a `token_hash`. That verifies

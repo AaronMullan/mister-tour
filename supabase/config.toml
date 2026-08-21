@@ -250,10 +250,14 @@ otp_expiry = 3600
 subject = "Your Mister Tour sign-in link"
 content_path = "./supabase/templates/magic-link.html"
 
-# Uncomment to customize email template
-# [auth.email.template.invite]
-# subject = "You have been invited"
-# content_path = "./supabase/templates/invite.html"
+# The invite, overridden for the same reason and one more (M1c-02). The stock template sends
+# `ConfirmationURL`, which is a PKCE code — and a code only verifies in the browser that asked for
+# the link, which for an unsolicited invite is a server rather than a person. It also has to carry
+# the invite token, which rides in `RedirectTo` as a path segment; the callback route explains why
+# a path and not a query. Production's templates live in the dashboard, not here (M1d-03).
+[auth.email.template.invite]
+subject = "You're on the tour — Mister Tour"
+content_path = "./supabase/templates/invite.html"
 
 # Uncomment to customize notification email template
 # [auth.email.notification.password_changed]

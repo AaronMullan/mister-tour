@@ -353,6 +353,70 @@ export type Database = {
           },
         ]
       }
+      person_invite: {
+        Row: {
+          claimed_at: string | null
+          claimed_by: string | null
+          created_at: string
+          created_by: string | null
+          email: string
+          expires_at: string
+          id: string
+          organization_id: string
+          person_id: string
+          revoked_at: string | null
+          token_hash: string
+        }
+        Insert: {
+          claimed_at?: string | null
+          claimed_by?: string | null
+          created_at?: string
+          created_by?: string | null
+          email: string
+          expires_at: string
+          id?: string
+          organization_id: string
+          person_id: string
+          revoked_at?: string | null
+          token_hash: string
+        }
+        Update: {
+          claimed_at?: string | null
+          claimed_by?: string | null
+          created_at?: string
+          created_by?: string | null
+          email?: string
+          expires_at?: string
+          id?: string
+          organization_id?: string
+          person_id?: string
+          revoked_at?: string | null
+          token_hash?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "person_invite_created_by_fkey"
+            columns: ["created_by", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "person"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "person_invite_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "person_invite_person_id_fkey"
+            columns: ["person_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "person"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
       share_link: {
         Row: {
           created_at: string
@@ -647,6 +711,15 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      claim_person_invite: { Args: { p_token: string }; Returns: string }
+      create_person_invite: {
+        Args: { p_email?: string; p_expires_in?: string; p_person_id: string }
+        Returns: {
+          invite_expires_at: string
+          invite_id: string
+          invite_token: string
+        }[]
+      }
       create_share_link: {
         Args: { p_day_id: string; p_expires_in?: string; p_label?: string }
         Returns: {

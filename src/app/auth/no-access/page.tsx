@@ -20,9 +20,10 @@ import { signOut } from "../actions";
  * answer and a terrible explanation. So the callback sends them here instead, where the emptiness
  * has a reason attached to it.
  *
- * The claim itself is M1c-02. When it lands, `resolvePersonForAccount` below starts succeeding
- * for anyone whose invite has since been granted, and reloading this page walks them into the
- * app — which is the behaviour you want from a page someone is sitting on, waiting.
+ * `resolvePersonForAccount` is called again here rather than trusted from the callback, which is
+ * what makes reloading work: an account that lands here before its invite exists walks into the
+ * app the moment one is claimed. Note what it is not passed — an invite token. A claim happens on
+ * the callback, once, on the link it arrived on; this page only asks who you already are (M1c-02).
  */
 
 export const metadata: Metadata = {
