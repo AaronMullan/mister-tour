@@ -1,0 +1,24 @@
+<!--
+  The magic-link email (M1c-01).
+
+  The link goes to this app's own callback carrying `token_hash`, not through the auth server's
+  `/verify` endpoint the stock template uses. That is the whole point of overriding it: a
+  `token_hash` verifies from any browser, so the tour manager who asks for a link on a laptop can
+  open it on the phone they will actually read the tour on. The stock template's PKCE code only
+  works in the browser that asked, because the verifier is a cookie there.
+
+  `.RedirectTo` is the `emailRedirectTo` the sign-in action passed — already `/auth/callback` on
+  whichever origin the request came from, so a deploy preview's link comes back to that preview.
+  Supabase falls back to the project's Site URL when the origin is not on the redirect allow-list,
+  which is why that list has to include every origin the app runs on (`supabase/config.toml`
+  locally, the dashboard in production — M1d-03).
+-->
+<h2>Sign in to Mister Tour</h2>
+
+<p>
+  <a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=magiclink">Sign in</a>
+</p>
+
+<p>Open it on whichever device you want to read the tour on. It expires in an hour.</p>
+
+<p>If you didn't ask for this, nothing has happened and you can ignore it.</p>

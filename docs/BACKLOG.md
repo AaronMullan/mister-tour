@@ -120,7 +120,47 @@ underneath it.
 
 ## M1c — Screens
 
-- [ ] **M1c-01** Auth: magic-link sign-in page and callback.
+- [x] **M1c-01** Auth: magic-link sign-in page and callback.
+      `src/proxy.ts`, not `middleware.ts` — deprecated and renamed in Next.js 16. It refreshes the
+      session before every matched request, which is what makes the swallowed cookie write in
+      `src/lib/supabase/server.ts` safe, and turns away signed-out requests to anything outside
+      `/auth`.
+      The callback is written in M1c-02's shape rather than the obvious one: it establishes a
+      session and then asks `src/lib/auth/person.ts` to resolve it to a Person, which is allowed
+      to answer nothing. No branch there creates a Person and none matches on an address
+      (ADR 0005) — the claim slots into the one marked seam. An account that resolves to nothing
+      lands on `/auth/no-access` rather than on an app with every screen mysteriously empty.
+      Sign-in does not create accounts either (`shouldCreateUser: false`), so today the only way
+      in is an account made by hand — see "Signing in" in AGENTS.md. An address with no account
+      is told the same thing as one with an account, because a logged-out form that answers
+      "does this person work for this tour?" is a directory.
+      The magic-link email template is overridden (`supabase/templates/magic-link.html`) so the
+      link carries a `token_hash` to our own callback instead of a PKCE code through the auth
+      server's. A `token_hash` verifies from any browser: ask for a link on a laptop, open it on
+      the phone you actually read the tour on. The `code` path still works and is kept as a
+      fallback for a project whose templates have not been customised — production's template
+      lives in the dashboard, not in this repo (M1d-03).
+      An adversarial review of the PR found the enumeration claim above was false as first
+      written: Supabase's send limiter is per user, so reporting `over_email_send_rate_limit`
+      answered exactly the question the form is not supposed to answer. Both that and
+      `otp_disabled` are swallowed now. It also found that a `redirect_to` missing from the allow
+      list is silently replaced with the Site URL rather than refused, which lands the emailed
+      link on `/` — the proxy forwards a stray token to the callback so that fails soft instead of
+      dead. `SITE_URL` is new in `.env.example` and must be set in every deployed environment
+      (M1d-03): without it the destination of a sign-in email is derived from request headers,
+      which the caller writes.
+      Reviewed a second time, by a fresh-context agent, once that became the process (AGENTS.md).
+      Four findings, three fixed here. Redirects built by the proxy carried `Set-Cookie` without
+      the `Cache-Control` that must accompany it — observed on both sides of the fix by forging an
+      expired access token, and the failure the comment on `setAll` was written to prevent.
+      `findClaimedPersonId` threw on any Postgrest error with no `error.tsx` anywhere to catch it,
+      so a blip right after `verifyOtp` ended sign-in on Next's default error page with no way to
+      retry — the callback URL re-verifies a spent OTP. And `PanelButton` emitted both `h-13` and
+      `h-touch` for `size="form"` with `iconOnly`, which `cn` cannot resolve; height is now chosen
+      once rather than asserted in a comment. Every other button combination renders identically.
+      The fourth was rejected: it claimed the proxy should forward `?error=` to the callback, but
+      the auth server returns that in the URL fragment, which no server ever sees. The residual —
+      no "link expired" message when the allow-list is wrong — is recorded against M1d-03.
 - [ ] **M1c-02** Account claim — first sign-in links the auth account to an existing Person by
       invite, never by email match. See ADR 0005.
 - [ ] **M1c-03** Tour view — day list with legs, day types, today marker, unresolved chips.
@@ -131,6 +171,19 @@ underneath it.
 - [ ] **M1c-06** Print stylesheet for the Day Sheet — PDF via the browser, no render service.
 - [ ] **M1c-07** Day editor — day type, schedule rows, venue and accommodation links,
       visibility toggle, inline edit.
+      Two things left over from M1c-01 have to be settled before this screen writes anything, and
+      both are harmless only while nothing mutates.
+      **Login CSRF.** The callback establishes a session from a bare GET, so a link requested for
+      the attacker's own address and opened by someone else silently signs that person into the
+      attacker's account. Today they would type an advance into a tour that is not theirs. The fix
+      is a confirmation step — the callback renders "sign in as x@y?" and a POST does the verify —
+      which also stops mail scanners consuming links, and costs one click. A nonce cookie is the
+      other option and gives up the cross-device property the whole email template was chosen for.
+      **Server Functions are reachable through the public prefix.** An action id resolves from a
+      global manifest, so posting one to `/auth/sign-in` runs it with no gate, and the gate's 307
+      preserves method and body. Both harmless while every action is RLS-bound; the day editor's
+      are not automatically. Check authorization inside each Server Function — the Next.js docs
+      say the same, at `01-app/03-api-reference/03-file-conventions/proxy.md`.
 - [ ] **M1c-08** Share Link — admin creates and revokes; logged-out view renders one Day.
 - [ ] **M1c-09** Changed-since-last-viewed highlighting on the Day Sheet.
 
@@ -139,6 +192,14 @@ underneath it.
 - [ ] **M1d-01** Service worker caching the current Tour's Days for offline reading.
 - [ ] **M1d-02** PWA manifest and icons — installable on a phone home screen.
 - [ ] **M1d-03** Deploy to Vercel, env vars, production domain.
+      The redirect allow-list is the setting to get right, and M1c-01's review found the cost of
+      getting it wrong is one notch worse than recorded. An origin missing from the list is
+      silently replaced with the Site URL, so an emailed link lands on `/` — the proxy forwards a
+      stray `token_hash` from there, so sign-in still works. But when the auth server rejects a
+      link it hands the reason back in the URL _fragment_, which never reaches the server at all;
+      landing on `/` therefore loses "that link has expired" and shows a bare sign-in form. With
+      the list correct the link lands on `/auth/callback`, which answers `?error=link` and says
+      so. Nothing in the app can recover the fragment server-side, so the allow-list is the fix.
 - [ ] **M1d-04** Dogfood pass — walk the real tour on a phone and write down what's wrong.
 
 ---

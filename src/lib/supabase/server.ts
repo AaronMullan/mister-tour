@@ -4,7 +4,7 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 
 import type { Database } from "./database.types";
-import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "./env";
+import { AUTH_COOKIE_OPTIONS, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "./env";
 
 /**
  * The signed-in reader, for Server Components, Server Functions and Route Handlers.
@@ -21,6 +21,7 @@ export async function createServerSupabaseClient() {
   const cookieStore = await cookies();
 
   return createServerClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+    cookieOptions: AUTH_COOKIE_OPTIONS,
     cookies: {
       getAll() {
         return cookieStore.getAll();
@@ -32,9 +33,11 @@ export async function createServerSupabaseClient() {
           }
         } catch {
           // Server Components cannot set cookies — the response headers are already committed.
-          // Swallowing this is only safe because something else refreshes the session: that is
-          // `proxy.ts`, which lands with auth in M1c-01. Until then there are no sessions to
-          // refresh, so there is nothing being dropped here.
+          // Swallowing this is only safe because something else refreshes the session, and as of
+          // M1c-01 something does: `src/proxy.ts` runs before every matched request and writes
+          // the refreshed cookies onto a response it still owns. Route Handlers and Server
+          // Actions never land here in the first place; both may set cookies, which is how the
+          // callback establishes a session and how sign-out clears one.
         }
       },
     },

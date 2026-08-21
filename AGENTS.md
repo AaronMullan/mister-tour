@@ -107,6 +107,55 @@ a primitive needs to vary, add a prop rather than overriding it from outside.
 
 `src/app/page.tsx` is a specimen of the tokens and primitives, standing in until M1c-03.
 
+## Signing in
+
+Auth is a magic link and nothing else (M1c-01). `src/proxy.ts` — `proxy.ts`, not `middleware.ts`,
+which Next.js 16 deprecated and renamed — refreshes the session on every matched request and sends
+signed-out requests for anything outside `/auth` to `/auth/sign-in`. It does authentication only:
+what a signed-in person may read is RLS's answer, settled per query (ADR 0002).
+
+Two things about it are load-bearing, and both come from ADR 0005.
+
+- **A session is not a Person.** Signing in proves an inbox. A Person is a record an admin already
+  put on a Tour, and the callback resolves one through `src/lib/auth/person.ts` rather than
+  creating one — there is no branch there that upserts from an email address, because one `info@`
+  belongs to three people at the same venue. An account that resolves to nothing is signed in and
+  reads zero rows everywhere, which is fail-closed and would be baffling, so it lands on
+  `/auth/no-access` instead. The claim itself is M1c-02 and slots into the seam marked in that
+  file.
+- **Sign-in creates no accounts** (`shouldCreateUser: false`). An address nobody has invited gets
+  no email — and the same "check your email" back, because the alternative is a logged-out form
+  that answers whether a given person works for this tour.
+
+Together those mean there is no self-serve way in until M1c-02 lands. To sign in locally, make an
+account and claim it by hand — this is exactly what the invite will automate:
+
+```sh
+supabase start && supabase db reset       # keys are printed by `supabase status`
+curl -s -X POST http://127.0.0.1:54321/auth/v1/admin/users \
+  -H "apikey: $SUPABASE_SECRET_KEY" -H "Authorization: Bearer $SUPABASE_SECRET_KEY" \
+  -H "content-type: application/json" \
+  -d '{"email":"you@example.com","email_confirm":true}'
+```
+
+```sql
+-- Claim it onto the seeded Person, who is the tour admin.
+update public.person
+   set auth_user_id = (select id from auth.users where email = 'you@example.com')
+ where id = 'b1a5e000-0000-4000-8000-000000000004';
+```
+
+`.env.local` has to point at the local stack rather than the deployed project, or the form emails
+a real address. Sent mail is caught by the local stack and read at http://127.0.0.1:54324.
+
+The magic-link email is a checked-in template (`supabase/templates/magic-link.html`) rather than
+Supabase's default, so the link lands on `/auth/callback` carrying a `token_hash`. That verifies
+from any browser — ask for a link on a laptop, open it on the phone you read the tour on — where
+the default template's PKCE code only works in the browser that asked. The callback still accepts
+a `code`, so a project running the stock template signs people in rather than failing at the last
+step. Production's template and redirect allow-list live in the Supabase dashboard, not in this
+repo (M1d-03).
+
 ## The tour in the seed data
 
 Marisol Vance, Coast Road Solo 2026, 31 Aug – 7 Sep. Real dates, real venues — this is the

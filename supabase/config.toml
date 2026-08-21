@@ -154,8 +154,12 @@ enabled = true
 site_url = "http://127.0.0.1:3000"
 # The public URL that Auth serves on. Defaults to the API external URL with `/auth/v1` appended.
 # external_url = ""
-# A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
-additional_redirect_urls = ["https://127.0.0.1:3000"]
+# A list of URLs that auth providers are permitted to redirect to post authentication. Globs are
+# allowed, and both hosts are listed because `next dev` prints one and browsers autocomplete the
+# other — an origin that is not on this list is silently replaced with `site_url`, which sends a
+# sign-in link somewhere other than where it was asked for (M1c-01). Production's list lives in
+# the dashboard, not here (M1d-03).
+additional_redirect_urls = ["http://127.0.0.1:3000/**", "http://localhost:3000/**"]
 # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
 jwt_expiry = 3600
 # JWT issuer URL. If not set, defaults to auth.external_url.
@@ -237,6 +241,14 @@ otp_expiry = 3600
 # pass = "env(SENDGRID_API_KEY)"
 # admin_email = "admin@email.com"
 # sender_name = "Admin"
+
+# The sign-in link, overridden so it lands on this app's callback with a `token_hash` rather than
+# going through the auth server's own `/verify` endpoint (M1c-01). A `token_hash` verifies from any
+# browser; the PKCE code the stock template produces only works in the one that asked for the link,
+# and asking on a laptop to open on a phone is the normal case here.
+[auth.email.template.magic_link]
+subject = "Your Mister Tour sign-in link"
+content_path = "./supabase/templates/magic-link.html"
 
 # Uncomment to customize email template
 # [auth.email.template.invite]
