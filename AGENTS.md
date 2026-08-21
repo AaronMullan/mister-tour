@@ -26,7 +26,8 @@ Read these three before doing anything, in this order:
 2. **[docs/adr](./docs/adr)** — five decisions that were real trade-offs. If a task looks
    wrong, change the ADR first, not the task.
 3. **[docs/BACKLOG.md](./docs/BACKLOG.md)** — tasks with stable IDs (`M1a-01`). Update the
-   status boxes as you go.
+   status boxes as you go, and read the entry for your task in full: what a finished task
+   decided, and what it handed to a later one, is written there rather than here.
 
 The decisions in the ADRs are settled. Don't relitigate them mid-task — flag the concern and
 carry on, or propose changing the ADR explicitly.
@@ -64,27 +65,62 @@ skill at **high** effort against the PR number. It reviews and reports; it does 
 then triages the findings and acts on them, in the same session, before the PR is considered done.
 
 Fresh context is the whole point. An agent that just wrote the code has already convinced itself,
-and it re-reads its own reasoning rather than the diff. M1c-01 is the argument: it shipped with a
-comment above the sign-in action explaining why the form must not be an email-enumeration oracle,
-and the code directly underneath was one. Nine real defects came out of that review, one of which
-falsified the PR's own security claim.
+and it re-reads its own reasoning rather than the diff. Every screen so far has proved it, and
+always in the same shape — a comment asserting the thing the code underneath does not do. M1c-01
+shipped an email-enumeration oracle directly beneath a comment explaining why it must not be one.
+M1c-03 shipped a Tour picker that compared against UTC while its own day rows compared against
+their zones, under a comment claiming that could not matter.
 
 Triage means deciding, in writing, on each finding: fix it now, record it against a later backlog
 task, or reject it with a reason. A finding that contradicts a settled ADR is not a finding — say
-so and move on. Everything fixed or rejected goes in the PR; everything deferred goes in
-`docs/BACKLOG.md` against the task that will own it, the way two of M1c-01's landed on M1c-07.
+so and move on. Reproduce before you believe: reviews have been wrong about a mechanism while
+right that something smelled, and both of those need saying out loud. Everything fixed or rejected
+goes in the PR; everything deferred goes in `docs/BACKLOG.md` against the task that will own it.
+
+**This file is not a changelog.** A milestone that ships does not earn a section describing it.
+What earns a place here is a _cross-file surprise_ — something you would get wrong before you
+thought to open the file that explains it. An explanation that only concerns one file belongs in a
+comment in that file, and at most a pointer line here. What a task decided, and why, goes in its
+`docs/BACKLOG.md` entry. Left unchecked this file grows a section per task and the load-bearing
+sentences get skimmed along with the rest.
+
+**Things that will cost you an hour otherwise.**
+
+- Bare `tsc --noEmit` fails on a clean checkout — five `TS2304: Cannot find name 'LayoutProps'`,
+  `'PageProps'`, `'RouteContext'`. Those are generated into `.next/dev/types` by `next typegen`,
+  which `tsconfig.json` includes and which `npm run typecheck` runs first. Use that.
+- **Two things make that one look false, and both have fooled a reviewer here.** It passes on a tree
+  that has already built, because the generated types are still lying in `.next`. And
+  `"incremental": true` means a _second_ `tsc` run over unchanged files prints nothing and exits 0
+  even when the first run failed — so a check that runs it twice, or runs it after anything else
+  ran it, proves nothing either way. To see a real answer: `rm -rf .next tsconfig.tsbuildinfo`, run
+  it **once**, then `npm run typecheck` to put the tree back.
+- `npm run format` before committing, or CI fails on formatting (printWidth 100).
+- PostgREST embeds are named after the **table**, not the column: `venue(name, city)` resolves and
+  `venue:venue_id(...)` returns PGRST200, because M1a-09 made those foreign keys composite.
+- `psql` is not installed, so `npm run db:test` and its two halves do not run here; CI runs them.
+  For an ad-hoc query use
+  `docker exec -i supabase_db_mister-tour psql -U postgres -d postgres -c '…'`, and to run a suite
+  keep the flag the scripts use or a failure reports green:
+  `docker exec -i supabase_db_mister-tour psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/tests/rls.sql`.
+- A function EXECUTE denial raised under `set local role` **segfaults** the Postgres image the local
+  stack and CI both run, reproducibly. Assert grants with `has_function_privilege` instead. It does
+  not happen through PostgREST, where an ungranted RPC is an ordinary 401.
 
 ## Design
 
 Six approved screens are checked in as `design/*.dc.html` — read them for exact values rather
-than inventing any. `design/mister-tour-screens.html` is a generated bundle, not a source file;
-regenerate it rather than editing it.
+than inventing any. `design/Main.dc.html` is the Day Sheet, not a shell or an index.
+`design/mister-tour-screens.html` is a generated bundle, not a source file; regenerate it rather
+than editing it.
 
 Palette roles, which are a system and not a mood:
 
 - **Blue** `#7fa3c0` — structure, navigation, selection
 - **Green** `#7f9c5a` — confirmed, saved, staff-only
 - **Orange** `#f26a1b` — three uses only: set time, van call, primary action
+- **Unresolved** — a human still has to decide this. The token is `unresolved`, and it references
+  `day-rehearsal` rather than repeating its hex; there is no `amber`.
 - Ground `#101519`, panel `#182027`, ink `#e6e9e4`, dim `#8fa0aa`, rule `#2c3a45`
 - Day types — show orange, travel blue, off green, press `#4f8f8a`, rehearsal `#c79a3c`
 
@@ -105,13 +141,11 @@ it is commented, and two of its decisions will surprise you:
 
 The namespaces: surfaces `ground` `stripe` `card` `panel` `selected`, tinted bands `band-set`
 `band-confirmed`, rules `rule` `rule-soft`, ink `ink` `ink-soft` `dim` `faint` `ink-set`, roles
-`blue` `blue-bright` `green` `orange`, and `day-show` `day-travel` `day-off` `day-press`
-`day-rehearsal`. `unresolved` is a sixth role added in M1c-03 — the amber two artboards spend on
-"a human still has to decide this" — and it references `day-rehearsal` rather than repeating its
-hex. Type is `text-11` … `text-62`, tracking is `tracking-4` … `tracking-28` in
-hundredths of an em, and the faces are `font-label` `font-body` `font-mono`. Two named spacing
-steps: `px-gutter` (18px, the phone gutter on every artboard) and `h-touch` (44px, what every
-row and control is built to).
+`blue` `blue-bright` `green` `orange` `unresolved`, and `day-show` `day-travel` `day-off`
+`day-press` `day-rehearsal`. Type is `text-11` … `text-62`, tracking is `tracking-4` …
+`tracking-28` in hundredths of an em, and the faces are `font-label` `font-body` `font-mono`. Two
+named spacing steps: `px-gutter` (18px, the phone gutter on every artboard) and `h-touch` (44px,
+what every row and control is built to).
 
 Fonts are loaded by `next/font` in `src/app/layout.tsx` and declared in a **plain `@theme`**.
 Not `@theme inline`, which is what create-next-app leaves behind: `inline` never emits the token,
@@ -119,39 +153,26 @@ so Preflight resolves `--default-font-family` against a variable that does not e
 whole document falls back to the system stack. That failure is visible only in the built CSS.
 
 Primitives live in `src/components/` — `SectionRule`, `DayTypeChip`, `MonoTime`, `PanelButton`,
-`UnresolvedChip`.
-`cn` in `src/lib/cn.ts` joins class names and nothing else; there is no `tailwind-merge`, so a
-`className` that conflicts with a base class resolves by stylesheet order and is a coin toss. If
-a primitive needs to vary, add a prop rather than overriding it from outside.
+`UnresolvedChip`. `cn` in `src/lib/cn.ts` joins class names and nothing else; there is no
+`tailwind-merge`, so a `className` that conflicts with a base class resolves by stylesheet order
+and is a coin toss. **Choose each class once, per branch, from a table** — `PanelButton` and
+`src/app/day-row.tsx` both show the shape. If a primitive needs to vary, add a prop rather than
+overriding it from outside.
 
-`src/app/page.tsx` is the Tour view — see below.
+## Writing a screen
 
-## Reading the tour
+Every screen reads through `createServerSupabaseClient`, which reaches Postgres as `authenticated`
+carrying the session's JWT. **There is no filtering to write and none to forget** (ADR 0002), and
+no service-role path on a read. The consequence that catches people: an empty result is an answer,
+not a failure — a reader on no Tour gets an empty array, so the Tour view has an empty state
+rather than an error. `/auth/no-access` asks a _different_ question, whether the account resolves
+to a Person at all, and only that page asks it.
 
-`/` is the Tour view (M1c-03) and the app's front door. Two queries, both through
-`createServerSupabaseClient`, both answered by the policies — there is no filtering written there
-and none to forget (ADR 0002). The Tours a reader can see are the Tours they are on, so **zero
-Tours is an answer and not a failure**, and the screen says so rather than rendering an empty list.
-
-That is also where the `/auth/no-access` gap landed. That page asks whether an account resolves to
-a Person; being on a Tour is a different question, and only a screen can ask it every time rather
-than once at the callback. Its copy now says what it asks, and points at the invite that fixes it.
-
-Three things about it are decisions rather than details, and all three are written out at length
-where they live:
-
-- **Legs render only where there is a leg** (`src/lib/tour/day-list.ts`). The real routing has
-  none, the artboard draws none, and inventing some in the seed would poison M2's grounding
-  context. Consecutive runs, not values.
-- **Today is per Day, in that Day's zone** (`src/lib/tour/dates.ts`). Everything else in that file
-  is a calendar date held in UTC on purpose: `new Date("2026-08-31")` formatted in Los Angeles is
-  the 30th, which would start the tour a day early for the person running it.
-- **The unresolved chip is derived, not parsed.** A Day that names no place gets a chip saying
-  which field is missing. The artboard's chip text lives inside `day.notes` as prose and there is
-  no field for a short label, so the note stays a note and the chip asks what the row can answer.
-
-The rows do not link anywhere yet; the Day Sheet is M1c-04, which also has to settle which Event
-is the set time before either screen can show one.
+Date handling lives in `src/lib/tour/dates.ts` and is not optional reading before you touch a date.
+A Day's `date` is a calendar date, so `new Date("2026-08-31")` is midnight UTC and renders as the
+30th in California; "today" is answered per Day against that Day's own zone; and anything reasoning
+about today without knowing where it is uses the window today occupies across the planet. All three
+are written out in that file, with the failure each one prevents.
 
 ## Signing in
 
@@ -160,47 +181,35 @@ which Next.js 16 deprecated and renamed — refreshes the session on every match
 signed-out requests for anything outside `/auth` to `/auth/sign-in`. It does authentication only:
 what a signed-in person may read is RLS's answer, settled per query (ADR 0002).
 
-Two things about it are load-bearing, and both come from ADR 0005.
+Four things are load-bearing. The first three come from ADR 0005, and the mechanics of all of them
+are written out in `src/lib/auth/person.ts`, the callback route
+(`src/app/auth/callback/[[...invite]]/route.ts` — an optional catch-all, because the invite token
+rides as a path segment) and `supabase/migrations/*_person_invite.sql`.
 
 - **A session is not a Person.** Signing in proves an inbox. A Person is a record an admin already
-  put on a Tour, and the callback resolves one through `src/lib/auth/person.ts` rather than
-  creating one — there is no branch there that upserts from an email address, because one `info@`
-  belongs to three people at the same venue. An account that resolves to nothing is signed in and
-  reads zero rows everywhere, which is fail-closed and would be baffling, so it lands on
-  `/auth/no-access` instead.
+  put on a Tour, and the callback resolves one rather than creating one. There is no branch that
+  upserts from an email address and there must not be, because one `info@` belongs to three people
+  at the same venue.
+- **An account is linked to a Person by an invite and by nothing else** (M1c-02) — never by
+  matching an address. The invite is the authority; the address on the row is so an admin can see
+  who was written to.
 - **Sign-in creates no accounts** (`shouldCreateUser: false`). An address nobody has invited gets
   no email — and the same "check your email" back, because the alternative is a logged-out form
   that answers whether a given person works for this tour.
+- **The two invite functions are `security definer` in `public`, not `private`.** They have to be
+  callable over PostgREST and `private` is not an exposed schema, exactly as `create_share_link` is.
+  The rule about who may invite still lives in the database, so the admin screen that turns up
+  later calls the same function. Put the next one in the same place for the same reason.
 
-## Invites
-
-The link between an account and a Person is made by an invite and by nothing else (M1c-02). The
-whole of it is `supabase/migrations/*_person_invite.sql`: a `person_invite` row naming one Person,
-carrying a token stored only as a SHA-256 hash, with an `expires_at` and a `revoked_at` — the same
-shape as a Share Link, for the same reasons.
-
-Two functions, and both are `security definer` in `public` because they have to be callable over
-PostgREST, exactly as `create_share_link` is:
-
-- `create_person_invite(person, email, expires_in)` mints one and returns its plaintext token
-  once. Organization admins, plus the service role while there is no admin screen.
-- `claim_person_invite(token)` links the signed-in account to the Person the invite names and
-  spends the invite, in one statement. It returns null — never an error — for an invite that is
-  unknown, expired, revoked, already spent, or aimed at a Person somebody else has claimed.
-  Someone mid-claim is nobody, so they cannot write `person.auth_user_id` through RLS; that is why
-  this is a function and not an update.
-
-The token travels as a **path segment**, `/auth/callback/<token>`, not a query parameter. The
-callback route explains why at length: the email template appends `?token_hash=…` to whatever
-`RedirectTo` holds, so a query parameter there produces one parameter holding two values, and
-writing the template with `&` instead turns Supabase's silent allow-list fallback into a URL no
-browser will open. `supabase/templates/invite.html` is overridden for the same reason the
-magic-link one is — a `TokenHash` verifies from any browser, a PKCE code does not.
+An invite grants nothing on its own: it links an account to a Person, and what that Person may read
+is `tour_person` and the policies in M1a-02. Invite somebody who is on no Tour and they sign in
+successfully, resolve to a Person, and land on the Tour view's empty state.
 
 **Creating invites is a script, not a screen** — `npm run invite`. M1c has no admin surface to hang
-one on, and the invite needs the secret key regardless (it is what brings the authentication
-account into being). The rule about who may invite still lives in the database, so the admin screen
-that turns up later calls the same function as the signed-in admin.
+one on, and minting an invite needs the secret key regardless — it is what brings the
+authentication account into being, which is why a reset costs you one.
+
+## Running it locally
 
 ```sh
 supabase start && supabase db reset       # keys are printed by `supabase status`
@@ -208,31 +217,26 @@ npm run invite -- b1a5e000-0000-4000-8000-000000000004 you@example.com
 ```
 
 That is the seeded Person, who is the tour admin. Read the mail at http://127.0.0.1:54324 and open
-the link; you are signed in and claimed in one click. Re-running it withdraws whatever was still
-outstanding for that Person and sends a fresh one, which is also the answer when a link has expired
-in somebody's inbox — the sign-in half of it is good for an hour, the invite for a week.
+the link; you are signed in and claimed in one click. Re-running the invite withdraws whatever was
+outstanding for that Person and sends a fresh one, which is also the answer to a link that expired
+in somebody's inbox — the sign-in half is good for an hour, the invite for a week.
 
-An invite grants nothing on its own. It links an account to a Person; what that Person may read is
-`tour_person` and the policies in M1a-02. So invite somebody who is on no Tour and they sign in
-successfully and read nothing — they do **not** land on `/auth/no-access`, because that page asks
-whether the account resolves to a Person and it now does. `person_select_colleague` lets everyone
-read their own row, so the resolve succeeds and the callback sends them to `/`. Put the
-`tour_person` row in before you send the invite. M1c-03 owns closing the gap properly.
-
-`.env.local` has to point at the local stack rather than the deployed project, or the form emails
-a real address. Sent mail is caught by the local stack and read at http://127.0.0.1:54324.
-Template changes in `supabase/config.toml` are read when the containers start, so a `db reset`
-alone will not pick them up — `supabase stop && supabase start` will.
-
-The magic-link email is a checked-in template (`supabase/templates/magic-link.html`) rather than
-Supabase's default, so the link lands on `/auth/callback` carrying a `token_hash`. That verifies
-from any browser — ask for a link on a laptop, open it on the phone you read the tour on — where
-the default template's PKCE code only works in the browser that asked. The callback still accepts
-a `code`, so a project running the stock template signs people in rather than failing at the last
-step. Production's template and redirect allow-list live in the Supabase dashboard, not in this
-repo (M1d-03).
+- **`supabase db reset` wipes the authentication account**, so re-run the invite after every one.
+  The symptom otherwise is a page saying you are not on a tour, which looks exactly like a bug you
+  just introduced.
+- **`.env.local` has to point at the local stack**, not the deployed project, or the sign-in form
+  emails a real address.
+- Template changes in `supabase/config.toml` are read when the containers start, so a `db reset`
+  alone will not pick them up — `supabase stop && supabase start` will.
+- Production's email templates and redirect allow-list live in the Supabase dashboard, not in this
+  repo (M1d-03). Getting the allow-list wrong fails soft and confusingly; that entry says how.
 
 ## The tour in the seed data
 
 Marisol Vance, Coast Road Solo 2026, 31 Aug – 7 Sep. Real dates, real venues — this is the
 tour the app gets dogfooded on, so keep it accurate.
+
+It is also deliberately incomplete. There are no Events, no Travel, no Accommodation bookings and
+no venue addresses, because the real routing has none and a fabricated record poisons the grounding
+context M2 is graded against (ADR 0003, M1a-08). A screen that needs data the seed does not have
+has to decide what to do about that, and say which it chose — it is not licence to invent a tour.
