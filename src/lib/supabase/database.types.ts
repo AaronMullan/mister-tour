@@ -19,6 +19,7 @@ export type Database = {
           name: string
           notes: string | null
           organization_id: string
+          source_id: string | null
           timezone: string | null
           updated_at: string
         }
@@ -31,6 +32,7 @@ export type Database = {
           name: string
           notes?: string | null
           organization_id: string
+          source_id?: string | null
           timezone?: string | null
           updated_at?: string
         }
@@ -43,6 +45,7 @@ export type Database = {
           name?: string
           notes?: string | null
           organization_id?: string
+          source_id?: string | null
           timezone?: string | null
           updated_at?: string
         }
@@ -53,6 +56,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "organization"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "accommodation_source_id_fkey"
+            columns: ["source_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "source"
+            referencedColumns: ["id", "organization_id"]
           },
         ]
       }
@@ -68,6 +78,7 @@ export type Database = {
           notes: string | null
           organization_id: string
           room_count: number | null
+          source_id: string | null
           updated_at: string
           visibility: Database["public"]["Enums"]["visibility"]
         }
@@ -82,6 +93,7 @@ export type Database = {
           notes?: string | null
           organization_id: string
           room_count?: number | null
+          source_id?: string | null
           updated_at?: string
           visibility?: Database["public"]["Enums"]["visibility"]
         }
@@ -96,6 +108,7 @@ export type Database = {
           notes?: string | null
           organization_id?: string
           room_count?: number | null
+          source_id?: string | null
           updated_at?: string
           visibility?: Database["public"]["Enums"]["visibility"]
         }
@@ -120,6 +133,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "organization"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "accommodation_booking_source_id_fkey"
+            columns: ["source_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "source"
+            referencedColumns: ["id", "organization_id"]
           },
         ]
       }
@@ -155,6 +175,124 @@ export type Database = {
           },
         ]
       }
+      changeset: {
+        Row: {
+          applied_at: string | null
+          applied_by: string | null
+          created_at: string
+          id: string
+          organization_id: string
+          source_id: string
+          status: Database["public"]["Enums"]["changeset_status"]
+          updated_at: string
+        }
+        Insert: {
+          applied_at?: string | null
+          applied_by?: string | null
+          created_at?: string
+          id?: string
+          organization_id: string
+          source_id: string
+          status?: Database["public"]["Enums"]["changeset_status"]
+          updated_at?: string
+        }
+        Update: {
+          applied_at?: string | null
+          applied_by?: string | null
+          created_at?: string
+          id?: string
+          organization_id?: string
+          source_id?: string
+          status?: Database["public"]["Enums"]["changeset_status"]
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "changeset_applied_by_fkey"
+            columns: ["applied_by", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "person"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "changeset_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "changeset_source_id_fkey"
+            columns: ["source_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "source"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
+      changeset_item: {
+        Row: {
+          applied_at: string | null
+          applied_id: string | null
+          changeset_id: string
+          created_at: string
+          id: string
+          operation: Database["public"]["Enums"]["changeset_operation"]
+          organization_id: string
+          proposed: Json
+          sort_order: number
+          status: Database["public"]["Enums"]["changeset_item_status"]
+          target: Database["public"]["Enums"]["changeset_target"]
+          target_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          applied_at?: string | null
+          applied_id?: string | null
+          changeset_id: string
+          created_at?: string
+          id?: string
+          operation: Database["public"]["Enums"]["changeset_operation"]
+          organization_id: string
+          proposed: Json
+          sort_order?: number
+          status?: Database["public"]["Enums"]["changeset_item_status"]
+          target: Database["public"]["Enums"]["changeset_target"]
+          target_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          applied_at?: string | null
+          applied_id?: string | null
+          changeset_id?: string
+          created_at?: string
+          id?: string
+          operation?: Database["public"]["Enums"]["changeset_operation"]
+          organization_id?: string
+          proposed?: Json
+          sort_order?: number
+          status?: Database["public"]["Enums"]["changeset_item_status"]
+          target?: Database["public"]["Enums"]["changeset_target"]
+          target_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "changeset_item_changeset_id_fkey"
+            columns: ["changeset_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "changeset"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "changeset_item_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       day: {
         Row: {
           city: string | null
@@ -166,6 +304,7 @@ export type Database = {
           leg: string | null
           notes: string | null
           organization_id: string
+          source_id: string | null
           timezone: string
           tour_id: string
           updated_at: string
@@ -181,6 +320,7 @@ export type Database = {
           leg?: string | null
           notes?: string | null
           organization_id: string
+          source_id?: string | null
           timezone?: string
           tour_id: string
           updated_at?: string
@@ -196,6 +336,7 @@ export type Database = {
           leg?: string | null
           notes?: string | null
           organization_id?: string
+          source_id?: string | null
           timezone?: string
           tour_id?: string
           updated_at?: string
@@ -208,6 +349,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "organization"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "day_source_id_fkey"
+            columns: ["source_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "source"
+            referencedColumns: ["id", "organization_id"]
           },
           {
             foreignKeyName: "day_tour_id_fkey"
@@ -237,6 +385,7 @@ export type Database = {
           notes: string | null
           organization_id: string
           sort_order: number
+          source_id: string | null
           starts_at_local: string | null
           timezone: string | null
           title: string
@@ -253,6 +402,7 @@ export type Database = {
           notes?: string | null
           organization_id: string
           sort_order?: number
+          source_id?: string | null
           starts_at_local?: string | null
           timezone?: string | null
           title: string
@@ -269,6 +419,7 @@ export type Database = {
           notes?: string | null
           organization_id?: string
           sort_order?: number
+          source_id?: string | null
           starts_at_local?: string | null
           timezone?: string | null
           title?: string
@@ -288,6 +439,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "organization"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_source_id_fkey"
+            columns: ["source_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "source"
+            referencedColumns: ["id", "organization_id"]
           },
         ]
       }
@@ -322,6 +480,7 @@ export type Database = {
           notes: string | null
           organization_id: string
           phone: string | null
+          source_id: string | null
           updated_at: string
         }
         Insert: {
@@ -333,6 +492,7 @@ export type Database = {
           notes?: string | null
           organization_id: string
           phone?: string | null
+          source_id?: string | null
           updated_at?: string
         }
         Update: {
@@ -344,6 +504,7 @@ export type Database = {
           notes?: string | null
           organization_id?: string
           phone?: string | null
+          source_id?: string | null
           updated_at?: string
         }
         Relationships: [
@@ -353,6 +514,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "organization"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "person_source_id_fkey"
+            columns: ["source_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "source"
+            referencedColumns: ["id", "organization_id"]
           },
         ]
       }
@@ -475,6 +643,67 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "organization"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      source: {
+        Row: {
+          content: string | null
+          created_at: string
+          created_by: string | null
+          id: string
+          kind: Database["public"]["Enums"]["source_kind"]
+          label: string | null
+          mime_type: string | null
+          organization_id: string
+          storage_path: string | null
+          tour_id: string
+        }
+        Insert: {
+          content?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          kind: Database["public"]["Enums"]["source_kind"]
+          label?: string | null
+          mime_type?: string | null
+          organization_id: string
+          storage_path?: string | null
+          tour_id: string
+        }
+        Update: {
+          content?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          kind?: Database["public"]["Enums"]["source_kind"]
+          label?: string | null
+          mime_type?: string | null
+          organization_id?: string
+          storage_path?: string | null
+          tour_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "source_created_by_fkey"
+            columns: ["created_by", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "person"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "source_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "source_tour_id_fkey"
+            columns: ["tour_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "tour"
+            referencedColumns: ["id", "organization_id"]
           },
         ]
       }
@@ -601,6 +830,7 @@ export type Database = {
           organization_id: string
           origin: string | null
           reference: string | null
+          source_id: string | null
           updated_at: string
           visibility: Database["public"]["Enums"]["visibility"]
         }
@@ -620,6 +850,7 @@ export type Database = {
           organization_id: string
           origin?: string | null
           reference?: string | null
+          source_id?: string | null
           updated_at?: string
           visibility?: Database["public"]["Enums"]["visibility"]
         }
@@ -639,6 +870,7 @@ export type Database = {
           organization_id?: string
           origin?: string | null
           reference?: string | null
+          source_id?: string | null
           updated_at?: string
           visibility?: Database["public"]["Enums"]["visibility"]
         }
@@ -657,6 +889,13 @@ export type Database = {
             referencedRelation: "organization"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "travel_source_id_fkey"
+            columns: ["source_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "source"
+            referencedColumns: ["id", "organization_id"]
+          },
         ]
       }
       venue: {
@@ -670,6 +909,7 @@ export type Database = {
           name: string
           notes: string | null
           organization_id: string
+          source_id: string | null
           timezone: string | null
           updated_at: string
         }
@@ -683,6 +923,7 @@ export type Database = {
           name: string
           notes?: string | null
           organization_id: string
+          source_id?: string | null
           timezone?: string | null
           updated_at?: string
         }
@@ -696,6 +937,7 @@ export type Database = {
           name?: string
           notes?: string | null
           organization_id?: string
+          source_id?: string | null
           timezone?: string | null
           updated_at?: string
         }
@@ -706,6 +948,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "organization"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "venue_source_id_fkey"
+            columns: ["source_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "source"
+            referencedColumns: ["id", "organization_id"]
           },
         ]
       }
@@ -733,8 +982,20 @@ export type Database = {
       }
     }
     Enums: {
+      changeset_item_status: "proposed" | "approved" | "rejected"
+      changeset_operation: "create" | "update"
+      changeset_status: "proposed" | "applied" | "discarded"
+      changeset_target:
+        | "day"
+        | "event"
+        | "venue"
+        | "accommodation"
+        | "accommodation_booking"
+        | "travel"
+        | "person"
       day_type: "show" | "travel" | "off" | "press" | "rehearsal"
       event_kind: "set" | "van_call"
+      source_kind: "text" | "image" | "pdf"
       tour_access: "admin" | "member"
       travel_mode: "flight" | "drive" | "bus" | "train" | "ferry" | "other"
       visibility: "tour" | "staff"
@@ -865,8 +1126,21 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
+      changeset_item_status: ["proposed", "approved", "rejected"],
+      changeset_operation: ["create", "update"],
+      changeset_status: ["proposed", "applied", "discarded"],
+      changeset_target: [
+        "day",
+        "event",
+        "venue",
+        "accommodation",
+        "accommodation_booking",
+        "travel",
+        "person",
+      ],
       day_type: ["show", "travel", "off", "press", "rehearsal"],
       event_kind: ["set", "van_call"],
+      source_kind: ["text", "image", "pdf"],
       tour_access: ["admin", "member"],
       travel_mode: ["flight", "drive", "bus", "train", "ferry", "other"],
       visibility: ["tour", "staff"],

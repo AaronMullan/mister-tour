@@ -26,6 +26,12 @@
 -- the write block: a valid token links an account to the Person it names, and an expired, revoked,
 -- spent or wrong-account one links nothing.
 --
+-- `source`, `changeset` and `changeset_item` (M2-01) make sixteen, and they are the first tables
+-- here that no member may read at all — a Source is a forwarded email in full, and ADR 0003 makes
+-- it admin-only. Note the fixture's SECOND Tour, which exists solely so `admin` reads one Source
+-- and not two: these policies are TOUR admin, not organization admin, and without a Tour the admin
+-- is not on there is nothing to tell the two apart.
+--
 -- Two expectations are deliberate rather than accidental and worth reading twice. `stranger` sees
 -- the organization's Venues and Accommodations: those are places, they survive across Tours, and
 -- the point of keeping them is that the next tour benefits from the last one's notes. What
@@ -49,8 +55,9 @@ declare
   au_outsider uuid := gen_random_uuid();
   au_invitee uuid := gen_random_uuid();
   p_admin uuid; p_crew uuid; p_stranger uuid; p_outsider uuid; p_invitee uuid;
-  v_act uuid; v_tour uuid; v_venue1 uuid; v_venue2 uuid; v_accom uuid;
+  v_act uuid; v_tour uuid; v_tour_other uuid; v_venue1 uuid; v_venue2 uuid; v_accom uuid;
   v_day1 uuid; v_day2 uuid;
+  v_source uuid; v_source_other uuid; v_changeset uuid;
   tok_valid text := 'test-token-valid-' || gen_random_uuid();
   tok_expired text := 'test-token-expired-' || gen_random_uuid();
   tok_revoked text := 'test-token-revoked-' || gen_random_uuid();
@@ -91,6 +98,12 @@ begin
   insert into public.tour (organization_id, act_id, name, starts_on, ends_on)
   values (org_a, v_act, 'Fixture Tour', date '2026-08-31', date '2026-09-01')
   returning id into v_tour;
+
+  -- A second Tour in the same organization that nobody in this suite is on. It exists so the
+  -- Source counts below can tell tour-admin apart from org-admin: `admin` administers a Tour in
+  -- org_a, so an org-scoped policy would hand them this Tour's Source as well.
+  insert into public.tour (organization_id, act_id, name)
+  values (org_a, v_act, 'Fixture Tour Nobody Is On') returning id into v_tour_other;
 
   insert into public.venue (organization_id, name, city)
   values (org_a, 'Fixture Venue One', 'Portland') returning id into v_venue1;
@@ -142,7 +155,31 @@ begin
     (org_a, p_invitee, 'invitee@example.test', private.hash_invite_token(inv_revoked),
      now() + interval '7 days', now(), p_admin);
 
+  -- Ingestion (M2-01). One Source on the Tour everyone is on, one on the Tour nobody is on, and
+  -- one Changeset of two items — a Day the advance implies and an edit to an Event that exists.
+  insert into public.source (organization_id, tour_id, kind, label, content, created_by)
+  values (org_a, v_tour, 'text', 'Fwd: advance', 'Doors 19:00, set 21:00. Hotel is the Ace.', p_admin)
+  returning id into v_source;
+
+  insert into public.source (organization_id, tour_id, kind, label, content)
+  values (org_a, v_tour_other, 'text', 'Fwd: someone else''s advance', 'Not your tour.')
+  returning id into v_source_other;
+
+  insert into public.changeset (organization_id, source_id)
+  values (org_a, v_source) returning id into v_changeset;
+
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, target_id, proposed)
+  values
+    (org_a, v_changeset, 0, 'create', 'day',   null,
+     jsonb_build_object('date', '2026-09-02', 'day_type', 'show')),
+    (org_a, v_changeset, 1, 'update', 'event',
+     (select id from public.event where day_id = v_day1 and title = 'Set time'),
+     jsonb_build_object('starts_at_local', '21:30'));
+
   insert into _fx values
+    ('source', v_source), ('source_other', v_source_other), ('changeset', v_changeset),
+    ('tour_other', v_tour_other),
     ('au_admin', au_admin), ('au_crew', au_crew), ('au_invitee', au_invitee),
     ('p_invitee', p_invitee), ('p_outsider', p_outsider),
     ('au_stranger', au_stranger), ('au_outsider', au_outsider),
@@ -167,6 +204,9 @@ insert into _expected (population, subject, expected) values
   ('admin', 'day', 2), ('admin', 'event', 3), ('admin', 'accommodation_booking', 2),
   ('admin', 'travel', 2), ('admin', 'tour_person', 2), ('admin', 'share_link', 3),
   ('admin', 'person_invite', 3),
+  -- One Source, not two: the other one is on a Tour in the same organization that this admin does
+  -- not administer, and these policies are tour-admin (M2-01).
+  ('admin', 'source', 1), ('admin', 'changeset', 1), ('admin', 'changeset_item', 2),
 
   -- crew: the same Tour, minus the two records marked visibility = 'staff', minus the links
   ('crew', 'organization', 1), ('crew', 'person', 2), ('crew', 'venue', 2),
@@ -174,6 +214,9 @@ insert into _expected (population, subject, expected) values
   ('crew', 'day', 2), ('crew', 'event', 3), ('crew', 'accommodation_booking', 1),
   ('crew', 'travel', 1), ('crew', 'tour_person', 2), ('crew', 'share_link', 0),
   ('crew', 'person_invite', 0),
+  -- The zeroes ADR 0003 asks for. Crew are on the Tour and read the Day Sheet; the email the Day
+  -- Sheet was extracted from carries the guarantee, the promoter's mobile and the deal memo.
+  ('crew', 'source', 0), ('crew', 'changeset', 0), ('crew', 'changeset_item', 0),
 
   -- stranger: in the organization, so the place library; on no Tour, so no Tour
   ('stranger', 'organization', 1), ('stranger', 'person', 1), ('stranger', 'venue', 2),
@@ -181,6 +224,7 @@ insert into _expected (population, subject, expected) values
   ('stranger', 'day', 0), ('stranger', 'event', 0), ('stranger', 'accommodation_booking', 0),
   ('stranger', 'travel', 0), ('stranger', 'tour_person', 0), ('stranger', 'share_link', 0),
   ('stranger', 'person_invite', 0),
+  ('stranger', 'source', 0), ('stranger', 'changeset', 0), ('stranger', 'changeset_item', 0),
 
   -- outsider: another organization entirely. Sees their own org row and themselves, nothing of A
   ('outsider', 'organization', 1), ('outsider', 'person', 1), ('outsider', 'venue', 0),
@@ -188,6 +232,7 @@ insert into _expected (population, subject, expected) values
   ('outsider', 'day', 0), ('outsider', 'event', 0), ('outsider', 'accommodation_booking', 0),
   ('outsider', 'travel', 0), ('outsider', 'tour_person', 0), ('outsider', 'share_link', 0),
   ('outsider', 'person_invite', 0),
+  ('outsider', 'source', 0), ('outsider', 'changeset', 0), ('outsider', 'changeset_item', 0),
 
   -- share_link: one Day, its Events, its Venue, and the Tour and Act names for the header.
   -- The zeroes on accommodation_booking and travel are ADR 0002's whole reason for existing.
@@ -195,7 +240,13 @@ insert into _expected (population, subject, expected) values
   ('share_link', 'accommodation', 0), ('share_link', 'act', 1), ('share_link', 'tour', 1),
   ('share_link', 'day', 1), ('share_link', 'event', 2), ('share_link', 'accommodation_booking', 0),
   ('share_link', 'travel', 0), ('share_link', 'tour_person', 0), ('share_link', 'share_link', 0),
-  ('share_link', 'person_invite', 0);
+  ('share_link', 'person_invite', 0),
+  -- Zero because `anon` has no privilege on any of the three, so the refusal happens before a
+  -- policy is consulted (M2-01). The harness records that as note = 'no grant', but the note is
+  -- printed and never compared — a later `grant select ... to anon` would flip it to 'read' and
+  -- leave the count at 0, so the suite would stay green over exactly the change that matters.
+  -- The write block asserts the grant itself; these three only pin the row count.
+  ('share_link', 'source', 0), ('share_link', 'changeset', 0), ('share_link', 'changeset_item', 0);
 
 -- Expired, revoked and tokenless all see nothing anywhere.
 insert into _expected (population, subject, expected)
@@ -203,7 +254,8 @@ select p, s, 0
 from unnest(array['share_link_expired', 'share_link_revoked', 'anon']) p
 cross join unnest(array[
   'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
-  'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite'
+  'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite',
+  'source', 'changeset', 'changeset_item'
 ]) s;
 
 -- Measure --------------------------------------------------------------------------------------
@@ -216,7 +268,8 @@ declare
   orgs uuid[] := array[(select v from _fx where k = 'org_a'), (select v from _fx where k = 'org_b')];
   tables text[] := array[
     'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
-    'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite'
+    'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite',
+    'source', 'changeset', 'changeset_item'
   ];
   pops text[] := array[
     'admin', 'crew', 'stranger', 'outsider',
@@ -295,6 +348,10 @@ declare
   p_invitee uuid := (select v from _fx where k = 'p_invitee');
   p_outsider uuid := (select v from _fx where k = 'p_outsider');
   au_invitee uuid := (select v from _fx where k = 'au_invitee');
+  v_source uuid := (select v from _fx where k = 'source');
+  v_source_other uuid := (select v from _fx where k = 'source_other');
+  v_changeset uuid := (select v from _fx where k = 'changeset');
+  tour_other uuid := (select v from _fx where k = 'tour_other');
   minted_token text;
   claimed uuid;
   -- Read out of the temp tables here, before any `set local role`: a restricted role has no grant
@@ -388,6 +445,43 @@ begin
   execute 'set local role none';
   insert into _writes values ('crew revokes an invite', '0 rows', affected || ' rows');
 
+  -- Ingestion is admin-only end to end (M2-01, docs/adr/0003) --------------------------------
+  -- Crew hold the same table grants as an admin, so every refusal below is the policy and not the
+  -- privilege. Dropping an advance into the chat is a write, and approving one of its lines is
+  -- the write that puts it in the tour.
+
+  set local role authenticated;
+  begin
+    insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour, 'text', 'Crew pasted this');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew drops a Source', 'refused', outcome);
+
+  set local role authenticated;
+  delete from public.source where id = v_source;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew deletes a Source', '0 rows', affected || ' rows');
+
+  -- The one that matters most: approval is what makes a proposal real.
+  set local role authenticated;
+  update public.changeset_item set status = 'approved' where changeset_id = v_changeset;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew approves a Changeset item', '0 rows', affected || ' rows');
+
+  set local role authenticated;
+  begin
+    insert into public.changeset (organization_id, source_id) values (org_a, v_source);
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew opens a Changeset', 'refused', outcome);
+
   -- The private schema is not reachable by a signed-in caller, only by the policies.
   set local role authenticated;
   begin
@@ -437,6 +531,50 @@ begin
   end;
   execute 'set local role none';
   insert into _writes values ('admin inserts an Event', 'inserted', outcome);
+
+  -- ...and can do the whole ingestion round trip on their own Tour (M2-01).
+  set local role authenticated;
+  begin
+    insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour, 'text', 'Admin pasted this');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin drops a Source', 'inserted', outcome);
+
+  set local role authenticated;
+  update public.changeset_item set status = 'approved' where changeset_id = v_changeset;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('admin approves Changeset items', '2 rows', affected || ' rows');
+
+  -- ...but not on a Tour in their own organization that they do not administer. `is_org_admin` is
+  -- true for this caller, so an organization-scoped policy would pass every one of these.
+  set local role authenticated;
+  begin
+    insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_other, 'text', 'Admin reached across');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin drops a Source on another Tour', 'refused', outcome);
+
+  set local role authenticated;
+  begin
+    insert into public.changeset (organization_id, source_id) values (org_a, v_source_other);
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin opens a Changeset on another Tour''s Source', 'refused', outcome);
+
+  set local role authenticated;
+  delete from public.source where id = v_source_other;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('admin deletes another Tour''s Source', '0 rows', affected || ' rows');
 
   set local role authenticated;
   select share_token into minted_token from public.create_share_link(day1, 'minted by the suite');
@@ -587,6 +725,18 @@ begin
     'anon may execute the minter', 'no',
     case when has_function_privilege('anon', 'public.create_person_invite(uuid, text, interval)', 'execute')
          then 'yes' else 'no' end);
+
+  /*
+   * `anon` holds no privilege on the three ingestion tables (M2-01). Asserted against the catalog
+   * rather than measured as an empty read, because those two look identical in a row count and
+   * only one of them is the property being claimed: a Share Link holder must not be able to name
+   * these tables at all. Same reasoning as the function-privilege assertions above, and the same
+   * reason it is not done by trying the select under `set local role`.
+   */
+  insert into _writes
+  select 'anon may select public.' || t, 'no',
+         case when has_table_privilege('anon', 'public.' || t, 'select') then 'yes' else 'no' end
+  from unnest(array['source', 'changeset', 'changeset_item']) t;
 
   perform set_config('request.jwt.claims', '', true);
   perform set_config('request.headers', '', true);

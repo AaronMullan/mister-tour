@@ -102,6 +102,10 @@ sentences get skimmed along with the rest.
 - `npm run format` before committing, or CI fails on formatting (printWidth 100).
 - PostgREST embeds are named after the **table**, not the column: `venue(name, city)` resolves and
   `venue:venue_id(...)` returns PGRST200, because M1a-09 made those foreign keys composite.
+  The exception is a pair of tables referencing **each other**, where the table name is ambiguous
+  and PGRST201 asks for a constraint name instead. `source` and `person` are the only such pair
+  (M2-01): `person!source_created_by_fkey(full_name)` is who dropped a Source,
+  `person!person_source_id_fkey(...)` is the People it created.
 - `psql` is not installed, so `npm run db:test` and its two halves do not run here; CI runs them.
   For an ad-hoc query use
   `docker exec -i supabase_db_mister-tour psql -U postgres -d postgres -c '…'`, and to run a suite

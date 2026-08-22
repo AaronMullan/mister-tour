@@ -27,6 +27,7 @@ declare
   act_a uuid; act_b uuid; tour_a uuid; tour_b uuid;
   venue_a uuid; venue_b uuid; accom_a uuid; accom_b uuid;
   person_a uuid; person_b uuid; day_a uuid; day_b uuid;
+  source_a uuid; source_b uuid; changeset_a uuid; changeset_b uuid;
 begin
   insert into public.organization (name) values ('Consistency Org A') returning id into org_a;
   insert into public.organization (name) values ('Consistency Org B') returning id into org_b;
@@ -57,10 +58,25 @@ begin
   insert into public.day (organization_id, tour_id, date)
     values (org_b, tour_b, date '2026-08-31') returning id into day_b;
 
+  -- A Source and a Changeset in each organization (M2-01). The Source is what a record's
+  -- `source_id` traces back to, so a Source filed under the wrong organization is a provenance
+  -- trail pointing into somebody else's inbox.
+  insert into public.source (organization_id, tour_id, kind, content, created_by)
+    values (org_a, tour_a, 'text', 'Advance A', person_a) returning id into source_a;
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_b, tour_b, 'text', 'Advance B') returning id into source_b;
+
+  insert into public.changeset (organization_id, source_id)
+    values (org_a, source_a) returning id into changeset_a;
+  insert into public.changeset (organization_id, source_id)
+    values (org_b, source_b) returning id into changeset_b;
+
   insert into _fx values
     ('org_a', org_a), ('org_b', org_b), ('act_b', act_b), ('tour_a', tour_a), ('tour_b', tour_b),
     ('venue_b', venue_b), ('accom_b', accom_b), ('person_a', person_a), ('person_b', person_b),
-    ('day_a', day_a), ('day_b', day_b), ('venue_a', venue_a);
+    ('day_a', day_a), ('day_b', day_b), ('venue_a', venue_a),
+    ('source_a', source_a), ('source_b', source_b),
+    ('changeset_a', changeset_a), ('changeset_b', changeset_b);
 end;
 $$;
 
@@ -82,6 +98,8 @@ declare
   day_a uuid := (select v from _fx where k = 'day_a');
   day_b uuid := (select v from _fx where k = 'day_b');
   venue_a uuid := (select v from _fx where k = 'venue_a');
+  source_a uuid := (select v from _fx where k = 'source_a');
+  source_keep uuid;
   outcome text;
   n int;
 begin
@@ -220,6 +238,214 @@ begin
   end;
   insert into _results values ('Invite claimed by nobody', 'refused', outcome);
 
+  -- Ingestion (M2-01). A Source belongs to a Tour, a Changeset to a Source, an item to a
+  -- Changeset, and the seven provenance columns to a Source — every one of those references
+  -- carries organization_id, so none of them can reach across.
+  begin
+    insert into public.source (organization_id, tour_id, kind, content)
+      values (org_a, tour_b, 'text', 'Cross Source');
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Source dropped into another org Tour', 'refused', outcome);
+
+  begin
+    insert into public.source (organization_id, tour_id, kind, content, created_by)
+      values (org_a, (select v from _fx where k = 'tour_a'), 'text', 'Cross Source', person_b);
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Source dropped by another org Person', 'refused', outcome);
+
+  begin
+    insert into public.changeset (organization_id, source_id)
+      values (org_a, (select v from _fx where k = 'source_b'));
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Changeset proposed from another org Source', 'refused', outcome);
+
+  begin
+    insert into public.changeset_item (organization_id, changeset_id, operation, target, proposed)
+      values (org_a, (select v from _fx where k = 'changeset_b'), 'create', 'day', '{}'::jsonb);
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Item belongs to another org Changeset', 'refused', outcome);
+
+  -- The provenance columns, one Tour-scoped and one organization-scoped. A Venue survives across
+  -- Tours, so it is the one most likely to end up pointing at a Source it should not.
+  begin
+    update public.day set source_id = (select v from _fx where k = 'source_b') where id = day_a;
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Day traces back to another org Source', 'refused', outcome);
+
+  begin
+    update public.venue set source_id = (select v from _fx where k = 'source_b') where id = venue_a;
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Venue traces back to another org Source', 'refused', outcome);
+
+  -- The two halves of a Source that cannot be read back. A paste with nothing in it and an image
+  -- with no object behind it are both a provenance trail ending in nothing.
+  begin
+    insert into public.source (organization_id, tour_id, kind)
+      values (org_a, (select v from _fx where k = 'tour_a'), 'text');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Text Source with no content', 'refused', outcome);
+
+  begin
+    insert into public.source (organization_id, tour_id, kind, content)
+      values (org_a, (select v from _fx where k = 'tour_a'), 'image', 'pasted instead');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Image Source held as text', 'refused', outcome);
+
+  -- An item's operation and its target have to agree, or M2-06 has to guess.
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, operation, target, target_id, proposed)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 'create', 'day', day_a,
+              '{}'::jsonb);
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Create names a row to create', 'refused', outcome);
+
+  begin
+    insert into public.changeset_item (organization_id, changeset_id, operation, target, proposed)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 'update', 'day', '{}'::jsonb);
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Update names no row to update', 'refused', outcome);
+
+  -- docs/adr/0003's central sentence, as a constraint. An item that was written without a human
+  -- approving it is the failure the whole Changeset shape exists to prevent, so it fails at the
+  -- database rather than quietly in the tour.
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, operation, target, proposed, status, applied_at, applied_id)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 'create', 'day', '{}'::jsonb,
+              'proposed', now(), gen_random_uuid());
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Item applied without approval', 'refused', outcome);
+
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, operation, target, proposed, status, applied_at)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 'create', 'day', '{}'::jsonb,
+              'approved', now());
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Item applied to nothing', 'refused', outcome);
+
+  begin
+    update public.changeset set status = 'applied'
+     where id = (select v from _fx where k = 'changeset_a');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Changeset applied at no time', 'refused', outcome);
+
+  -- `not null` on a jsonb column does not mean "an object". Each of these is non-null jsonb that
+  -- M2-06 cannot iterate as a column map.
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, proposed)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 90, 'create', 'day', 'null'::jsonb);
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Proposed is JSON null', 'refused', outcome);
+
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, proposed)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 91, 'create', 'day', '[]'::jsonb);
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Proposed is an array', 'refused', outcome);
+
+  /*
+   * THE ONE WORTH READING. `person` is an extractable target and `person.auth_user_id` is the
+   * column that binds an authentication account to a Person — a binding docs/adr/0005 and M1c-02
+   * say is made by an invite and by nothing else. Without this constraint, text in a forwarded
+   * advance could propose `update person set auth_user_id = …`, and an admin approving twenty
+   * plausible lines would not read the twenty-first as an account takeover.
+   */
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, target_id, proposed)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 92, 'update', 'person', person_b,
+              jsonb_build_object('auth_user_id', gen_random_uuid()));
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Item proposes an account relink', 'refused', outcome);
+
+  -- The rest of the reserved list is bookkeeping the system owns rather than the model.
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, target_id, proposed)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 93, 'update', 'day', day_a,
+              jsonb_build_object('organization_id', org_b));
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Item proposes its own organization', 'refused', outcome);
+
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, target_id, proposed)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 94, 'update', 'day', day_a,
+              jsonb_build_object('source_id', gen_random_uuid()));
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Item proposes its own provenance', 'refused', outcome);
+
+  -- Apply order has to be total: a tie makes a forward reference resolve against nothing.
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, proposed)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 95, 'create', 'day',
+              jsonb_build_object('date', '2026-09-09')),
+             (org_a, (select v from _fx where k = 'changeset_a'), 95, 'create', 'event',
+              jsonb_build_object('title', 'Doors'));
+    outcome := 'accepted';
+  exception when unique_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Two items claim one position', 'refused', outcome);
+
+  -- A Source has to be readable back, or the provenance trail ends in nothing. Empty and
+  -- whitespace-only are both "nothing in it".
+  begin
+    insert into public.source (organization_id, tour_id, kind, content)
+      values (org_a, (select v from _fx where k = 'tour_a'), 'text', '   ');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Text Source of whitespace', 'refused', outcome);
+
+  begin
+    insert into public.source (organization_id, tour_id, kind, storage_path)
+      values (org_a, (select v from _fx where k = 'tour_a'), 'pdf', '');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('PDF Source with no object path', 'refused', outcome);
+
   -- Legitimate writes still work ---------------------------------------------------------------
   -- A constraint that also refuses correct rows is worse than no constraint. These are the shapes
   -- the app actually writes.
@@ -247,6 +473,59 @@ begin
   exception when foreign_key_violation then outcome := 'refused';
   end;
   insert into _results values ('Share Link with no minter', 'accepted', outcome);
+
+  -- Ingestion, the shapes the pipeline actually writes (M2-01).
+  begin
+    insert into public.source (organization_id, tour_id, kind, label, storage_path, mime_type)
+      values (org_a, (select v from _fx where k = 'tour_a'), 'pdf', 'advance.pdf',
+              org_a::text || '/advance.pdf', 'application/pdf');
+    outcome := 'accepted';
+  exception when others then outcome := 'refused (' || sqlstate || ')';
+  end;
+  insert into _results values ('PDF Source held in the bucket', 'accepted', outcome);
+
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, target_id, proposed)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 1, 'update', 'day', day_a,
+              jsonb_build_object('city', 'Portland'));
+    outcome := 'accepted';
+  exception when others then outcome := 'refused (' || sqlstate || ')';
+  end;
+  insert into _results values ('Same-org Changeset item', 'accepted', outcome);
+
+  -- DELETING A SOURCE, which is the decision M2-01 had to make and the one worth pinning down.
+  -- ADR 0003 says Sources are individually deletable; a cascade down these columns would mean
+  -- deleting an email deletes the Days and Venues that came out of it, weeks later. The records
+  -- have to stand with their provenance cleared — while the Changeset, which holds the Source's
+  -- content restated as JSON, has to go with it or the delete achieves nothing.
+  update public.day set source_id = source_a where id = day_a;
+  update public.venue set source_id = source_a where id = venue_a;
+
+  begin
+    delete from public.source where id = source_a;
+    outcome := 'deleted';
+  exception when others then outcome := 'refused (' || sqlstate || ')';
+  end;
+  insert into _results values ('A Source with records behind it is deletable', 'deleted', outcome);
+
+  select count(*) into n from public.day where id = day_a and source_id is null;
+  insert into _results values ('Deleting a Source clears day.source_id', '1 rows', n || ' rows');
+
+  select count(*) into n from public.venue where id = venue_a and source_id is null;
+  insert into _results values ('Deleting a Source clears venue.source_id', '1 rows', n || ' rows');
+
+  select count(*) into n from public.changeset where source_id = source_a;
+  insert into _results values ('Deleting a Source deletes its Changesets', '0 left', n || ' left');
+
+  select count(*) into n from public.changeset_item ci
+   where not exists (select 1 from public.changeset c where c.id = ci.changeset_id);
+  insert into _results values ('...and their items', '0 left', n || ' left');
+
+  -- Kept alive so the Person delete below has a Source to clear.
+  insert into public.source (organization_id, tour_id, kind, content, created_by)
+    values (org_a, (select v from _fx where k = 'tour_a'), 'text', 'Kept', person_a)
+    returning id into source_keep;
 
   -- `on delete set null (column)` has to null the named column and leave organization_id alone.
   -- Without the column list Postgres would try to null the whole key, hit the not-null on
@@ -296,6 +575,11 @@ begin
   -- claims nothing, and `on delete cascade` is what makes removing somebody actually remove them.
   select count(*) into n from public.person_invite where person_id = person_a;
   insert into _results values ('Deleting a Person deletes their invites', '0 left', n || ' left');
+
+  -- ...but not the Sources they dropped. Removing somebody from the directory is not a reason to
+  -- lose the email an advance came out of, so `created_by` clears the same way share_link's does.
+  select count(*) into n from public.source where id = source_keep and created_by is null;
+  insert into _results values ('Deleting a Person clears source.created_by', '1 rows', n || ' rows');
 end;
 $$;
 

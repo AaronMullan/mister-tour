@@ -1,5 +1,5 @@
 import { Constants } from "./database.types";
-import type { Enums, Tables, TablesInsert, TablesUpdate } from "./database.types";
+import type { Database, Enums, Tables, TablesInsert, TablesUpdate } from "./database.types";
 
 export type { Database, Json } from "./database.types";
 export type { Enums, Tables, TablesInsert, TablesUpdate };
@@ -41,6 +41,62 @@ export const EVENT_KINDS = Constants.public.Enums.event_kind;
 export type TravelMode = Enums<"travel_mode">;
 export const TRAVEL_MODES = Constants.public.Enums.travel_mode;
 
+/** What a human dropped into the chat — a paste, a screenshot, a PDF advance (M2-01). */
+export type SourceKind = Enums<"source_kind">;
+export const SOURCE_KINDS = Constants.public.Enums.source_kind;
+
+/** Where a Changeset got to, and the human's decision on one of its items (M2-05, M2-06). */
+export type ChangesetStatus = Enums<"changeset_status">;
+export const CHANGESET_STATUSES = Constants.public.Enums.changeset_status;
+export type ChangesetItemStatus = Enums<"changeset_item_status">;
+export const CHANGESET_ITEM_STATUSES = Constants.public.Enums.changeset_item_status;
+
+/** What one proposed line does, and to which table. Deletion is deliberately not in the set. */
+export type ChangesetOperation = Enums<"changeset_operation">;
+export const CHANGESET_OPERATIONS = Constants.public.Enums.changeset_operation;
+
+/**
+ * The tables extraction may write (M2-01, docs/adr/0003).
+ *
+ * The two assertions below are the whole point of this block. `changeset_target` and the seven
+ * `source_id` provenance columns are one decision written down in two places, and nothing in
+ * Postgres makes them agree — so a migration that adds a value to the enum without adding the
+ * column, or the column without the value, would be accepted by the database and discovered by
+ * M2-06 at apply time. Here they are checked against each other on every `npm run typecheck`,
+ * derived from the generated types rather than restated, so neither list can drift.
+ */
+export type ChangesetTarget = Enums<"changeset_target">;
+export const CHANGESET_TARGETS = Constants.public.Enums.changeset_target;
+
+/**
+ * Every table in `public` whose row carries a `source_id`, read off the generated types — minus
+ * `changeset`, whose `source_id` is not provenance at all. It names the Source the Changeset was
+ * proposed *from*; the seven below name the Source a record was extracted *out of*. Same column
+ * name, different fact, and conflating them is what this exclusion exists to prevent.
+ */
+type PublicTables = Database["public"]["Tables"];
+type TableWithSourceId = {
+  [K in keyof PublicTables & string]: "source_id" extends keyof PublicTables[K]["Row"] ? K : never;
+}[keyof PublicTables & string];
+type ProvenanceTable = Exclude<TableWithSourceId, "changeset">;
+
+/**
+ * Both directions, because each catches a different mistake: the first fails when a target has no
+ * provenance column, the second when a table grows one without becoming a target.
+ *
+ * The conditionals yield `false` rather than `never` on purpose. `Assert<T extends true>` accepts
+ * `never` — it is assignable to everything — so a `? true : never` form compiles no matter what
+ * and asserts nothing. Both probes were run against a deliberately broken pair to confirm they
+ * fail; the `never` version did not. Type-only, emits nothing.
+ */
+type Assert<T extends true> = T;
+export type _EveryTargetHasProvenance = Assert<
+  ChangesetTarget extends ProvenanceTable ? true : false
+>;
+export type _EveryProvenanceIsATarget = Assert<
+  ProvenanceTable extends ChangesetTarget ? true : false
+>;
+
 /**
  * An Event after midnight belongs to the Day it followed, and renders as "+1" rather than being
  * reordered onto the next Day (docs/adr/0001).
@@ -62,6 +118,9 @@ export type ShareLink = Tables<"share_link">;
 export type Day = Tables<"day">;
 export type AccommodationBooking = Tables<"accommodation_booking">;
 export type TourPerson = Tables<"tour_person">;
+export type Source = Tables<"source">;
+export type Changeset = Tables<"changeset">;
+export type ChangesetItem = Tables<"changeset_item">;
 
 export type Event = Omit<Tables<"event">, "day_offset"> & {
   day_offset: DayOffset;

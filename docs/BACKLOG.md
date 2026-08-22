@@ -631,8 +631,76 @@ underneath it.
 Do not start before M1a-08 and M1c-04. Extraction is graded against real existing records;
 testing it against an empty database flatters it badly (ADR 0003).
 
-- [ ] **M2-01** `source` and `changeset` tables, plus `source_id` provenance columns on every
+- [x] **M2-01** `source` and `changeset` tables, plus `source_id` provenance columns on every
       extractable table. One migration.
+      Three tables, not two. Per-item approve/reject (M2-05) and "apply approved items" (M2-06)
+      both need a proposal to be an addressable row with its own decision on it, so
+      `changeset_item` exists rather than a JSON blob on the Changeset.
+      **The extractable set is seven tables** — `day`, `event`, `venue`, `accommodation`,
+      `accommodation_booking`, `travel`, `person` — and it is written down twice on purpose: as
+      the `changeset_target` enum and as the seven `source_id` columns, so a table joining one
+      without the other does not compile against the other half. "Every written record retains a
+      reference to its Source" does not mean every table; a `source_id` on `tour` or `act` is
+      structure nothing can ever write. **`tour_person` is excluded and that is the load-bearing
+      exclusion**: adding somebody to a Tour is granting them access to it, access is linked to a
+      Person by an invite and by nothing else (ADR 0005), and a model that can propose a
+      `tour_person` row can propose reading the tour to a stranger — which a tired admin
+      approving twenty lines would not notice as the twenty-first.
+      **Deleting a Source clears provenance, it does not delete records.** `on delete set null
+(source_id)` on all seven. Cascade would mean deleting an email deletes the Days, flights
+      and hotel bookings that came out of it, weeks later, from a tidy-up screen. Restrict would
+      make a Source undeletable the moment anything was approved out of it, which is the opposite
+      of ADR 0003's "individually deletable". Null says the true thing: the record stands, and
+      where it came from is gone. `changeset` is the one exception and cascades, because it holds
+      the Source's content restated as JSON — keeping it would defeat the delete.
+      **Admin-only means TOUR admin, not organization admin**, unlike `person_invite`. An invite
+      has to be mintable for a Person on no Tour yet; a Source always has one. The RLS suite has a
+      second Tour in the same organization that nobody is on precisely to tell the two apart —
+      without it every org-scoped policy passes the same assertions.
+      **A Source has no update path at all**: no `updated_at`, no trigger, no grant, no policy. It
+      is kept verbatim, and a Source that can be edited is not evidence.
+      Deliberately absent, each for a reason rather than an oversight. **No confidence column** —
+      ADR 0003 defers confidence-gating until there is a measured error rate, and a column here
+      would be the guess. **No `unique (source_id)` on `changeset`** — re-extracting after a prompt
+      change or a timeout must not overwrite a Changeset a human already decided on; which one is
+      live is `status = 'proposed'` and the newest `created_at`, a question for M2-05's query.
+      **No `previous` snapshot on an item** — M2-05's before/after reads the target live, which is
+      more accurate than a snapshot taken hours earlier. **No summary/label on an item** — M2-05
+      owns presentation and can render it from `proposed`; if it turns out a model-written line is
+      wanted, that is M2-05's column to add.
+      Handed to M2-04 and M2-06: `changeset_item.proposed` is column values for `target`, and how
+      a value inside it names another item in the same Changeset — the booking that references the
+      Day this Changeset also creates — is a JSON convention those two settle between them, not
+      schema. `sort_order` is the apply order and `applied_id` is what a forward reference resolves
+      to. Handed to M2-06 as well: `target_id` has no foreign key, because `target` decides the
+      table, so a target row can be deleted between proposal and apply and applying an update is
+      "0 rows" rather than an error.
+      Two CHECKs are worth knowing about before writing M2-06:
+      `changeset_item_applied_only_when_approved` makes ADR 0003's central sentence a database
+      constraint, and `changeset_item_target_id_matches_operation` refuses a create that names a
+      row or an update that names none.
+      _Review triage (PR #21)._ Eleven findings, nine fixed, two rejected with reasons — the full
+      list is in the PR. Three change what a later task must not assume.
+      **A Source could propose an account relink, and now cannot.** `person` is an extractable
+      target and `person.auth_user_id` is the column ADR 0005 says only an invite may write, so an
+      approved Changeset item could have made that binding out of a forwarded email. Excluding
+      `tour_person` from `changeset_target` stopped one column short of the stronger path.
+      `changeset_item` now carries `changeset_item_proposes_no_reserved_columns`, refusing `id`,
+      `organization_id`, `source_id`, `created_at`, `updated_at` and `auth_user_id` in `proposed`.
+      M2-04 must not route around it; M2-06 writes provenance itself rather than taking it from a
+      proposal.
+      **`source` and `person` reference each other, so their PostgREST embed is ambiguous** —
+      `source?select=id,person(full_name)` is PGRST201, not a result. M2-02 and M2-05 want "who
+      dropped this Source" and need `person!source_created_by_fkey(full_name)`. Recorded in
+      AGENTS.md beside the existing embed trap.
+      **`changeset.applied_by` is best-effort, not a guarantee.** `changeset_applied_together`
+      pairs `status` with `applied_at` and deliberately not with the actor, because
+      `on delete set null` clears it and the service role has no Person. Anything that must answer
+      "who applied this" authoritatively needs a trigger on the transition, not this CHECK.
+      Rejected: making `applied_by` non-null (it has to clear when a Person is deleted), and a
+      column-level grant to hide `source_id` from Share Link holders (narrowing a table grant to a
+      column list makes every future column silently unreadable — a worse trade than an opaque
+      uuid with no readable row behind it).
 - [ ] **M2-02** Private storage bucket for Sources, signed access, admin-only, per-Source delete.
 - [ ] **M2-03** Grounding context builder — the Tour's Days, Venues, Accommodations and People,
       shaped for the prompt.
