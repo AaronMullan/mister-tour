@@ -141,7 +141,7 @@ begin
   -- A venue contact (M1c-07), and deliberately on no Tour — that is what distinguishes them from
   -- everybody else here. `person_select_colleague` lets you read yourself and anyone who shares a
   -- Tour with you, so without `person_select_venue_contact` this row is unreadable to every
-  -- population below and the Day Sheet prints a contact line with no name on it. The `person`
+  -- population below and the Day Sheet silently drops the contact line. The `person`
   -- counts above moved by one when that policy landed, which is the assertion that says it works.
   insert into public.person (organization_id, full_name, phone)
   values (org_a, 'Fixture Production', '+1 555 0100') returning id into p_contact;
@@ -264,7 +264,7 @@ insert into _expected (population, subject, expected) values
   ('share_link', 'source', 0), ('share_link', 'changeset', 0), ('share_link', 'changeset_item', 0),
   -- Zero, and this assertion is why the Share Link policy was dropped rather than shipped. `anon`
   -- has no grant on `person`, so a link holder given `venue_person` would have read the link row
-  -- and not the human on it — a PRODUCTION line with nobody's name in it. What a logged-out
+  -- and not the human on it, so the contact would silently vanish. What a logged-out
   -- outsider sees is M1c-08's question and its artboard's (M1c-07).
   ('share_link', 'venue_person', 0);
 

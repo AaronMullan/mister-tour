@@ -81,6 +81,23 @@ so and move on. Reproduce before you believe: reviews have been wrong about a me
 right that something smelled, and both of those need saying out loud. Everything fixed or rejected
 goes in the PR; everything deferred goes in `docs/BACKLOG.md` against the task that will own it.
 
+**Where knowledge goes, because it keeps ending up nowhere.** A PR comment is not a place —
+Dependabot supersedes the PR and the reasoning goes with it, and nobody reads a merged PR again.
+A handoff message is not a place either: if the note you write for the next session runs past a
+dozen lines, that is the measure of how much belongs in this file or a backlog entry and is not in
+one yet. PR comments are for triage. Durable facts go here if they would surprise someone in
+another file, in a comment beside the code if they would not, and in the task's backlog entry if
+they are what a task decided.
+
+**Prefer an assertion to a claim.** The recurring bug described under "Working on this" above — a
+comment asserting a property of the code beneath it, written in the same breath and never re-derived
+— is one bug rather than a series, and the review catching it is downstream of writing it. Where a claim can be made executable, make it: `src/lib/supabase/types.ts` fails the
+typecheck when the `changeset_target` enum and the `source_id` columns disagree, and it caught a
+real omission with no human in the loop (M1c-07). The limit is worth knowing too — `rls.sql` has
+asserted that a member's `UPDATE` matches zero rows since M1a-05, and that did not stop the day
+editor nearly shipping `if (error)`, because the assertion was not where the mistake was being
+made. A check helps when it fires at the point of writing.
+
 **This file is not a changelog.** A milestone that ships does not earn a section describing it.
 What earns a place here is a _cross-file surprise_ — something you would get wrong before you
 thought to open the file that explains it. An explanation that only concerns one file belongs in a
@@ -108,9 +125,12 @@ sentences get skimmed along with the rest.
   `person!person_source_id_fkey(...)` is the People it created.
 - `psql` is not installed, so `npm run db:test` and its two halves do not run here; CI runs them.
   For an ad-hoc query use
-  `docker exec -i supabase_db_mister-tour psql -U postgres -d postgres -c '…'`, and to run a suite
-  keep the flag the scripts use or a failure reports green:
-  `docker exec -i supabase_db_mister-tour psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f supabase/tests/rls.sql`.
+  `docker exec -i supabase_db_mister-tour psql -U postgres -d postgres -c '…'`. To run a **file**,
+  pipe it in — `-f <path>` cannot work, because the repo is not mounted into the container and its
+  working directory is `/`, so no host path resolves and psql answers `No such file or directory`.
+  This line said `-f supabase/tests/rls.sql` until M1c-07 and had never worked. Keep the
+  `ON_ERROR_STOP` the scripts use, or a failure reports green:
+  `docker exec -i supabase_db_mister-tour psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < supabase/tests/rls.sql`.
 - A function EXECUTE denial raised under `set local role` **segfaults** the Postgres image the local
   stack and CI both run, reproducibly. Assert grants with `has_function_privilege` instead. It does
   not happen through PostgREST, where an ungranted RPC is an ordinary 401.
@@ -125,6 +145,12 @@ sentences get skimmed along with the rest.
   `rm -rf .next` does not help, because the problem is which process is answering. Check with
   `lsof -nP -iTCP:3000 -sTCP:LISTEN` before believing that an edit had no effect; note that both
   `next dev` and `next start` show up in `ps` as `next-server`, so `pkill -f "next dev"` misses one.
+- **Do not `pkill -f "next-server"` to fix that.** It matches every dev server on the machine, not
+  yours — including the ones other agents are running from their worktrees, which is exactly what
+  happened during M1c-07. Kill the PID you started, or the one `lsof -nP -iTCP:<port> -sTCP:LISTEN`
+  names for the port you own — note that `next dev` is _two_ processes, a launcher and the
+  `next-server` child that actually holds the port, and `lsof` names only the child. If you are one
+  of several agents, take a port that is not 3000 and say which.
 - **`next dev` can 403 its own `/_next/*` when the browser is on `127.0.0.1`**, and then no client
   component works — the page renders, a button takes your click, nothing happens, and the only
   trace is a warning in the dev log. `allowedDevOrigins` in `next.config.ts` fixes it, and that file

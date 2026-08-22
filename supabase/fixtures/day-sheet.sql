@@ -20,11 +20,14 @@
 -- than argued about. And nothing in it can be mistaken for the tour: the fiction is already
 -- checked in one directory over, under `design/`, where it has been since M0-06.
 --
--- Two departures, both deliberate. `Main.dc.html`'s second phone number belongs to Dana Whitfield,
--- the venue's production contact, and there is no table to put her in (M1c-04) — so she is absent
--- rather than filed somewhere she does not go. And the venue note joins `Main.dc.html`'s sentence
--- about the cold to `DayEditor.dc.html`'s about the dock, because the two artboards each hold half
--- of one venue's note and the record they describe has one field.
+-- One departure, and one thing that used to be one. `Main.dc.html`'s second phone number belongs
+-- to Dana Whitfield, the venue's production contact, and this file used to say she was absent
+-- because there was no table to put her in. M1c-07 built it — `venue_person` — so she is here now,
+-- and the Day Sheet's VENUE block finally draws what the artboard draws. Leaving that sentence
+-- standing would have been this repo's favourite bug: a comment asserting something the schema no
+-- longer agrees with. The still-real departure is that the venue note joins `Main.dc.html`'s
+-- sentence about the cold to `DayEditor.dc.html`'s about the dock, because the two artboards
+-- each hold half of one venue's note and the record they describe has one field.
 --
 -- `supabase db reset` wipes all of it, which is the undo. Re-running is safe — every row is keyed
 -- on a fixed uuid in the `f1c7` range ("fict") so a stray fixture row is identifiable at a glance,
@@ -42,7 +45,7 @@
 
 begin;
 
--- The two people the screen needs -------------------------------------------------------------
+-- The three people the screen needs -----------------------------------------------------------
 --
 -- Rae Okafor is the tour manager `design/ShareLink.dc.html` prints under the venue, with the
 -- number it prints. An admin, because that is what the Day Sheet's contact block asks for: the
@@ -60,6 +63,13 @@ begin;
 -- then read the mail at http://127.0.0.1:54324. The seeded admin is the other half of the
 -- comparison and is invited the way AGENTS.md already says.
 --
+-- The third is Dana Whitfield, the venue's production contact (M1c-07). She is on no Tour, which
+-- is what makes her worth having here: `person_select_colleague` would hide her, and
+-- `person_select_venue_contact` is the policy that does not. Open the Day Sheet and the VENUE
+-- block prints her; drop that policy and the contact line disappears entirely — `venueContactsOf`
+-- drops a link whose Person did not resolve, so the sheet is indistinguishable from a venue with
+-- no contact recorded. Silent, which is the failure worth knowing about.
+--
 -- Pick the address with a little care. `supabase/tests/rls.sql` inserts five accounts of its own —
 -- admin@, crew@, stranger@, outsider@ and invitee@ at example.test — and `auth.users` is unique on
 -- email, so inviting yourself as any of those makes the suite fail at its fixtures rather than at
@@ -67,9 +77,28 @@ begin;
 
 insert into public.person (id, organization_id, full_name, phone) values
   ('f1c70000-0000-4000-8000-000000000001', :org, 'Rae Okafor',      '+1 503 555 0198'),
-  ('f1c70000-0000-4000-8000-000000000002', :org, 'Casey Lindqvist', null)
+  ('f1c70000-0000-4000-8000-000000000002', :org, 'Casey Lindqvist', null),
+  -- The venue's production contact (M1c-07). On no Tour, which is the whole point of her: she is
+  -- the case `person_select_venue_contact` exists for, and without that policy this row resolves
+  -- and her name does not, so the sheet drops the line rather than printing an empty one.
+  ('f1c70000-0000-4000-8000-0000000000c1', :org, 'Dana Whitfield',  '+1 831 555 0147')
 on conflict (id) do update
   set full_name = excluded.full_name, phone = excluded.phone;
+
+-- Cleared first, because this row has two unique keys and only one can be the conflict arbiter.
+-- `id` is fixed so a stray fixture row is identifiable at a glance (see the header), and
+-- `venue_person_unique_per_venue` is what collides on a re-run. Conflict on the natural key and
+-- editing this file to move Dana to another venue aborts on `venue_person_pkey`; conflict on `id`
+-- and a row created for the same pair by any other means aborts on the natural key. Deleting both
+-- shapes first is the only form that survives every edit the header invites.
+delete from public.venue_person
+ where id = 'f1c70000-0000-4000-8000-0000000000d1'
+    or (venue_id, person_id) = (:venue, 'f1c70000-0000-4000-8000-0000000000c1');
+
+insert into public.venue_person (id, organization_id, venue_id, person_id, role) values
+  ('f1c70000-0000-4000-8000-0000000000d1', :org, :venue,
+   'f1c70000-0000-4000-8000-0000000000c1', 'Production')
+on conflict (venue_id, person_id) do update set role = excluded.role;
 
 insert into public.tour_person (id, organization_id, tour_id, person_id, role, access) values
   ('f1c70000-0000-4000-8000-000000000011', :org, :tour,

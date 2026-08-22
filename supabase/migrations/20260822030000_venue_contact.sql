@@ -102,7 +102,9 @@ create policy venue_person_delete_org_admin on public.venue_person
 -- `person_select_colleague` (M1a-02) lets you read yourself and anybody who shares a Tour with
 -- you. A venue's production manager shares no Tour with anyone — they are not on `tour_person`,
 -- which is the point of them — so an embed through `venue_person` would resolve the join row and
--- then hand back `person: null`, and the Day Sheet would print a contact line with no name on it.
+-- then hand back `person: null`, and the contact would vanish from the Day Sheet without a trace
+-- — `venueContactsOf` drops a link whose Person did not resolve, deliberately, so what a reader
+-- sees is a venue with no contact rather than a labelled blank.
 -- Found by reading the existing policy rather than by watching it happen, which is the only reason
 -- it is not a bug in this migration.
 --

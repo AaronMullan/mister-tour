@@ -314,7 +314,8 @@ underneath it.
       loads `design/Main.dc.html` into a local stack — the artboard's own times, notes and names,
       not new fiction — and puts the built screen beside the approved one. Not the seed: nothing
       applies it, `db reset` wipes it, CI never sees it, and every row carries an `f1c7` uuid.
-      **The PRODUCTION contact the artboard draws has no table, so it is not drawn.** A venue-side
+      **The PRODUCTION contact the artboard draws has no table, so it is not drawn** (closed by M1c-07,
+      which built `venue_person`; the rest of this paragraph is the reasoning that deferred it). A venue-side
       production manager is not in the schema — `venue` has a name, an address and a note, a Person
       is organization-scoped with no link to a room, and `design/DayEditor.dc.html` has no field for
       one either, so a migration inventing that relationship would be inventing it for nobody. What
@@ -633,7 +634,9 @@ underneath it.
       One policy is load-bearing and was found by reading rather than by watching it fail:
       `person_select_colleague` lets you read yourself and anyone who shares a Tour with you, and a
       venue's production manager shares no Tour with anybody — so the embed would have resolved the
-      link row and handed back `person: null`, printing a contact line with no name on it.
+      link row and handed back `person: null`, and `venueContactsOf` drops a link whose Person did
+      not resolve — so the contact would have vanished from the sheet without a trace, which is
+      harder to notice than a blank.
       `person_select_venue_contact` fixes it narrowly: readable _because_ you can read the venue,
       not because you are in the organization. Widening `person_select_colleague` instead would hand
       every reader the whole directory, which is what that policy exists to withhold.
@@ -752,7 +755,8 @@ underneath it.
       Also from M1c-07: **a Share Link holder sees no venue contact, and this task owns deciding
       whether they should.** `venue_person` ships with no share-link policy and no grant to `anon`,
       because `anon` has no grant on `person` either — so a link holder given the link row would
-      read a PRODUCTION line with nobody's name on it. Granting `anon` select on `person` is what it
+      read nothing at all where the contact should be, because the sheet drops an unresolved link
+      rather than drawing an empty one. Granting `anon` select on `person` is what it
       would take, and that is a real widening for the least-trusted population in the system, with a
       working mobile number as the payload. `design/ShareLink.dc.html` is this task's artboard and
       the only thing that can say what a logged-out outsider is meant to see.
@@ -1102,3 +1106,15 @@ structured passport/visa/medical fields, and local-first offline editing (ADR 00
   mail infrastructure.
 - **Read-side chat** — "where are we sleeping Thursday?". Cheap once M2's tool layer exists,
   but it must respect visibility before it ships.
+- **`eslint` 10 and `typescript` 7** — Dependabot's dev-dependency group, blocked upstream rather
+  than by anything here, and recorded because the analysis otherwise dies with the PR when
+  Dependabot supersedes it. They fail **independently**, so dropping one major does not rescue the
+  group: `eslint-config-next@16.3.1` depends on `typescript-eslint@^8`, which hard-throws on TS 7
+  (`does not support TS 7.0`), and it bundles `eslint-plugin-react`, which calls
+  `context.getFilename()` — removed in ESLint 10. Verified by pinning TS back to 5.9.3 while
+  keeping ESLint 10: still fails, elsewhere. `@types/node` ^26 is the only member safe alone.
+  Unblocking it needs a Next release, not a change in this repo. Prettier **is** in the group — it is
+  `dependency-type: development` with no exclusions — and is absent from #6 only because it and
+  `prettier-plugin-tailwindcss` are already at their latest versions, so that PR carries no
+  reformat. Prettier 4 will arrive through this group, so the reassurance is about #6 and not
+  about the group.
