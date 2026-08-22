@@ -131,6 +131,13 @@ sentences get skimmed along with the rest.
 - A `supabase db diff` that is interrupted can leave its shadow database running on `shadow_port`
   (54320), and every later diff then fails with "Try stopping the running project". It is an
   unnamed container carrying `com.supabase.cli.project=mister-tour`; remove it and retry.
+- **`next dev` and `next start` disagree about Server Functions, and dev tells you the safe lie.**
+  A cross-route action POST — an id posted to a route that does not import it — answers `200 {}`
+  without running under `next dev`, and under a production build it is forwarded to a worker that
+  owns the action and _runs_. That reads exactly like a framework access check and is not one; it
+  cost this repo a merged-and-caught security claim in four checked-in files (M1c-07). Anything
+  about Server Function dispatch, forwarding or reachability has to be measured against
+  `npm run build && npx next start`, on a port that is not 3000.
 - **`supabase/tests/rls.sql` owns five addresses** — `admin@`, `crew@`, `stranger@`, `outsider@`
   and `invitee@example.test` — and `auth.users` is unique on email. `npm run invite` to any of them
   makes the suite fail while building its own fixtures, on a database with nothing wrong with it.
@@ -210,9 +217,9 @@ signed-out requests for anything outside `/auth` to `/auth/sign-in`. It does aut
 what a signed-in person may read is RLS's answer, settled per query (ADR 0002).
 
 Four things are load-bearing. The first three come from ADR 0005, and the mechanics of all of them
-are written out in `src/lib/auth/person.ts`, the callback route
-(`src/app/auth/callback/[[...invite]]/route.ts` — an optional catch-all, because the invite token
-rides as a path segment) and `supabase/migrations/*_person_invite.sql`.
+are written out in `src/lib/auth/person.ts`, the callback
+(`src/app/auth/callback/[[...invite]]/page.tsx` and its `actions.ts` — an optional catch-all,
+because the invite token rides as a path segment) and `supabase/migrations/*_person_invite.sql`.
 
 - **A session is not a Person.** Signing in proves an inbox. A Person is a record an admin already
   put on a Tour, and the callback resolves one rather than creating one. There is no branch that
@@ -228,6 +235,15 @@ rides as a path segment) and `supabase/migrations/*_person_invite.sql`.
   callable over PostgREST and `private` is not an exposed schema, exactly as `create_share_link` is.
   The rule about who may invite still lives in the database, so the admin screen that turns up
   later calls the same function. Put the next one in the same place for the same reason.
+
+**Every Server Function in the app is invocable, signed out, through any `/auth/*` route.** Next
+resolves an action id from a global map and forwards the POST to a worker that owns it, so the route
+it is posted to is not a constraint — and `/auth/*` is public by construction, so `src/proxy.ts`
+never sees those calls and no matcher change would let it. Authorization goes inside the function
+(`requireSignedInPerson`), never in the proxy, which does authentication for navigations only.
+`src/lib/auth/person.ts` has the measurement and the two wrong claims it replaced. The callback
+follows the same rule from the other side: it verifies nothing on a `GET`, so opening the URL has no
+side effect and only a same-origin POST signs anybody in (M1c-07).
 
 An invite grants nothing on its own: it links an account to a Person, and what that Person may read
 is `tour_person` and the policies in M1a-02. Invite somebody who is on no Tour and they sign in

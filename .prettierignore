@@ -12,3 +12,9 @@ out/
 build/
 coverage/
 package-lock.json
+
+# Agent worktrees and local agent settings. Not source — a worktree here is a second checkout of
+# this repo, so without this every check runs over the tree twice and fails on somebody else's
+# work in progress. Narrower than `.claude/`, so a shared settings.json stays formatted.
+.claude/worktrees/
+.claude/settings.local.json

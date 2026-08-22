@@ -20,3 +20,8 @@ coverage/
 
 # Generated design bundle — regenerate from design/*.dc.html
 design/mister-tour-screens.html
+
+# Agent worktrees — a second checkout of this repo — and local agent settings. Deliberately not
+# all of `.claude/`, which is where a shared settings.json or a checked-in skill would live.
+.claude/worktrees/
+.claude/settings.local.json

@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Agent worktrees: a second checkout of this repo, which would otherwise be linted as part
+    // of it. Not all of `.claude/` — a checked-in skill or settings file there is ours.
+    ".claude/worktrees/**",
   ]),
 ]);
 

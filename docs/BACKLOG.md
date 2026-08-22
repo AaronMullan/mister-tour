@@ -496,19 +496,100 @@ underneath it.
       wrong the second a room has two contacts or a new promoter takes it over; a `venue_person`
       join is the honest one and is a table nothing else asks for yet. Whichever it is, this artboard
       is the one that would grow the field, so the decision belongs here.
-      Two things left over from M1c-01 have to be settled before this screen writes anything, and
-      both are harmless only while nothing mutates.
-      **Login CSRF.** The callback establishes a session from a bare GET, so a link requested for
-      the attacker's own address and opened by someone else silently signs that person into the
-      attacker's account. Today they would type an advance into a tour that is not theirs. The fix
-      is a confirmation step — the callback renders "sign in as x@y?" and a POST does the verify —
-      which also stops mail scanners consuming links, and costs one click. A nonce cookie is the
-      other option and gives up the cross-device property the whole email template was chosen for.
-      **Server Functions are reachable through the public prefix.** An action id resolves from a
-      global manifest, so posting one to `/auth/sign-in` runs it with no gate, and the gate's 307
-      preserves method and body. Both harmless while every action is RLS-bound; the day editor's
-      are not automatically. Check authorization inside each Server Function — the Next.js docs
-      say the same, at `01-app/03-api-reference/03-file-conventions/proxy.md`.
+      **The two things left over from M1c-01 are done, and landed on their own before the editor
+      wrote anything.** Both were reproduced against the running app first, and one of the two was
+      recorded here with the wrong mechanism.
+      **Login CSRF — real, and fixed.** The callback established a session from a bare `GET`:
+      confirmed with a `curl` carrying no `Origin`, no cookies and no user in the loop, which came
+      back holding a live `sb-…-auth-token`. So anything that can make a browser fetch a URL signed
+      it in — a mail scanner, a link-preview bot, a prefetch, an `<img src>` on a page the reader
+      never chose to visit. The attack that matters here is not the theoretical one: an attacker
+      asks for a link to their _own_ address, gets a tour manager to open it, and the tour manager
+      types the next advance into the attacker's tour.
+      `route.ts` is now `page.tsx` plus `actions.ts`. The GET reads the link and draws a button and
+      verifies nothing; `confirmSignIn` does the work. A **Server Function** rather than a `POST`
+      handler, because Next checks `Origin` against `Host` on every one and aborts the action when
+      they disagree — measured: a cross-site post of the identical form 500s and plants no cookie,
+      where a route handler would have had to grow its own token to say the same thing. It
+      progressively enhances, which is the property the sign-in form was built around: the rendered
+      form carries `method="POST" encType="multipart/form-data"` and a `$ACTION_ID_…` field, and
+      posting exactly that with no `Next-Action` header and no JavaScript returns 303 and signs in.
+      The invite path was walked end to end the same way — the token rides the catch-all into a
+      hidden field, and the claim lands.
+      **It does not say "sign in as x@y?", which is how this entry asked for it, and it cannot.**
+      The address is not in the URL and the only thing that produces it is verifying the token —
+      the side effect the page exists to defer. Putting it in the link instead makes it worse: the
+      URL is the caller's to write, so the page would show a victim their own address over a button
+      that signs them into somebody else's account, and a confirmation that can be made to lie is
+      worse than one that admits what it does not know. The security value never depended on the
+      address — the attack it stops is the one where the browser is signed in without its owner
+      doing anything. What it _can_ say truthfully it does: who this browser is signed in as now,
+      read from a verified session, which is the shared venue laptop.
+      The second benefit claimed above is real and is why the GET verifies nothing rather than
+      verifying into a parked cookie: a GET on this URL is now free of side effects, so a scanner
+      can walk it without spending somebody's link. Confirmed — the GET plants no cookie and the
+      link still works afterwards.
+      **Server Functions: the recorded mechanism was right, the refutation of it was wrong, and an
+      adversarial review caught that before it merged.** The first version of this branch claimed
+      that `server-reference-manifest.json` keys each action id to the routes that import it, so an
+      id posted anywhere else comes back `200 {}` unrun — and wrote that into `person.ts`,
+      `proxy.ts`, AGENTS.md and this entry. It reproduced, under `next dev`.
+      Under a **production build** it is false. `getServerModuleMap()` is global and
+      `selectWorkerForForwarding` forwards the POST to a worker that owns the action: `signOut`,
+      whose manifest workers are `/auth/no-access` and `/`, POSTed signed out to `/auth/sign-in`
+      returned the identical `x-action-redirect` flight response it returns at the routes that do
+      own it. So the original wording — "posting one to `/auth/sign-in` runs it with no gate" — was
+      correct, and the exposure is wider than either version said: **every** Server Function is
+      reachable signed out through any `/auth/*` route, no import required, and `/auth/*` is public
+      by construction so no matcher change reaches it.
+      The trap is that `next dev` answers `200 {}` to the same call. Dev tells you there is a
+      framework access check and production does not have one. That is in AGENTS.md now, because
+      it is what made a wrong claim survive being checked — and it is the second time on this task
+      that measuring the right thing in the wrong place produced a confident falsehood.
+      The conclusion was unchanged by all of it: the check goes in the function.
+      `requireSignedInPerson` in `src/lib/auth/person.ts` answers a verified session resolved to a
+      Person and nothing else. What a Person may _write_ stays RLS's answer (docs/adr/0002).
+      **The proxy's 401 was removed rather than fixed, and that is a reversal.** It was added here
+      to stop the gate's 307 re-posting an action at `/auth/sign-in`; given the above it cannot
+      gate anything, and it made the common failure worse. What replaced it is two measured
+      behaviours rather than one guess. A hydrated page's `fetch` is let through, so it reaches its
+      action, is refused there, and the form draws the refusal beside the field — Next's client
+      throws on a response it cannot parse as a flight stream and there is no `error.tsx` to catch
+      that, so turning it away was worse than doing nothing. The form post a page makes _before_ it
+      hydrates carries no `next-action` header at all, is not forwarded, and 307ing it to another
+      route makes it a 500 reading "Failed to find Server Action" — reproduced — so it gets a 303,
+      the one redirect that turns a POST into a GET, and the reader lands on the sign-in screen.
+      **The fix opened a new hole and the review found that too: the confirmation page was
+      framable.** Turning a zero-click GET CSRF into a one-click confirmation is only an improvement
+      if the click cannot be stolen, and nothing in the app sent `X-Frame-Options` or a
+      `frame-ancestors` directive — not `next.config.ts`, not the proxy, and Next sends neither by
+      default. An attacker could frame the callback under a decoy button and spend one stolen click
+      to land a tour manager in their tour, with Next's `Origin` check satisfied because the submit
+      really does come from this origin. `next.config.ts` now sends `frame-ancestors 'none'`,
+      `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` — a sign-in URL carries a bearer token
+      in its query string — and `nosniff`, on every route.
+      Four smaller findings, all reproduced and all fixed. A duplicated query parameter arrives as
+      an array, and the first version dropped every array outright: `?error=a&error=b` slipped past
+      the short-circuit and drew a live Sign in button on a link the auth server had already
+      rejected, and a duplicated `token_hash` bounced a good link to the sign-in form with no
+      explanation. It takes the first value now, which is what the Route Handler's
+      `searchParams.get()` did. The `Origin` claim in `actions.ts` overstated Next: a request with
+      **no** `Origin` at all is let through with a logged warning rather than aborted, which is not
+      browser-reachable but is why that check defends against pages and not against `curl`. A
+      comment still said the auth routes use Route Handlers, which this task deleted the last of.
+      And `CurrentSession` had `AuthNotice`'s class string copied out instead of using it.
+      The review also withdrew one of its own findings after measuring it in both modes — the
+      proxy's `Cache-Control` appears not to reach rendered pages under `next dev` and does reach
+      them in a production build, so the `Set-Cookie`-on-a-cacheable-response bug M1c-01 fixed has
+      not come back. Same trap, opposite direction.
+      Incidental, and said out loud rather than smuggled: `.claude/worktrees/` and
+      `.claude/settings.local.json` are ignored by git, prettier and eslint. An agent worktree there
+      is a second checkout of this repo, so without it every local check runs over the tree twice and
+      fails on unrelated work in progress. Narrowed from `.claude/` on review, so a shared
+      `settings.json` or a checked-in skill would still be ours.
+      Still open for the editor itself: `event.kind`'s control, the venue-contact schema decision,
+      RLS write failures surfacing loudly from the app for the first time, and not drawing a member
+      controls RLS will refuse.
 - [ ] **M1c-08** Share Link — admin creates and revokes; logged-out view renders one Day.
       Check `hasSignInToken` in `src/proxy.ts` before adding a route, from M1c-02's review. It
       forwards any non-`/auth` request carrying a `code` query parameter to the auth callback,

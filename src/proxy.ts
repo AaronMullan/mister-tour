@@ -116,6 +116,47 @@ export async function proxy(request: NextRequest) {
     return redirectTo(request, response, CALLBACK_PATH, { keepQuery: true, cacheHeaders });
   }
 
+  /*
+   * A signed-out Server Function call, and the answer is not the obvious one (M1c-07).
+   *
+   * The first version of this branch answered 401, on the strength of a claim that turned out to
+   * be false — that an action id posted to a route which does not import it comes back unrun. It
+   * does not. `getServerModuleMap()` in `server/app-render/action-handler.js` is **global**, and
+   * `selectWorkerForForwarding` forwards the POST to a worker that owns the action. Measured on a
+   * production build: `signOut`, whose manifest lists only `/auth/no-access` and `/`, POSTed to
+   * `/auth/sign-in` returned the identical `x-action-redirect` flight response it returns at the
+   * routes that do own it. `next dev` answers `200 {}` to the same call, which is how the wrong
+   * claim survived being checked — see AGENTS.md.
+   *
+   * So this function cannot gate Server Functions and must not pretend to. `/auth/*` is public by
+   * construction, every action in the app is reachable through it, and no matcher fixes that. The
+   * gate is `requireSignedInPerson` inside each one (`src/lib/auth/person.ts`).
+   *
+   * What is left is making the two shapes fail *usefully*, which is docs/adr/0004's business
+   * rather than authentication's. They behave differently, and both were measured.
+   *
+   * The `fetch` a hydrated page sends is let through, to reach the action that refuses it and
+   * hands back a state the form renders in place — "that didn't save", beside the field it
+   * belongs to. Turning it away here was worse than doing nothing: Next's client throws on a
+   * response it cannot parse as a flight stream, and there is no `error.tsx` under `src/app` to
+   * catch that.
+   *
+   * The ordinary form post a page makes before it has hydrated carries no `next-action` header at
+   * all — the id rides in a `$ACTION_ID_…` body field. That shape is *not* forwarded: its ids are
+   * validated against the route it arrives at, so a 307 to the sign-in page turns it into a 500
+   * reading "Failed to find Server Action". Reproduced. 303 instead, the one redirect that turns
+   * a POST into a GET, so the reader lands on the sign-in screen and can start again.
+   */
+  if (!signedIn && !isPublic) {
+    if (isFetchServerFunctionCall(request)) {
+      return response;
+    }
+
+    if (isFormServerFunctionCall(request)) {
+      return redirectTo(request, response, SIGN_IN_PATH, { cacheHeaders, status: 303 });
+    }
+  }
+
   if (!signedIn && !isPublic) {
     return redirectTo(request, response, SIGN_IN_PATH, { cacheHeaders });
   }
@@ -132,8 +173,9 @@ export async function proxy(request: NextRequest) {
   }
 
   /*
-   * The auth routes mint and destroy sessions, and they do it from Route Handlers and Server
-   * Actions writing through `cookies()` — which has no response object to hang headers on, so
+   * The auth routes mint and destroy sessions, and as of M1c-07 they do it entirely from Server
+   * Functions writing through `cookies()` — the last Route Handler here was the callback, which is
+   * a page and an action now — which has no response object to hang headers on, so
    * the `Cache-Control` that `@supabase/ssr` hands to `setAll` above never gets set on the way
    * out of the callback. Setting it here covers them, because a proxy response's headers are
    * merged onto the response the route produces. Same reason as above: a cacheable response
@@ -147,6 +189,33 @@ export async function proxy(request: NextRequest) {
   }
 
   return response;
+}
+
+/**
+ * A Server Function called by a page that has hydrated: a `fetch`, with the action id in a header.
+ * `next-action` is `ACTION_HEADER` in `client/components/app-router-headers.js`. The method test is
+ * what keeps a navigation carrying a forged header out of it.
+ */
+function isFetchServerFunctionCall(request: NextRequest) {
+  return request.method === "POST" && request.headers.has("next-action");
+}
+
+/**
+ * A Server Function called by a page that has *not* hydrated: an ordinary `<form>` post, with the
+ * action id in a `$ACTION_ID_…` body field and no header to read. This is the shape the sign-in
+ * form and the day editor both rely on working (M1c-01), so it is not a rare case.
+ *
+ * Classified the way Next classifies it — `server/lib/server-action-request-meta.js` tests the
+ * method and a `multipart/form-data` content type and nothing else — rather than by reading the
+ * body, which cannot be done here without consuming the stream the route still needs. Nothing else
+ * in this app posts multipart, so the only cost of the imprecision is redirecting a future upload
+ * form that a signed-out caller could not have completed anyway.
+ */
+function isFormServerFunctionCall(request: NextRequest) {
+  return (
+    request.method === "POST" &&
+    (request.headers.get("content-type") ?? "").startsWith("multipart/form-data")
+  );
 }
 
 /** The two shapes a sign-in link can carry — see the callback for which is which. */
@@ -181,7 +250,8 @@ function redirectTo(
   {
     keepQuery = false,
     cacheHeaders = {},
-  }: { keepQuery?: boolean; cacheHeaders?: Record<string, string> } = {},
+    status,
+  }: { keepQuery?: boolean; cacheHeaders?: Record<string, string>; status?: 303 } = {},
 ) {
   const url = request.nextUrl.clone();
   url.pathname = pathname;
@@ -189,7 +259,7 @@ function redirectTo(
     url.search = "";
   }
 
-  const redirect = NextResponse.redirect(url);
+  const redirect = NextResponse.redirect(url, status ? { status } : undefined);
   for (const cookie of response.cookies.getAll()) {
     redirect.cookies.set(cookie);
   }

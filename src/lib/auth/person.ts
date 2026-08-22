@@ -3,6 +3,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { Database } from "@/lib/supabase/database.types";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 /**
  * Resolving a signed-in authentication account to a Person (docs/adr/0005).
@@ -135,4 +136,79 @@ export async function resolvePersonForAccount(
     console.error("[auth] could not resolve the signed-in account to a Person", error);
     return null;
   }
+}
+
+/**
+ * The signed-in Person, for a Server Function that is about to write something (M1c-07).
+ *
+ * WHY THIS EXISTS, AND WHAT WAS ACTUALLY MEASURED — INCLUDING THE THING THIS COMMENT FIRST GOT
+ * WRONG. `src/proxy.ts` turns away signed-out requests to anything outside `/auth`, and it is
+ * tempting to read that as a gate in front of the day editor's Server Functions. It is not one,
+ * and the Next.js docs say so in as many words —
+ * `01-app/03-api-reference/03-file-conventions/proxy.md`: "Always verify authentication and
+ * authorization inside each Server Function rather than relying on Proxy alone."
+ *
+ * M1c-07 recorded the mechanism as a global action manifest, so that posting any action id to
+ * `/auth/sign-in` would run it. The first version of this file called that false and replaced it
+ * with a narrower claim — that an action is only invocable at routes which import it. **The
+ * narrower claim was the false one, and an adversarial review caught it before it merged.** The
+ * backlog had been right all along.
+ *
+ * What is actually true, measured on a **production build**: `getServerModuleMap()` in
+ * `server/app-render/action-handler.js` is global, and `selectWorkerForForwarding` forwards the
+ * POST to a worker that owns the action. `signOut`, whose manifest workers are `/auth/no-access`
+ * and `/`, POSTed signed out to `/auth/sign-in` — a route that imports it nowhere — came back with
+ * the identical `x-action-redirect` flight response it returns at the routes that do own it. It
+ * ran.
+ *
+ * So **every Server Function in this app is invocable, signed out, through any `/auth/*` route**,
+ * and no import is required for it. `/auth/*` is public by construction, so the proxy cannot see
+ * those calls and no change to its matcher would let it.
+ *
+ * THE TRAP THAT MADE THE WRONG CLAIM SURVIVE BEING CHECKED, because it will catch the next person
+ * too: **`next dev` behaves differently.** The same cross-route POST answers `200 {}` without
+ * running under the dev server, which reads exactly like a framework-level access check and is
+ * not one. Anything about Server Function dispatch has to be measured against `next build && next
+ * start`. It is in AGENTS.md now.
+ *
+ * So the check belongs in the function, and this is it. What it answers is who is calling —
+ * a session, resolved to a Person (docs/adr/0005), which are two different things. What a Person
+ * may write is RLS's answer, settled per statement (docs/adr/0002), and deliberately not asked
+ * here: a second opinion about Tour admin in TypeScript is a second thing to keep in step with the
+ * policies, and the one that drifts is the one nobody tests.
+ *
+ * Null is the refusal, and it is one value for four states — no session, a session that does not
+ * verify, an account that resolves to no Person, and a database that could not be asked, which
+ * `resolvePersonForAccount` swallows deliberately and logs. The caller's job is to fail loudly
+ * rather than to tell them apart (docs/adr/0004): a write that quietly does nothing is the failure
+ * mode the whole offline decision was written to avoid. The cost of folding the fourth in with the
+ * others, stated because it is a real outage shape: during a database outage an admin is told they
+ * do not have permission rather than that the tour is unreachable.
+ */
+export type SignedInPerson = {
+  supabase: SupabaseClient<Database>;
+  authUserId: string;
+  personId: string;
+};
+
+export async function requireSignedInPerson(): Promise<SignedInPerson | null> {
+  const supabase = await createServerSupabaseClient();
+
+  /*
+   * `getClaims` rather than `getUser`, matching the proxy: it verifies the JWT against the
+   * project's signing key instead of trusting what the cookie says. A Server Function reached by
+   * direct POST is exactly the caller that would hand us a cookie it made up.
+   */
+  const { data, error } = await supabase.auth.getClaims();
+  const authUserId = !error && typeof data?.claims?.sub === "string" ? data.claims.sub : null;
+
+  if (!authUserId) {
+    return null;
+  }
+
+  // No invite token: a claim happens once, on the link it arrived on (M1c-02). This only asks who
+  // you already are.
+  const personId = await resolvePersonForAccount(supabase, authUserId);
+
+  return personId ? { supabase, authUserId, personId } : null;
 }

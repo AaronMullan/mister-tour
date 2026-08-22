@@ -29,6 +29,40 @@ const nextConfig: NextConfig = {
    * established that.
    */
   allowedDevOrigins: ["127.0.0.1"],
+
+  /**
+   * Nothing in this app may be put in a frame (M1c-07).
+   *
+   * The sign-in callback is why. It used to establish a session from a bare `GET`, which is a
+   * zero-click login CSRF; it now asks first, which makes it a **one-click** one — and a one-click
+   * confirmation with no framing defence is a clickjack target. An attacker requests a link to
+   * their own address, frames the callback invisibly under a decoy button, and spends one stolen
+   * click to sign a tour manager into their tour. Next's `Origin`/`Host` check does not help: the
+   * submit genuinely comes from this origin, from inside the frame.
+   *
+   * Found by an adversarial review of the PR that introduced the confirmation, which is exactly
+   * the class of thing it is for — the fix made the old attack harder and a new one possible.
+   *
+   * Both headers, because they are not the same thing: `frame-ancestors` is the one that is
+   * actually specified and the one modern browsers honour, and `X-Frame-Options` is what an older
+   * one reads. Applied to every route rather than to `/auth`, because there is no screen here that
+   * wants to be embedded and the toggle on the day editor is one click too.
+   */
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "X-Frame-Options", value: "DENY" },
+          // A sign-in URL carries a bearer token in its query string; do not hand it to whatever
+          // the reader clicks next.
+          { key: "Referrer-Policy", value: "same-origin" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+        ],
+      },
+    ];
+  },
 };
 
 export default nextConfig;
