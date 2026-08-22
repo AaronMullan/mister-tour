@@ -63,6 +63,22 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+
+  /*
+   * There is deliberately no `experimental.useOffline` here (M1d-01).
+   *
+   * It is the flag anybody adding offline support to a Next.js 16 app reaches for, and it does the
+   * one thing docs/adr/0004 forbids: a Server Action that fails with no connection stops throwing,
+   * stays pending, and is retried when the connection returns — a write queue, arriving as a line
+   * of config. The ADR is explicit that writes fail loudly and that retrofitting local-first is a
+   * re-founding of the data layer rather than an addition to it, so turning this on is an ADR
+   * change and not a config change.
+   *
+   * The offline *reading* it is often confused with is `public/sw.js`, and the guide at
+   * `node_modules/next/dist/docs/01-app/02-guides/offline-support.md` says as much in a note: this
+   * flag covers soft navigations into prefetched routes, and a full page load with no connection
+   * needs a service worker.
+   */
 };
 
 export default nextConfig;

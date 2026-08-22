@@ -603,8 +603,188 @@ underneath it.
 
 ## M1d — Ship
 
-- [ ] **M1d-01** Service worker caching the current Tour's Days for offline reading.
-- [ ] **M1d-02** PWA manifest and icons — installable on a phone home screen.
+- [x] **M1d-01** Service worker caching the current Tour's Days for offline reading.
+      `public/sw.js`, plus `src/app/offline-cache.tsx` as the app's half of it. A read cache and
+      nothing else (docs/adr/0004): what is stored is whole rendered pages, exactly as this reader's
+      browser received them, and the assets that let those pages draw themselves.
+      **The one rule the worker exists to keep is the one about writes.** Its `fetch` handler
+      returns immediately for anything that is not a GET, so every Server Action goes to the network
+      untouched and rejects when the network is not there — no queue, no replay, nothing optimistic.
+      Next.js 16 ships a flag that does precisely the forbidden thing: `experimental.useOffline`
+      holds a failed Server Action pending and retries it when the connection returns, which is the
+      sync engine ADR 0004 rejected, arriving as one line of config. It is deliberately not enabled
+      and `next.config.ts` says so. Confirmed by submitting a Server Action against a killed server:
+      `TypeError: Failed to fetch`, Next's error UI, no retry. Not pretty — see the deferral against
+      M1c-07 below — but loud.
+      **Which Days get cached is not decided here, and that is the point.** A `warm` message from
+      the page has the worker fetch `/` and follow the `/day/<id>` links in the markup it gets back.
+      The Tour view is already this reader's own RLS-filtered answer (docs/adr/0002), so the set of
+      Days it links to _is_ the set they may read — there is no second place where "which Days" is
+      decided and therefore no second place to get it wrong. Eight fetches on the seeded tour, from
+      one visit to the front door, throttled to one crawl per ten minutes and repeated when the
+      `online` event fires, which on tour is a car park rather than a desk.
+      The same pass reads the `/_next/static/` references out of the pages it just cached, and that
+      is not an optimisation. Without it a phone that installed the app and immediately lost signal
+      reloads into unstyled, unhydrated HTML — the day sheets are in the cache and the stylesheet
+      that makes them day sheets is not. Taking the list out of the markup rather than out of a
+      build manifest means there is no build step to wire up and the two cannot drift apart.
+      A clean crawl then prunes: `/_next/static/` names are content hashes, so a deploy adds a whole
+      new set beside the old one and the cache grows by the size of the app every time. Pages are
+      pruned to the same list, which is worth more than disk — a Day pulled from the routing, or one
+      on a Tour somebody has been taken off, would otherwise keep opening offline long after the
+      Tour view stopped linking to it. Only after a crawl where every fetch came back: pruning
+      against a half-finished idea of the current build deletes files the app is using, and turns a
+      patchy connection into a broken offline app.
+      **A cached page is one reader's answer, so the cache belongs to one account and says which.**
+      There is nothing to filter with after the fact — a page is HTML and which rows RLS put in it
+      is not recoverable from the bytes — so the whole page cache is dropped when the reader
+      changes. `src/app/layout.tsx` posts the signed-in account's id on every load and the worker
+      compares it with the one it stored. Three answers, not two: an id, `null` for signed out, and
+      `undefined` when the auth check itself failed. Collapsing the third into the second would
+      empty a phone's cache because a JWKS lookup timed out, which is the moment the cache exists
+      for. Verified all three ways, and the signed-out case end to end: clearing the session cookies
+      and reloading lands on the sign-in form, and the nine cached pages are gone before it renders.
+      The assets cache is _not_ dropped with it, deliberately — a file under `/_next/static/` is the
+      same bytes for every reader and carries no data.
+      **RSC payloads are deliberately not cached**, which was the one call that could have gone
+      either way. The payload a `<Link>` fetches is a diff against the router's current tree: it
+      varies with `Next-Router-State-Tree`, and a prefetch returns a different, partial one under
+      the same URL. Filing several under one key and replaying the wrong one gives a page that is
+      subtly wrong rather than one that fails, which is the worst thing a cache can do to a set
+      time. The reason it costs nothing is that the App Router already falls back to a full page
+      load when that fetch fails — measured, not assumed: with the server killed, the back chevron
+      on a Day Sheet arrived at the Tour view with all eight rows, served from cache as an ordinary
+      navigation.
+      Pages are network-first and assets are cache-first. A day sheet that is wrong is worse than
+      one that is slow, so a reader with a bar of signal reads what the database says now; a
+      content-hashed asset can only ever be itself. Nothing under `/auth` is touched at all — those
+      responses carry `Set-Cookie`, `src/proxy.ts` marks them `no-store` for that reason, and a
+      sign-in form replayed from cache is a form that cannot work. `/offline` is the last answer
+      when a navigation has no cached page, and it is a route rather than a string in the worker so
+      that it is drawn from the same tokens as every other screen; it holds no data, which is what
+      lets it live in the shared asset cache and survive a change of reader.
+      **A cached day sheet with nothing to date it is the failure this is one step away from** —
+      crew reading a set time that moved this morning, in a room where they cannot check. So the
+      worker stamps every stored response and the banner reads the stamp for the page actually on
+      screen out of the Cache API: "Offline — showing the copy saved at 14:32. Nothing can be
+      changed until you're back." The second sentence is the other half of ADR 0004, said before
+      somebody tries a write rather than after. It is blue, because the three palette roles are a
+      closed system and none of them is a warning; inventing a fourth hue for one bar would be the
+      first crack in that.
+      **The worker registers in production builds only, and a development build actively
+      unregisters it.** `next dev` serves `/_next/static/` under names that keep their spelling while
+      their contents change, so cache-first — correct against a real build, where those names are
+      hashes — would pin the app to whatever compiled first and make every later edit invisible. And
+      `next start` and `next dev` answer on the same origin, so a worker installed by a build keeps
+      controlling the dev server afterwards: an hour of "my edit does nothing" with nothing in the
+      terminal, which is the shape of trap AGENTS.md already collects two of.
+      Verified in Chrome against `next build && next start` on port 3005 (port 3000 was another
+      agent's): nine pages and twenty-one assets cached from one visit; the server killed; a Day
+      Sheet reloaded from cache complete with fonts, tokens and a working COPY AS TEXT button; a
+      link navigation offline; the offline fallback on an uncached URL; a stale asset planted in the
+      cache and pruned by the next crawl.
+      Reviewed adversarially by a fresh-context agent before merge, which is the process
+      (AGENTS.md). Fifteen findings and three speculative notes; fifteen fixed, two rejected with a
+      reason, four deferred. Every one was reproduced first, and one of them was reproduced and
+      found to be right about the smell and wrong about the fix. Three are worth naming, and the
+      first two are the same mistake in two places — **a claim about a cached page that stopped
+      being true the moment it was cached**.
+      **A stale `/offline` page could delete the current reader's entire tour.** Every page in this
+      app renders the root layout, and the root layout serialises the signed-in account's id into
+      its markup for this cache — including `/offline`, under a comment stating in as many words
+      that it holds no data. That page lives in the shared cache, is never purged with the pages,
+      and is served precisely when a reader is offline with nothing else to show them. So: reader B,
+      offline, hits an uncached URL, gets A's stored copy of it, and the copy tells the worker that
+      A has arrived — which purges B's whole tour, at the one moment there is no way to fetch it
+      back. Not a leak; the opposite, and worse. The fix is that a page no longer gets to assert who
+      is reading. The worker records what it did for the navigation before any of that page's script
+      runs, and the page asks over a `MessageChannel`; only a document that came off the network is
+      believed. Reproduced by pointing the worker at a second account and serving the fallback
+      offline — nine pages before, nine pages after, viewer unchanged.
+      **The sign-out purge had never fired, and the entry above previously claimed it was tested.**
+      What was tested was clearing the cookies and reloading, which is a document load and re-renders
+      everything. The button is not that: `signOut` is a Server Action ending in a `redirect`, so the
+      router navigates client-side, the root layout is a shared segment above both screens and is
+      reused rather than re-rendered, and the account id it rendered with never changes. Nothing
+      remounted, the worker was never told, and one reader's day sheets — staff-only Accommodation
+      and Travel included — stayed on a phone about to be handed to somebody else. The session is now
+      re-checked on every change of page, and re-checked against the _cookie_ rather than the markup:
+      the cookie is what is on the device now. Only the unambiguous direction is acted on — no cookie
+      means signed out; a cookie present says nothing about which account, and the fresh-document path
+      answers that. Reproduced with a sentinel on `window` to prove the document never reloaded: same
+      document, nine cached pages gone.
+      **The banner asked `navigator.onLine`, which is the wrong question.** It reports link state, so
+      venue wifi behind a captive portal — the ADR 0004 scenario almost exactly — reads as online
+      while every request fails and this worker quietly serves yesterday. It now asks the worker,
+      which knows. Reproduced by stopping the server with the machine still on wifi: `navigator
+.onLine` true, and the bar correctly reads "Showing the copy saved at 20:14".
+      Two were rejected. **The fonts one was right that something smelled and wrong about the
+      remedy**: the stylesheet declares twenty-seven `.woff2` cuts and the crawl caches the seven the
+      document preloads, so the comment claiming it caches every font the app needs was false. The
+      proposed fix — scan the CSS too — would download three hundred kilobytes of subsets for scripts
+      this app does not set, to a phone at a load-in, so that a sentence could be true. The sentence
+      was changed instead, and it now says which seven and why. (It also turns out the CSS names them
+      _relatively_, as `url(../media/…)`, so the existing pattern could not have found them anyway.)
+      And a line in AGENTS.md about a leftover `next start` installing a worker that then controls
+      `next dev` was declined, because a development build now unregisters whatever it finds and
+      deletes the caches — the trap is closed in code rather than in a note somebody has to read.
+      The rest, briefly. A `cache.put` that rejects on a full quota was awaited on the response path,
+      so a stylesheet that downloaded perfectly well became a network error, and — worse — a fresh
+      day sheet was thrown away in favour of the cached one while the reader was online and therefore
+      saw no banner dating it; every put is caught now and none is awaited before the response goes
+      out, which also stops the worker buffering every navigation to its last byte and foreclosing
+      streaming. The pages prune was gated on the _asset_ crawl completing, so one 404 on one chunk
+      left a withdrawn Day readable offline for ever; the two guards are separate now. The two
+      message handlers raced over the same cache and could leave a new account throttled out of its
+      own crawl for ten minutes; they are serialised. The banner opened the cache by a name written
+      out a second time in a second file, which a version bump would have silently broken; it asks
+      the worker instead. `Content-Encoding: gzip` was being copied onto decoded bytes. The live
+      region is now always in the document rather than inserted and populated in one paint. The Day
+      link pattern was thirty-six of anything rather than a uuid. The 512px icons were not precached.
+      A comment named a file that does not exist. And `npm run icons` exists now, so the script's
+      byte-identical claim is one command rather than a paragraph.
+      Deferred. **M1c-07**, the first screen that writes: a Server Action failing offline takes the
+      whole tree down to Next's own "This page couldn't load". Loud, which is what ADR 0004 asks for,
+      and not an answer — the day editor needs a boundary that keeps the day sheet on screen and says
+      the edit did not save. **M1d-03** owns two, both recorded against it below: `/sw.js` is inside
+      the proxy's gate, and the root layout runs a second `getClaims()` per render.
+- [x] **M1d-02** PWA manifest and icons — installable on a phone home screen.
+      `src/app/manifest.ts`, which Next serves at `/manifest.webmanifest` and links itself. Not a
+      nice-to-have: ADR 0004 ends by saying a PWA with a home-screen install is what covers the crew
+      case without a second codebase, and an offline cache is worth much less from a browser tab
+      that gets closed.
+      `id` is set as well as `start_url`, because without it the install identity is _derived_ from
+      the start URL and the day that URL changes the phone treats it as a different app — the crew
+      end up with two icons, one of which no longer works. `start_url` is the Tour view rather than
+      a Day, since which Day matters changes every morning. `background_color` is the app's own
+      ground, or the launch flashes white, which on a dark app reads as a broken load. No
+      `orientation`: a sheet is read one-handed in portrait and printed in landscape, and locking it
+      only takes away a choice the reader is better placed to make.
+      **The icons are generated by `scripts/icons.mts` and no file is fetched from anywhere.** It
+      writes four PNGs with a CRC and a `deflate` and nothing else — no dependency, no network, no
+      generator site whose palette guess nobody in this repo can account for — and re-running it
+      produces the same bytes, so a diff means somebody changed the mark.
+      **The mark has no lettering, and that is a decision rather than a shortcut.** The wordmark is
+      MISTER TOUR in Barlow Condensed; there is no font rasteriser here, and hand-plotting an
+      approximation of those letterforms would be inventing a second wordmark that looks like the
+      first from a distance. So it draws a shape the artboards already have:
+      `design/TourView.dc.html` gives every Day row a spine coloured by day type, and three of those
+      rows with one show in the middle is the app's own picture of what it is for. Blue leads
+      because blue is structure; the single orange spine is the show, which is the one use of orange
+      an app icon is entitled to.
+      Two 512s, not one file with two purposes. A maskable icon is cropped by the launcher to
+      whatever shape it likes and only the middle 80% survives, so the maskable cut draws the same
+      mark inside a box that fits the circle and the plain cut uses the room it actually has;
+      declaring one file as both is how an icon ends up either clipped through the mark or lost in
+      its own margin. `src/app/apple-icon.png` is the 180px cut, and Next writes the
+      `apple-touch-icon` link for it. Nothing is transparent: iOS composites a home-screen icon onto
+      white, and a transparent background would put dim grey bars on white paper.
+      What `metadata.appleWebApp` emits was read out of the built HTML rather than assumed, and it
+      is not what a decade of PWA tutorials say — Next writes `mobile-web-app-capable`, not the
+      Apple-prefixed tag they all still use, which browsers deprecated in favour of it. The status
+      bar is the one setting with no manifest equivalent and is `black`: `default` is white with
+      black text directly above a `#101519` ground, and `black-translucent` puts the page underneath
+      the status bar, which would need safe-area padding on every screen.
 - [ ] **M1d-03** Deploy to Vercel, env vars, production domain.
       The redirect allow-list is the setting to get right, and M1c-01's review found the cost of
       getting it wrong is one notch worse than recorded. An origin missing from the list is
@@ -622,6 +802,20 @@ underneath it.
       compares against the committed files, so the repo has stayed the source of truth throughout.
       Reconciling is part of deploying: apply the missing migrations in order, then confirm
       `supabase db diff` against the remote is empty before pointing a domain at it.
+      Two things from M1d-01's review land here, both found by curling a real build.
+      **`/sw.js` is inside the proxy's gate.** The matcher in `src/proxy.ts` excludes what `public/`
+      holds by extension and `.js` is not on the list, so a signed-out request for the service worker
+      is answered with a 307 to the sign-in form — and a worker script that redirects is a hard
+      registration failure, not a retry. It also costs a Supabase round trip on every update check,
+      which is the exact cost that matcher's own comment says the exclusions exist to avoid.
+      M1d-01 works around it by registering only from a signed-in screen; the fix is one word in that
+      matcher, and it belongs to whoever next has that file open rather than to a task that does not.
+      **The root layout runs a second `getClaims()` per render**, after the proxy's, to hand the
+      offline cache an opaque per-account key. With `signing_keys_path` commented out in
+      `supabase/config.toml` the project still issues HS256, and `@supabase/auth-js` falls back to a
+      live call to the auth server rather than a local verify — so that is two round trips per page.
+      Setting asymmetric signing keys here makes both of them local and closes it without touching
+      either file.
 - [ ] **M1d-04** Dogfood pass — walk the real tour on a phone and write down what's wrong.
 
 ---
