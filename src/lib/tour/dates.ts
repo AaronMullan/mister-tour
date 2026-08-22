@@ -105,6 +105,11 @@ export function fullDateLabel(date: Date) {
   return `${FULL_WEEKDAY.format(date)}, ${DAY_OF_MONTH.format(date)} ${FULL_MONTH.format(date)} ${YEAR.format(date)}`;
 }
 
+/** `2026`, for the plain-text export, which is read outside the app and outside its context. */
+export function yearLabel(date: Date) {
+  return YEAR.format(date);
+}
+
 /** `31 Aug`. Assembled rather than formatted — see the note on `LOCALE` above. */
 export function dayAndMonthLabel(date: Date) {
   return `${DAY_OF_MONTH.format(date)} ${MONTH.format(date)}`;

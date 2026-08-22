@@ -85,3 +85,23 @@ export function ChevronLeftIcon(props: IconProps) {
     </Icon>
   );
 }
+
+/** The two glyphs `design/Main.dc.html` puts in its footer, traced from it (M1c-05, M1c-06). */
+export function ClipboardIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="9" y="9" width="11" height="11" />
+      <path d="M5 15V4h11" />
+    </Icon>
+  );
+}
+
+export function PrinterIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M6 9V3h12v6" />
+      <path d="M6 18H3v-7h18v7h-3" />
+      <rect x="6" y="14" width="12" height="7" />
+    </Icon>
+  );
+}

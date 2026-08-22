@@ -123,6 +123,18 @@ function present(value: string | null | undefined): string | null {
   return value?.trim() || null;
 }
 
+/**
+ * Whether a whole section is staff-only, which is what decides where the STAFF ONLY marker goes.
+ *
+ * On the section when it speaks for everything under it, on the individual record when it does not
+ * — see the note where the Day Sheet renders it. Shared with the plain-text export (M1c-05) rather
+ * than decided twice: the two would disagree the first time either changed, and the one that got it
+ * wrong would be the one leaving the app.
+ */
+export function isAllStaff(records: { visibility: Visibility }[]): boolean {
+  return records.every((record) => record.visibility === "staff");
+}
+
 /** Joins the parts that are actually there with the artboard's separator, or nothing at all. */
 export function joinParts(parts: (string | null | undefined)[], separator = " · "): string | null {
   const written = parts.map(present).filter((part): part is string => part !== null);

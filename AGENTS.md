@@ -121,6 +121,13 @@ sentences get skimmed along with the rest.
   `rm -rf .next` does not help, because the problem is which process is answering. Check with
   `lsof -nP -iTCP:3000 -sTCP:LISTEN` before believing that an edit had no effect; note that both
   `next dev` and `next start` show up in `ps` as `next-server`, so `pkill -f "next dev"` misses one.
+- **`next dev` can 403 its own `/_next/*` when the browser is on `127.0.0.1`**, and then no client
+  component works — the page renders, a button takes your click, nothing happens, and the only
+  trace is a warning in the dev log. `allowedDevOrigins` in `next.config.ts` fixes it, and that file
+  records what was actually measured: a plain same-origin `<script src>` is **not** blocked, so this
+  is not something a human typing the URL normally hits. It needs an `Origin: http://127.0.0.1:3000`
+  header or a `sec-fetch-site: cross-site` classification, which is what browser-automation tooling
+  sends — and that tooling is how every screen here gets reviewed.
 - A `supabase db diff` that is interrupted can leave its shadow database running on `shadow_port`
   (54320), and every later diff then fails with "Try stopping the running project". It is an
   unnamed container carrying `com.supabase.cli.project=mister-tour`; remove it and retry.

@@ -397,9 +397,93 @@ underneath it.
       from an earlier build held port 3000, so every `npm run dev` after it silently deferred to the
       old server and three rounds of fixes appeared not to work. `rm -rf .next` does not help,
       because the problem is which process is answering.
-- [ ] **M1c-05** Copy as text — plain-text day sheet on the clipboard, formatted to survive
+- [x] **M1c-05** Copy as text — plain-text day sheet on the clipboard, formatted to survive
       being pasted into WhatsApp.
-- [ ] **M1c-06** Print stylesheet for the Day Sheet — PDF via the browser, no render service.
+      `src/lib/tour/day-sheet-text.ts` builds the string on the server, from the same `SheetDay` the
+      screen rendered — so what a reader may copy is RLS's answer and not a second decision
+      (docs/adr/0002). A member copies the Day they were shown, because it is the only Day they have.
+      The button is the first client component in the app, and it is one because the clipboard has
+      no server equivalent; what crosses the boundary is a finished string.
+      **Staff-only records are included and marked**, which is the decision this task owns. Leaving
+      them out would break the main use — "where are we sleeping" is most of why anybody sends a day
+      sheet to the crew — and it would do it silently. So the marker travels with the data, on the
+      section heading when it speaks for everything under it and on the line when it does not, from
+      the same predicate the screen uses (`isAllStaff`, shared rather than written twice). Once the
+      text is on the clipboard the app enforces nothing, and the honest move is to tell the person
+      pasting what they are about to paste.
+      **Surviving WhatsApp is mostly what it does not do.** No tabs, no padded columns, no box
+      drawing and no `*bold*` — WhatsApp renders that markup and every other target shows the
+      asterisks, and this button's output also goes into SMS, Signal, email and Slack. Emphasis is
+      capitals, which survive everywhere and are already the words the design uses for SET and VAN
+      CALL. Two spaces between a time and its title rather than alignment, because a proportional
+      font destroys the alignment anyway and a collapsed pair of spaces still reads.
+      Three smaller calls. The title line drops when a Day names nowhere, because `titleOf` falls
+      back to the day type and that is already on the line above — a travel Day read "TRAVEL" over
+      "Travel". The unresolved chip is not in the text: it is a prompt to an admin that a field is
+      empty, and "Venue?" is not something a crew member can act on, while the note two lines down
+      says the same thing in the tour manager's own words. And the contact label is sentence case
+      with a colon rather than the screen's caps, because the caps are a typographic treatment of
+      `tour_person.role` and not a property of it.
+      Failure is visible. `navigator.clipboard.writeText` rejects on a refused permission and in
+      Safari when the write is not inside the gesture that asked for it, and a copy button that
+      silently does nothing is worse than none — the label says "Press again to copy". All three
+      states were observed in the browser, the third of them because a script-driven click is not a
+      user gesture and rejects by construction.
+- [x] **M1c-06** Print stylesheet for the Day Sheet — PDF via the browser, no render service.
+      One `@media print` block in `globals.css`, and it redefines **tokens** rather than components.
+      Every surface, rule and ink in the app resolves through a custom property (M1b-01), so a
+      palette swap is a stylesheet change instead of a `print:` variant on several hundred elements
+      — and a screen built after this one prints correctly without knowing the block exists.
+      **The app is dark and only dark, and that is the whole problem.** Browsers do not print
+      background colours unless the reader has turned background graphics on, so a day sheet sent
+      straight to a printer comes out as `#e6e9e4` on white: blank. So print inverts to ink on
+      paper, keeps the role colours, and darkens blue and green, which are chosen against a
+      `#101519` ground and are unreadable on white.
+      The small filled badges — day type, STAFF ONLY, `+1` — are a colour behind `text-ground`, so
+      with backgrounds off they are white on white. `print-color-adjust: exact` is the property that
+      exists for this and it costs three chips of ink. Checked the worst case deliberately, with
+      every tint knocked out as well: the set row still reads, because its orange rules are borders
+      and borders always print.
+      No timestamp on the sheet, which was considered and rejected: the page could have been open
+      for hours before somebody printed it, so a "printed at" line rendered at request time would be
+      a confident lie. What a printed sheet needs to be trusted is a freshness signal that knows when
+      the data changed, and that is M1c-09's question rather than this one's.
+      Reviewed adversarially by a fresh-context agent before merge (AGENTS.md). Nine findings, all
+      nine acted on, none deferred. Two are worth naming and a third is a correction to this entry.
+      **Every section rule vanished on paper**, which is the failure this whole block exists to
+      prevent, sitting directly under a comment saying rules have to be visible on white.
+      `SectionRule` draws its line as `bg-rule h-px` — a background on a one-pixel box rather than a
+      border — so with background graphics off SCHEDULE, VENUE, CONTACTS, TRAVEL and HOTEL printed
+      as uppercase words floating in space, and so did the Tour view's leg divider and the square
+      between the facts under a tour's name. `bg-rule` joins the `print-color-adjust: exact` list.
+      **The sticky bar did not reach the bottom of a short page.** A sticky box is only ever shifted
+      _up_ to stay in the scrollport and never pushed down past its place in flow, so on a Day with
+      no travel and no bookings — three of the eight seeded Days — it sat directly under the empty
+      schedule with ground below it. `mt-auto` restores the artboard's spacer for the short case
+      while sticky still handles the long one. Both were invisible on the Days the fixture fills.
+      **The `allowedDevOrigins` explanation here was wrong and is corrected.** A plain same-origin
+      `<script src>` is not blocked: it sends no `Origin` and `sec-fetch-site: same-origin`, and
+      `block-cross-site-dev.js` allows exactly that. Curling a live dev server with each shape gives
+      200 for that, 403 for an explicit `Origin: http://127.0.0.1:3000`, and 403 for
+      `sec-fetch-site: cross-site`. Browser-automation tooling sends the blocking shapes, which is
+      how it surfaced — two static chunks and the HMR socket 403'd while driving the app through
+      Claude-in-Chrome, so React never loaded. Toggling only that line against an identical wiped
+      `.next` still flips hydration off and back on, so the line stays; but the claim that it had
+      silently broken the sign-in form since M1c-01 is **withdrawn**, because nothing established it
+      and a human typing the URL sends none of those headers.
+      The rest: `navigator.clipboard` is `undefined` rather than unwilling outside a secure context
+      — which is exactly how anyone checks a phone-first sheet on a phone, over `http://192.168.x.x`
+      — so reaching for `.writeText` threw a `TypeError`, was caught like any other failure, and told
+      that reader to press again forever; there is a fourth state now that says something true and
+      does not reset. `break-inside` keeps a box whole and says nothing about keeping two together,
+      so a heading could still strand at a page foot despite a comment claiming otherwise —
+      `break-after: avoid` was the missing half, and a `break-before: auto` beside it was a no-op.
+      `emphasise` shouted anything with a non-null `kind` while the screen names the two values and
+      falls through to plain, so a third kind added by M1c-07 would have diverged silently; it is a
+      `Record<EventKind, …>` now and fails the typecheck instead. A staff-only leg's note went out as
+      an unmarked line below its marked headline. The exported text carried no year, on the one
+      artifact that leaves the app and gets forwarded weeks later. And a comment claimed the print
+      block hid the back chevron, which `print:hidden` does.
 - [ ] **M1c-07** Day editor — day type, schedule rows, venue and accommodation links,
       visibility toggle, inline edit.
       Owns **`event.kind`**, from M1c-04. The column decides which schedule row is the set and which

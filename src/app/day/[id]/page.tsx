@@ -14,11 +14,13 @@ import {
   zoneAbbreviation,
 } from "@/lib/tour/dates";
 import { placeDetailOf, titleOf, unresolvedLabel } from "@/lib/tour/day-list";
+import { daySheetText } from "@/lib/tour/day-sheet-text";
 import {
   DAY_SHEET_COLUMNS,
   type SheetDay,
   bookingLines,
   contactsOf,
+  isAllStaff,
   joinParts,
   scheduleRows,
   travelLines,
@@ -26,6 +28,7 @@ import {
 
 import { ChevronLeftIcon, NoteIcon } from "../../icons";
 import { Schedule } from "./schedule";
+import { SheetActions } from "./sheet-actions";
 import { Contact, LabelledLine, Section, SectionHeading, StaffOnlyBadge } from "./sections";
 
 /**
@@ -101,12 +104,18 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
   const bookings = bookingLines(day);
 
   const unresolved = unresolvedLabel(day);
+  /*
+   * Built here, on the server, from the same rows the screen below renders — so the clipboard gets
+   * exactly the Day this reader was shown and the client component never decides anything about
+   * visibility (M1c-05). It crosses to the browser as a finished string.
+   */
+  const text = daySheetText(day, day.tour?.name ?? null);
   const placeLine = joinParts([placeDetailOf(day), zone]);
   const venueAddress = day.venue?.address?.trim() || null;
   const venueNotes = day.venue?.notes?.trim() || null;
 
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col pb-6">
+    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
       <TopBar tourName={day.tour?.name ?? null} />
 
       <header className="bg-panel border-blue px-gutter border-b-2 pt-5 pb-4">
@@ -241,19 +250,19 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
           ))}
         </Section>
       )}
+      <SheetActions text={text} />
     </main>
   );
 }
 
 /** STAFF ONLY on the rule, but only while it is true of everything under it. */
 function sectionBadge(records: { visibility: Visibility }[]) {
-  return records.every((record) => record.visibility === "staff") ? <StaffOnlyBadge /> : undefined;
+  return isAllStaff(records) ? <StaffOnlyBadge /> : undefined;
 }
 
 /** …and on the record itself when the section is mixed, where the rule cannot speak for it. */
 function entryBadge(records: { visibility: Visibility }[], visibility: Visibility) {
-  const uniform = records.every((record) => record.visibility === "staff");
-  return !uniform && visibility === "staff" ? <StaffOnlyBadge /> : null;
+  return !isAllStaff(records) && visibility === "staff" ? <StaffOnlyBadge /> : null;
 }
 
 /**
@@ -273,7 +282,7 @@ function TopBar({ tourName }: { tourName: string | null }) {
   return (
     <div className="border-rule bg-panel px-gutter flex items-center justify-between gap-3 border-b pt-3.5 pb-3">
       <Link href="/" className="text-blue -ml-1 flex items-center gap-1">
-        <ChevronLeftIcon size={16} />
+        <ChevronLeftIcon size={16} className="print:hidden" />
         <span className="font-label text-13 tracking-22 font-bold uppercase">Mister Tour</span>
       </Link>
       {tourName && (

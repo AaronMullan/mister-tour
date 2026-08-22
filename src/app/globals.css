@@ -186,3 +186,122 @@
     outline-offset: 2px;
   }
 }
+
+/*
+ * Paper (M1c-06).
+ *
+ * The app is dark and only dark, and that is the whole problem with printing it. Browsers do not
+ * print background colours unless the reader has turned background graphics on — so a day sheet
+ * sent straight to a printer comes out as `#e6e9e4` text on white paper, which is to say blank.
+ * The one thing this feature has to do is not that.
+ *
+ * So the tokens are redefined for paper rather than the components being rewritten for it. Every
+ * surface, rule and ink in the app resolves through a custom property, which is what makes a
+ * palette swap a stylesheet change instead of a `print:` variant on several hundred elements —
+ * and it means a screen built after this one prints correctly without knowing this block exists.
+ *
+ * The role colours survive, darkened where white paper needs it. Blue at #7fa3c0 and green at
+ * #7f9c5a are chosen against a #101519 ground and are far too light on white; orange carries the
+ * set time and stays close to itself because it is the one colour on the page that has to be found
+ * at a glance. Day-type hues move the same way and for the same reason.
+ */
+@media print {
+  :root {
+    /* Surfaces collapse to paper. The tinted bands stay tints, faintly. */
+    --color-ground: #ffffff;
+    --color-stripe: #ffffff;
+    --color-card: #ffffff;
+    --color-panel: #ffffff;
+    --color-selected: #ffffff;
+    --color-band-set: #fdf1e9;
+    --color-band-confirmed: #eef3e8;
+
+    /* Rules have to be visible on white without ruling the page into a grid. */
+    --color-rule: #b6bfc5;
+    --color-rule-soft: #d9dee1;
+
+    /* Ink inverts, keeping the same four steps of emphasis. */
+    --color-ink: #12181c;
+    --color-ink-soft: #2f3a41;
+    --color-dim: #5a686f;
+    --color-faint: #8b979d;
+    --color-ink-set: #6b4326;
+
+    /* Roles, darkened to hold their contrast against paper. */
+    --color-blue: #2f5b7c;
+    --color-blue-bright: #24485f;
+    --color-green: #4c6a2c;
+    --color-orange: #c4500d;
+
+    --color-day-press: #2f6360;
+    --color-day-rehearsal: #8a6512;
+  }
+
+  html {
+    color-scheme: light;
+  }
+
+  @page {
+    margin: 14mm;
+  }
+
+  /*
+   * The small filled badges — the day type, STAFF ONLY, +1, TODAY — are a colour behind
+   * `text-ground`, which on paper is white text on a background the printer has been told not to
+   * draw. Invisible, and invisible in the one place that matters: the block that says whether
+   * anybody is playing. `print-color-adjust: exact` is the property that exists for this, and the
+   * ink it costs is three chips.
+   */
+  [class*="bg-day-"],
+  [class*="bg-orange"],
+  [class*="bg-green"],
+  [class*="bg-blue"],
+  /*
+   * And the rules themselves, which is the one this block was written for and originally missed.
+   * `SectionRule` draws its line as `bg-rule h-px` — a background on a one-pixel box, not a border
+   * — so with backgrounds off it vanished, and SCHEDULE, VENUE, CONTACTS, TRAVEL and HOTEL printed
+   * as uppercase words floating in space. So did the Tour view's leg divider and the 3px square
+   * between the facts under a tour's name. Caught by review, directly under the line above saying
+   * rules have to be visible on white.
+   */
+  [class*="bg-rule"] {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  /*
+   * Nothing that is only there to be pressed. The sticky action bar and the back chevron each
+   * carry `print:hidden` where they are declared; what is left for this block is the Tour view's
+   * tab bar, which is navigation rather than content and has no single element to hang a utility
+   * on.
+   */
+  nav[aria-label="Sections"] {
+    display: none;
+  }
+
+  /*
+   * Page breaks. A schedule row split across two sheets is a time on one page and what it is for on
+   * the next, and a section heading stranded at the foot of a page is the same failure a line
+   * earlier.
+   */
+  li,
+  section > div,
+  h1 {
+    break-inside: avoid;
+  }
+
+  /*
+   * `break-inside` keeps each box whole and says nothing about keeping two boxes together, so a
+   * heading could still land alone at the foot of a page with its section overleaf — which is what
+   * the paragraph above claimed to prevent and did not. `break-after: avoid` on the heading is the
+   * half that was missing. (A `break-before: auto` also sat here doing nothing: it is the initial
+   * value.)
+   */
+  section > div:first-child {
+    break-after: avoid;
+  }
+
+  :focus-visible {
+    outline: none;
+  }
+}
