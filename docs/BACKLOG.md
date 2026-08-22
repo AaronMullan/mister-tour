@@ -484,7 +484,7 @@ underneath it.
       an unmarked line below its marked headline. The exported text carried no year, on the one
       artifact that leaves the app and gets forwarded weeks later. And a comment claimed the print
       block hid the back chevron, which `print:hidden` does.
-- [ ] **M1c-07** Day editor — day type, schedule rows, venue and accommodation links,
+- [x] **M1c-07** Day editor — day type, schedule rows, venue and accommodation links,
       visibility toggle, inline edit.
       Owns **`event.kind`**, from M1c-04. The column decides which schedule row is the set and which
       is the van call, and today the only thing that can write it is SQL — so the editor needs a
@@ -587,9 +587,159 @@ underneath it.
       is a second checkout of this repo, so without it every local check runs over the tree twice and
       fails on unrelated work in progress. Narrowed from `.claude/` on review, so a shared
       `settings.json` or a checked-in skill would still be ours.
-      Still open for the editor itself: `event.kind`'s control, the venue-contact schema decision,
-      RLS write failures surfacing loudly from the app for the first time, and not drawing a member
-      controls RLS will refuse.
+      **The editor itself, and the five things it had to settle.**
+      `/day/[id]/edit`, from `design/DayEditor.dc.html`. Day type, schedule rows including
+      `event.kind`, the Day's note, the accommodation visibility toggle, and the venue card.
+      **A refused write is silent, and that is the finding this whole screen is built around.**
+      Postgres does not raise on an `UPDATE` or `DELETE` no policy admits — it matches zero rows and
+      reports success. Over PostgREST that is a bare `204 No Content`, which supabase-js hands back
+      as `{ error: null }`. Measured as a real signed-in member against the running stack, and the
+      suite has asserted the same shape since M1a-05 without anybody reading it as a warning about
+      application code (`crew updates a Day → 0 rows`). So `if (error) …`, which is how every one of
+      these functions would otherwise have been written, reports a save that never happened — to
+      exactly the reader who was not allowed to make it, which is the failure docs/adr/0004 exists to
+      forbid. `INSERT` is the exception and does raise `42501`; naming the asymmetry is the point.
+      The answer is one `write` helper that asks for the affected rows back and counts them, and it
+      is the only path to the database in that file, so an action added later cannot forget. Watched
+      it fire: a member posting the admin's own form logged
+      `write matched no rows — RLS refused it silently` and changed nothing.
+      **A member is not shown controls RLS will refuse, and the screen asks the database rather than
+      working it out.** `private.is_tour_admin` is one `exists` over `tour_person`, which is readable
+      to the tour — so the app _could_ re-derive it, and would then own a second copy of an
+      authorization rule in a second language. This repo has paid for that class of drift twice
+      already. `public.can_admin_day` is a `security definer` wrapper over the same function the
+      `day`, `event` and `accommodation_booking` policies call, in `public` for the reason
+      `create_share_link` is (AGENTS.md). A member gets 307'd from `/edit` to the Day Sheet — sent,
+      not refused, because they may read the Day and a 404 would be a lie — and the sheet draws no
+      EDIT affordance for them. It decides what to draw and nothing else: the route asks again and
+      every write asks Postgres a third time.
+      **`event.kind` gets a column the artboard does not draw**, stated rather than smuggled. It has
+      to exist — M1c-04 added the column with the note that only SQL could write it — and it is the
+      one field on a row whose value is not free text, so it is the only one drawn as a choice. The
+      empty option is not filler: a row promoted to SET by mistake has to be demotable, and a `kind`
+      control without a null option is a one-way door.
+      **Nothing autosaves**, which is the second departure. The artboard draws a focused time field
+      and a `saved 11:04` stamp with no per-row control, implying save-on-blur — and that is the
+      wrong shape for this app specifically, because docs/adr/0004 says writes require connectivity
+      and must fail loudly. A field that posts when it loses focus puts the failure where the reader
+      has already stopped looking. The stamp stays; the thing that produces it is a button.
+      **The venue contact has a table**, closing M1c-04's gap: `venue_person`, a join and not three
+      columns on `venue`. Columns are wrong the second a room has two contacts — a production
+      manager, a box office and a promoter's rep are three people at one address — and wrong again
+      in the way docs/adr/0005 already argued, because a name and a number in a second table _is_ a
+      second contact record for a human the system may already hold. It takes `venue`'s own
+      organization-admin write rule, because who to call at a room is venue knowledge that survives
+      across Tours (CONTEXT.md) rather than a fact about one Day.
+      One policy is load-bearing and was found by reading rather than by watching it fail:
+      `person_select_colleague` lets you read yourself and anyone who shares a Tour with you, and a
+      venue's production manager shares no Tour with anybody — so the embed would have resolved the
+      link row and handed back `person: null`, printing a contact line with no name on it.
+      `person_select_venue_contact` fixes it narrowly: readable _because_ you can read the venue,
+      not because you are in the organization. Widening `person_select_colleague` instead would hand
+      every reader the whole directory, which is what that policy exists to withhold.
+      **No Share Link policy, and the suite is why.** One was written and then taken out: `anon` has
+      no grant on `person`, so a link holder would have read the link row and not the human on it —
+      the exact half-drawn line the policy above exists to prevent. Fixing that properly means
+      granting `anon` select on `person`, which is not a line to add speculatively for the
+      least-trusted population in the system when the payload is a working mobile number. It is also
+      M1c-08's call, and its artboard's. Recorded there.
+      `venue_person` is also a **changeset target**, which the typecheck caught rather than M2-06 at
+      apply time — M2-01 checks the enum and the seven `source_id` columns against each other, and
+      adding the column without the value would have been a record extraction can write and the
+      review UI cannot show. It belongs there on the merits: `PRODUCTION Dana Whitfield` is a line
+      out of a venue advance. And it does not cross M2-01's line — `tour_person` is excluded because
+      putting somebody on a Tour is granting access, and a venue contact grants nothing.
+      The Day Sheet renders it inside VENUE, where `design/Main.dc.html` draws it and where M1c-04
+      could not, and the copy-as-text export carries it too — the production manager's number is the
+      most-asked-for line on a day sheet, and leaving it in the app means it gets retyped off a
+      screenshot.
+      **Three things were only found in a browser**, which is the argument for opening one.
+      `<input type="time">` renders in the _browser's_ locale, so the seeded 14:00 load-in drew as a
+      clipped `02:0` — a twelve-hour clock on the one screen where every other time is 24-hour
+      tabular mono, and no attribute overrides it. It is a text field with a `pattern` now, and the
+      Server Function repeats the check because a pattern is a browser convenience and a direct POST
+      ignores it. Both halves were exercised: the browser blocks `9pm` before any request, and with
+      validation bypassed the action answers "Times are 24-hour, like 21:00 or 00:30."
+      The heading row and the event rows are two separate grids, and the last track was `auto` —
+      which sizes to its own grid's content, so it came out 0px wide in the header and 132.6px in a
+      row, and `minmax(0,1fr)` beside it absorbed the difference. Every heading sat 133px right of
+      the field it named. It reads as loose tracking; it was found with `getComputedStyle`.
+      And the add row was keyed by the row count so that adding an Event remounted it and cleared
+      the fields — which also threw away its `useActionState`, so a successful add saved in complete
+      silence. Stable key and an explicit reset now.
+      **`export const IDLE` in a `"use server"` file is invalid**, and `next build` compiles it
+      happily — every export of such a module must be an async function, and Next rejects it at
+      runtime with `invalid-use-server-value`. The first sign was a 500 on the first save. It lives
+      in `write-state.ts` now, which is also where the client components get the type from.
+      Progressive enhancement holds, and was checked rather than assumed: `useActionState` renders
+      `$ACTION_REF_`/`$ACTION_KEY` instead of `$ACTION_ID_`, and a form posted with JavaScript out
+      of the loop changed `day_type` and came back 200. The key is bound to a render, so a replayed
+      post fails with "Failed to find Server Action" — which is what a stale tab does, not a bug.
+      Closing M1d-01's deferral: `useActionState` has no rejection path, so an action whose `fetch`
+      fails offline surfaced at the nearest error boundary, and there was none anywhere under
+      `src/app`. There is one for this route now — scoped here rather than at the root, because the
+      blast radius of a failed edit should be the editor and not the Day Sheet the read cache exists
+      to keep on screen. It does not retry: a boundary cannot know what the write was, and re-running
+      an unknown mutation is how you get two sets.
+      Not built, and each for a reason the artboard makes. ADD DAY is drawn and is absent — a Day
+      needs a date, there is no artboard for asking for one, and M1c-03 already settled that an
+      affordance which does nothing is worse than none. The venue card is read-only, because
+      choosing a Venue means a picker over every Venue the organization holds and that screen does
+      not exist either. Both are the same call M1c-04 made about the PRODUCTION contact, which is
+      the one this task finally got to make the other way.
+      Coverage: `rls.sql` 136 read and 46 write assertions, `constraints.sql` 57, both green, and
+      `supabase db diff --local` clean.
+      Reviewed adversarially by a fresh-context agent before merge (AGENTS.md). Thirteen findings;
+      thirteen acted on, none deferred to a later task. **No security hole** — the reviewer posted
+      all five actions as a member and as an account resolving to no Person, against a production
+      build, and watched the asymmetry this screen is built on: four refusals in the zero-rows
+      branch, one real `42501` on the insert. It also caught one of its own tests as invalid before
+      reporting it, which is the standard.
+      **Every save reshuffled the schedule.** The editor embedded `event(...)` with no ordering and
+      rendered it as returned, and PostgREST returns an embed in heap order — which _moves when a
+      row is updated_. A 14:00 load-in dropped below the 00:30 van call on the one screen a tour
+      manager types into, while the Day Sheet beside it stayed right because it sorts. The fix was
+      not a second sort: `scheduleRows`'s comparator is now `inScheduleOrder`, exported and called
+      by both, because the screen you edit on and the screen you print must not disagree about what
+      order the night runs in. The seeded Day was already in the broken state when this was found.
+      **A comment claimed a narrowness the predicate does not have**, which is the shape AGENTS.md
+      names. `person_select_venue_contact` said "readable _because_ you can read the venue, not
+      because you are in the organization" and tests exactly organization membership; the two
+      coincide only because `venue_select_org_member` happens to use the same test. The consequence
+      is written down now rather than implied: attaching any Person to any venue publishes their
+      whole row to the organization, because RLS is row-level and there is no column filter.
+      **The error boundary spoke about a write and also caught the page's own read.** Someone who
+      merely opened the editor during a database blip was told their edit had not reached the tour,
+      about an edit they never made. The read failure renders in place now, as the Day Sheet's
+      already did, and `error.tsx` is left for the thing it names.
+      Four more of the same kind of overreach. The refusal copy asserted "you don't have permission"
+      for an empty result, which is a guess — two admins on one Day, the first removes a row and the
+      second saves it, and a tour admin is told they lack permission on their own tour. `kind`
+      absent and `kind` invalid were one branch, so a POST omitting the field got retry advice for
+      something retrying cannot fix. `text()` bounded nothing, and a 20,000-character title was
+      written and rendered on the sheet, the export and the print view. And `booking[0]` was an
+      unordered pick driving the STAFF ONLY toggle, so with two bookings two loads of one URL could
+      hang the switch on different records — not reachable on a fixture with one booking per Day,
+      which is why it had to be read rather than used.
+      The rest: `cn(FIELD, "px-1")` emitted `px-2` and `px-1` and resolved by stylesheet order, so
+      the one field that asked for tighter padding silently did not get it — padding is chosen per
+      field now, the way `PanelButton` splits height off its size table; a `col-span-full` on a
+      non-grid child was a class that did nothing; the STAFF ONLY switch was a 30×16 hit target,
+      faithful to the artboard and under WCAG 2.5.8's 24×24 on the only write control that decides
+      whether a promoter learns where the band sleeps — the switch is still 30×16 and the button
+      around it is 44px now; its accessible name was an action that read as the opposite of its own
+      `aria-pressed` state; `weekdayFullLabel(...).slice(0, 3)` reimplemented `weekdayLabel`; and the
+      five new policies omitted `to authenticated`, which is M1a-02's convention.
+      `src/lib/auth/person.ts` said there was no `error.tsx` anywhere under `src/app`, which this
+      task made false — the conclusion holds because the new one is scoped to the editor, but the
+      sentence it rested on did not.
+      Closed for free from the reviewer's non-findings: the event update and delete are scoped
+      `.eq("day_id", dayId)` as well as by id. RLS already stopped the write, but a mismatched pair
+      revalidated the wrong Day's sheet.
+      **One thing to know before Next changes it:** `revalidatePath` currently refreshes every
+      previously visited page rather than only the path named, and the Next 16 docs say in as many
+      words that this is temporary. This screen relies on it — a saved row appears without a reload
+      because of it. When that narrows, the editor goes stale after every save.
 - [ ] **M1c-08** Share Link — admin creates and revokes; logged-out view renders one Day.
       Check `hasSignInToken` in `src/proxy.ts` before adding a route, from M1c-02's review. It
       forwards any non-`/auth` request carrying a `code` query parameter to the auth callback,
@@ -599,6 +749,20 @@ underneath it.
       `redirect_to` missing from Supabase's allow-list is replaced by the bare Site URL, and the
       stock PKCE template's `?code=` is exactly what lands. The `token_hash` half is already
       unambiguous. Latent today — nothing uses `code`.
+      Also from M1c-07: **a Share Link holder sees no venue contact, and this task owns deciding
+      whether they should.** `venue_person` ships with no share-link policy and no grant to `anon`,
+      because `anon` has no grant on `person` either — so a link holder given the link row would
+      read a PRODUCTION line with nobody's name on it. Granting `anon` select on `person` is what it
+      would take, and that is a real widening for the least-trusted population in the system, with a
+      working mobile number as the payload. `design/ShareLink.dc.html` is this task's artboard and
+      the only thing that can say what a logged-out outsider is meant to see.
+      What it inherits is one notch worse than "sees no contact", and was measured: `venue_person`
+      is embedded in `DAY_SHEET_COLUMNS`, which the Share Link view will want to reuse, and `anon`
+      has no grant on that table — so the **whole request** fails with
+      `42501 permission denied for table venue_person`, not just the embed. The same select without
+      it returns `[]`. So this task either grants `anon` select on `venue_person` and `person` and
+      accepts the row-level widening recorded against M1c-07, or reads the sheet through a select of
+      its own.
 - [ ] **M1c-09** Changed-since-last-viewed highlighting on the Day Sheet.
 
 ## M1d — Ship
@@ -786,6 +950,20 @@ underneath it.
       black text directly above a `#101519` ground, and `black-translucent` puts the page underneath
       the status bar, which would need safe-area padding on every screen.
 - [ ] **M1d-03** Deploy to Vercel, env vars, production domain.
+      **`supabase db push` will not just work, and the reason is one digit.** `core_schema` is
+      recorded on the deployed project as version `20260820222002`; the file in this repo is
+      `20260820190000_core_schema.sql`. Every other version matches exactly. The CLI compares by
+      version string, so it reads the local file as a migration missing from the remote history and
+      tries to **apply** it, recreating twelve tables that already exist. Repair the remote's
+      recorded version with `supabase migration repair`, not the filename: the local dev database
+      has `20260820190000` recorded, so renaming trades a remote divergence for a local one.
+      Four migrations are unapplied there as of M1c-07 — `person_invite`, `event_kind`,
+      `source_and_changeset`, `venue_contact` — and none of that was an oversight.
+      **Consider resetting the project instead of repairing it.** It holds one organization, one
+      tour, eight days and one person — the seed — and **zero auth users**. Nothing has ever signed
+      in and no app has ever pointed at it, so replaying all twelve migrations from scratch is
+      cheaper and leaves a history matching the files exactly. Decide deliberately rather than
+      defaulting into `db push`.
       The redirect allow-list is the setting to get right, and M1c-01's review found the cost of
       getting it wrong is one notch worse than recorded. An origin missing from the list is
       silently replaced with the Site URL, so an emailed link lands on `/` — the proxy forwards a

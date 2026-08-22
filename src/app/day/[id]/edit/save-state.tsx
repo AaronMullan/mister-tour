@@ -1,0 +1,84 @@
+"use client";
+
+import { useSyncExternalStore } from "react";
+
+import type { WriteState } from "./write-state";
+
+/**
+ * What a save looks like when it worked, and when it did not (M1c-07).
+ *
+ * `design/DayEditor.dc.html` draws a green dot and `saved 11:04` in the header and nothing else,
+ * because an artboard only ever draws the happy path. Three of the four states below are the ones
+ * it does not draw, and they are the reason this is a component rather than a string.
+ *
+ * **Refused and failed are told apart, and that is not pedantry.** The recovery differs: a refusal
+ * never succeeds however many times it is pressed — the reader is not an admin of this Tour, or
+ * their session resolved to nobody — and a transport failure usually does succeed on the next try.
+ * Telling someone at a load-in to "try again" when trying again cannot work is worse than telling
+ * them nothing.
+ *
+ * Why any of this exists is docs/adr/0004: writes fail loudly rather than queueing. A refused
+ * write over PostgREST is a `204 No Content` with no error attached (see `actions.ts`), so
+ * "loudly" is something this app has to construct rather than something it gets.
+ */
+export function SaveState({ state }: { state: WriteState }) {
+  if (state.status === "idle") {
+    return null;
+  }
+
+  if (state.status === "saved") {
+    return <Saved at={state.at} />;
+  }
+
+  return (
+    <p
+      role="alert"
+      className={
+        state.status === "refused"
+          ? "text-unresolved text-13 text-pretty"
+          : "text-ink-soft text-13 text-pretty"
+      }
+    >
+      {state.message}
+    </p>
+  );
+}
+
+/**
+ * `● saved 11:04`, in the reader's own clock rather than the Day's.
+ *
+ * This is the one time on any screen in this app that is not a tour time, so it is deliberately
+ * not run through `src/lib/tour/dates.ts` — that file answers questions about a Day, in a Day's
+ * zone, and "when did I press the button" is a question about the person at the keyboard.
+ *
+ * WHY `useSyncExternalStore` FOR SOMETHING THIS SMALL. The server and the browser are not in the
+ * same timezone, so formatting during render is a hydration mismatch — and this branch *is*
+ * reachable on the server: a form posted before the page hydrates has its action result rendered
+ * server-side (that path is load-bearing here, see `schedule-editor.tsx`). Doing it in an effect
+ * instead trades the mismatch for a cascading render, which is what `react-hooks/set-state-in-effect`
+ * is about. This is the shape React provides for exactly this: a value the server does not have,
+ * with `false` as its server snapshot, so the first paint says "saved" and the client's next paint
+ * says when. Never subscribes to anything, because nothing changes — the store is the environment.
+ */
+const NEVER_CHANGES = () => () => {};
+
+function Saved({ at }: { at: string }) {
+  const onClient = useSyncExternalStore(
+    NEVER_CHANGES,
+    () => true,
+    () => false,
+  );
+
+  const stamp = new Date(at);
+  const label =
+    onClient && !Number.isNaN(stamp.getTime())
+      ? stamp.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false })
+      : null;
+
+  return (
+    <p role="status" className="text-green text-12 flex items-center gap-2 font-mono">
+      <span aria-hidden className="bg-green h-1.75 w-1.75" />
+      {label ? `saved ${label}` : "saved"}
+    </p>
+  );
+}

@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { DayTypeChip } from "@/components/day-type-chip";
 import { UnresolvedChip } from "@/components/unresolved-chip";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { canAdminDay } from "@/lib/tour/day-editor";
 import type { Visibility } from "@/lib/supabase/types";
 import {
   dayAndMonthLabel,
@@ -20,6 +21,7 @@ import {
   type SheetDay,
   bookingLines,
   contactsOf,
+  venueContactsOf,
   isAllStaff,
   joinParts,
   scheduleRows,
@@ -100,6 +102,8 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
   const zone = date ? zoneAbbreviation(day.timezone, date) : null;
   const rows = scheduleRows(day);
   const contacts = contactsOf(day);
+  const venueContacts = venueContactsOf(day);
+  const mayEdit = await canAdminDay(supabase, id);
   const travel = travelLines(day);
   const bookings = bookingLines(day);
 
@@ -116,7 +120,7 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
 
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
-      <TopBar tourName={day.tour?.name ?? null} />
+      <TopBar tourName={day.tour?.name ?? null} editHref={mayEdit ? `/day/${id}/edit` : null} />
 
       <header className="bg-panel border-blue px-gutter border-b-2 pt-5 pb-4">
         <div className="flex items-start justify-between gap-3">
@@ -183,9 +187,17 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
         )}
       </section>
 
-      {(venueAddress || venueNotes) && (
+      {(venueAddress || venueNotes || venueContacts.length > 0) && (
         <Section label="Venue">
           {venueAddress && <p className="text-15 text-pretty">{venueAddress}</p>}
+          {/*
+            The venue's own people, inside VENUE where the artboard draws them — which it could not
+            do until M1c-07 gave them a table. Above the note, as `design/Main.dc.html` orders it:
+            who to call comes before what the room is like.
+          */}
+          {venueContacts.map((contact) => (
+            <Contact key={contact.id} contact={contact} />
+          ))}
           {venueNotes && (
             <LabelledLine label="Note">
               <span className="text-ink-soft">{venueNotes}</span>
@@ -195,11 +207,10 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
       )}
 
       {/*
-       * Under their own heading, and not inside VENUE where both artboards draw a contact.
-       * `design/Main.dc.html` puts the venue's own production manager there and there is no table
-       * for one — so the contacts this screen *can* render are the Tour's, and filing Rae Okafor
-       * under a heading that says VENUE would say she works at the Juniper Ridge Library. It also
-       * has to survive a Day with no venue at all, which is three of the eight on the seeded tour.
+       * The Tour's own people, under their own heading — still not inside VENUE, now that VENUE
+       * has real contacts of its own above. Filing Rae Okafor under a heading that says VENUE
+       * would say she works at the Juniper Ridge Library, and this section also has to survive a
+       * Day with no venue at all, which is three of the eight on the seeded tour.
        */}
       {contacts.length > 0 && (
         <Section label="Contacts">
@@ -278,13 +289,27 @@ function entryBadge(records: { visibility: Visibility }[], visibility: Visibilit
  * are M1c-05 and M1c-06, and an orange primary action that does nothing is a worse thing to ship
  * than an absent one; M1c-03 made the same call about its two dead tabs.
  */
-function TopBar({ tourName }: { tourName: string | null }) {
+function TopBar({ tourName, editHref }: { tourName: string | null; editHref: string | null }) {
   return (
     <div className="border-rule bg-panel px-gutter flex items-center justify-between gap-3 border-b pt-3.5 pb-3">
       <Link href="/" className="text-blue -ml-1 flex items-center gap-1">
         <ChevronLeftIcon size={16} className="print:hidden" />
         <span className="font-label text-13 tracking-22 font-bold uppercase">Mister Tour</span>
       </Link>
+      {/*
+        EDIT is shown only to a reader `public.can_admin_day` says may write this Day (M1c-07) —
+        the same question the policies ask, rather than a second copy of the rule in TypeScript.
+        It decides what to draw and nothing else: the editor route asks again, and every write
+        asks Postgres a third time. Hidden in print, where a link is a word that does nothing.
+      */}
+      {editHref && (
+        <Link
+          href={editHref}
+          className="font-label border-rule text-blue text-11 tracking-16 ml-auto border px-2 py-1 uppercase print:hidden"
+        >
+          Edit
+        </Link>
+      )}
       {tourName && (
         <span className="font-label text-dim text-13 tracking-12 truncate uppercase">
           {tourName}
@@ -304,7 +329,7 @@ function LoadFailure({ error }: { error: PostgrestError }) {
 
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
-      <TopBar tourName={null} />
+      <TopBar tourName={null} editHref={null} />
       <div className="px-gutter flex flex-1 flex-col justify-center gap-5 py-12">
         <h1 className="font-label text-34 tracking-4 font-bold uppercase">
           Could not load this day

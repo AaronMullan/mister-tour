@@ -226,6 +226,37 @@ begin
   end;
   insert into _results values ('Invite minted by another org Person', 'refused', outcome);
 
+  -- Venue contacts (M1c-07). `venue_person` reaches across two of the most tenant-sensitive tables
+  -- at once — a room and a human — so both directions get their own test rather than one standing
+  -- in for the other.
+  begin
+    insert into public.venue_person (organization_id, venue_id, person_id, role)
+      values (org_a, venue_b, person_a, 'Production');
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Venue contact at another org Venue', 'refused', outcome);
+
+  begin
+    insert into public.venue_person (organization_id, venue_id, person_id, role)
+      values (org_a, venue_a, person_b, 'Production');
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Venue contact names another org Person', 'refused', outcome);
+
+  -- One row per human per room, so a second role for the same person is an edit rather than a
+  -- second row. Without this the Day Sheet prints them twice.
+  begin
+    insert into public.venue_person (organization_id, venue_id, person_id, role)
+      values (org_a, venue_a, person_a, 'Production');
+    insert into public.venue_person (organization_id, venue_id, person_id, role)
+      values (org_a, venue_a, person_a, 'Box office');
+    outcome := 'accepted';
+  exception when unique_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Same Person twice at one Venue', 'refused', outcome);
+
   -- Claimed is one fact in two columns. Half of it means an invite that has been spent by nobody,
   -- which the claim would then hand to the next caller.
   begin
@@ -580,6 +611,19 @@ begin
   -- lose the email an advance came out of, so `created_by` clears the same way share_link's does.
   select count(*) into n from public.source where id = source_keep and created_by is null;
   insert into _results values ('Deleting a Person clears source.created_by', '1 rows', n || ' rows');
+
+  -- A venue contact is a link, not a record of its own: losing either end removes the link rather
+  -- than orphaning it. `day.venue_id` is `set null` because a Day survives its Venue being deleted;
+  -- this is `cascade` because a contact at a room that no longer exists is nothing.
+  begin
+    insert into public.venue_person (organization_id, venue_id, person_id, role)
+      values (org_b, venue_b, person_b, 'Production');
+    delete from public.person where id = person_b;
+    select count(*) into n from public.venue_person where person_id = person_b;
+    outcome := n || ' left';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('Deleting a Person deletes their venue contacts', '0 left', outcome);
 end;
 $$;
 

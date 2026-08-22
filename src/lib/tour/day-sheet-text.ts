@@ -11,6 +11,7 @@ import {
   type SheetDay,
   bookingLines,
   contactsOf,
+  venueContactsOf,
   isAllStaff,
   joinParts,
   scheduleRows,
@@ -131,7 +132,23 @@ export function daySheetText(day: SheetDay, tourName: string | null): string {
     ),
   );
 
-  const venue = [day.venue?.address, day.venue?.notes]
+  /*
+   * VENUE carries the venue's own contacts as of M1c-07, in the order the screen shows them:
+   * address, then who to call about the room, then the note. Same `sentenceCase` treatment as the
+   * tour's contacts below and for the same reason — the caps on screen are typography, and
+   * shouting PRODUCTION in a message is not the equivalent of them.
+   *
+   * A crew member pasting this into a group chat is the reason it is here at all: the production
+   * manager's number is the single most-asked-for line on a day sheet, and leaving it in the app
+   * would mean the number gets retyped from a screenshot.
+   */
+  const venue = [
+    day.venue?.address,
+    ...venueContactsOf(day).map((contact) =>
+      joinParts([`${sentenceCase(contact.label)}: ${contact.name}`, contact.phone]),
+    ),
+    day.venue?.notes,
+  ]
     .map((line) => line?.trim())
     .filter((line): line is string => Boolean(line));
 

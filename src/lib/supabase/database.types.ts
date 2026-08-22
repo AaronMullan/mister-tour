@@ -958,11 +958,77 @@ export type Database = {
           },
         ]
       }
+      venue_person: {
+        Row: {
+          created_at: string
+          id: string
+          notes: string | null
+          organization_id: string
+          person_id: string
+          role: string | null
+          source_id: string | null
+          updated_at: string
+          venue_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          notes?: string | null
+          organization_id: string
+          person_id: string
+          role?: string | null
+          source_id?: string | null
+          updated_at?: string
+          venue_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          notes?: string | null
+          organization_id?: string
+          person_id?: string
+          role?: string | null
+          source_id?: string | null
+          updated_at?: string
+          venue_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "venue_person_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "venue_person_person_fkey"
+            columns: ["person_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "person"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "venue_person_source_fkey"
+            columns: ["source_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "source"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "venue_person_venue_fkey"
+            columns: ["venue_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "venue"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
+      can_admin_day: { Args: { p_day_id: string }; Returns: boolean }
       claim_person_invite: { Args: { p_token: string }; Returns: string }
       create_person_invite: {
         Args: { p_email?: string; p_expires_in?: string; p_person_id: string }
@@ -993,6 +1059,7 @@ export type Database = {
         | "accommodation_booking"
         | "travel"
         | "person"
+        | "venue_person"
       day_type: "show" | "travel" | "off" | "press" | "rehearsal"
       event_kind: "set" | "van_call"
       source_kind: "text" | "image" | "pdf"
@@ -1137,6 +1204,7 @@ export const Constants = {
         "accommodation_booking",
         "travel",
         "person",
+        "venue_person",
       ],
       day_type: ["show", "travel", "off", "press", "rehearsal"],
       event_kind: ["set", "van_call"],

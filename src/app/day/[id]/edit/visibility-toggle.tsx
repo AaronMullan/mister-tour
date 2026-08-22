@@ -1,0 +1,96 @@
+"use client";
+
+import { useActionState } from "react";
+
+import { cn } from "@/lib/cn";
+import type { Visibility } from "@/lib/supabase/types";
+
+import { setBookingVisibility } from "./actions";
+import { IDLE } from "./write-state";
+import { SaveState } from "./save-state";
+
+/**
+ * The STAFF ONLY switch on the HOTEL card, from `design/DayEditor.dc.html` (M1c-07).
+ *
+ * The artboard draws a green switch with a dark knob at its right-hand end. It is a `<button>`
+ * with `aria-pressed` rather than a `<input type="checkbox">` styled to look like one: this posts
+ * a write when it is pressed, so it is a control that does something, not a field that holds a
+ * value — and a checkbox that submits itself needs JavaScript, which is the thing this app cannot
+ * assume at a load-in.
+ *
+ * **What it means is whole-record, and the caption says so** (docs/adr/0002, CONTEXT.md).
+ * Switching a booking to staff-only does not grey it out for a member — the row does not reach
+ * them at all, so their Day Sheet has no HOTEL section rather than a redacted one. That is the
+ * point of enforcing visibility on records instead of fields, and it is also surprising enough
+ * that the person pressing the switch should be told rather than left to find out from a promoter.
+ */
+export function VisibilityToggle({
+  dayId,
+  bookingId,
+  visibility,
+}: {
+  dayId: string;
+  bookingId: string;
+  visibility: Visibility;
+}) {
+  const [state, formAction, pending] = useActionState(setBookingVisibility, IDLE);
+  const staffOnly = visibility === "staff";
+
+  return (
+    <div className="flex flex-col items-end gap-1.5">
+      <form action={formAction} className="flex items-center gap-2">
+        <input type="hidden" name="day_id" value={dayId} />
+        <input type="hidden" name="booking_id" value={bookingId} />
+        <input type="hidden" name="visibility" value={staffOnly ? "tour" : "staff"} />
+        {/*
+          THE HIT TARGET IS BIGGER THAN THE SWITCH, and the switch is still the artboard's 30×16.
+          `design/DayEditor.dc.html` draws it at exactly that size, so this is a gap in the design
+          rather than a deviation from it — and 30×16 is under WCAG 2.5.8's 24×24 minimum on the
+          only write control on this screen, the one that decides whether a promoter learns where
+          the band is sleeping. Padding the button to 44px and drawing the switch inside it keeps
+          the artboard's look and gives a thumb something to land on.
+
+          THE ACCESSIBLE NAME NAMES THE CONTROL, NOT THE ACTION. It used to be "Staff only — make
+          visible to the whole tour", which a screen reader read out with the `aria-pressed` state
+          appended: "make visible to the whole tour, pressed" — a name describing the opposite of
+          the state beside it. `aria-pressed` already carries on/off, so the name is the thing.
+        */}
+        <button
+          type="submit"
+          disabled={pending}
+          aria-pressed={staffOnly}
+          className="h-touch -my-3.5 flex cursor-pointer items-center px-2"
+        >
+          <span
+            aria-hidden
+            className={cn(
+              "flex h-4 w-7.5 items-center p-0.5",
+              staffOnly ? "bg-green justify-end" : "bg-rule justify-start",
+              pending && "opacity-60",
+            )}
+          >
+            <span className="bg-ground h-3 w-3" />
+          </span>
+          <span className="sr-only">Staff only</span>
+        </button>
+        <span
+          aria-hidden
+          className={cn(
+            "font-label text-11 tracking-14 uppercase",
+            staffOnly ? "text-green" : "text-dim",
+          )}
+        >
+          Staff only
+        </span>
+      </form>
+
+      <SaveState state={state} />
+
+      <p className="text-faint text-12 max-w-64 text-right text-pretty">
+        {staffOnly
+          ? "Crew and the artist don't get this section at all — not a hidden one."
+          : "Everyone on the tour can read this."}
+      </p>
+    </div>
+  );
+}

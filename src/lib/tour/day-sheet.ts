@@ -40,7 +40,7 @@ import type { TourDay } from "@/lib/tour/day-list";
  */
 export const DAY_SHEET_COLUMNS = `
   id, date, day_type, leg, city, timezone, notes,
-  venue(name, city, address, notes),
+  venue(name, city, address, notes, venue_person(id, role, person(full_name, phone))),
   tour(name, tour_person(id, role, access, person(full_name, phone))),
   event(id, title, starts_at_local, day_offset, timezone, location, notes, sort_order, kind),
   travel(id, mode, reference, carrier, origin, destination,
@@ -101,7 +101,13 @@ export type SheetBooking = {
  */
 export type SheetDay = TourDay & {
   notes: string | null;
-  venue: { name: string; city: string | null; address: string | null; notes: string | null } | null;
+  venue: {
+    name: string;
+    city: string | null;
+    address: string | null;
+    notes: string | null;
+    venue_person: { id: string; role: string | null; person: SheetPerson | null }[];
+  } | null;
   tour: {
     name: string;
     tour_person: {
@@ -154,7 +160,30 @@ export type ScheduleRow = {
 };
 
 /**
- * The schedule, in the order it happens.
+ * The fields a schedule sort needs, structurally — so the Day Sheet's `SheetEvent` and the day
+ * editor's `EditorEvent` both satisfy it without either importing the other's shape.
+ */
+export type SortableEvent = {
+  id: string;
+  starts_at_local: string | null;
+  timezone: string | null;
+  day_offset: number;
+  sort_order: number;
+};
+
+/**
+ * Put a Day's Events in the order they happen. **Both screens sort through this one function.**
+ *
+ * It is exported because the day editor got this wrong by not doing it at all (M1c-07). Its query
+ * embedded `event(...)` with no ordering, and PostgREST hands back an embed in whatever order
+ * Postgres returns — which is heap order, and which *changes when a row is updated*. So every save
+ * quietly reshuffled the editor's table: a 14:00 load-in ended up below the 00:30 van call, while
+ * the Day Sheet beside it stayed correct because it sorted. Reproduced against the local stack
+ * before it was believed, and it had already happened to the seeded Day by then.
+ *
+ * The fix is not a second sort in the editor. Two implementations of one rule is the drift M1a-10
+ * spent a migration deleting from the type layer, and here it would mean the screen you edit on
+ * and the screen you print could disagree about what order the night runs in.
  *
  * **Sorted by instant, not by string**, which is docs/adr/0001 spelled out: "chronological sorting
  * must resolve wall time against zone rather than comparing stored strings". A Day that crosses
@@ -164,17 +193,28 @@ export type ScheduleRow = {
  * after a 22:30 load-out without a second rule.
  *
  * An Event with no time sorts last rather than being dropped. It is malformed under CONTEXT.md —
- * "anything without a time is not an Event" — and the honest thing to do with a malformed row on
- * a day sheet is show it, at the end, with an empty time column, rather than lose it silently off
- * a screen somebody is relying on. `sort_order` then `id` breaks every remaining tie, so the order
- * is stable across renders instead of inheriting whatever Postgres returned.
+ * "anything without a time is not an Event" — and the honest thing to do with a malformed row is
+ * show it, at the end, with an empty time column, rather than lose it silently off a screen
+ * somebody is relying on. `sort_order` then `id` breaks every remaining tie, so the order is stable
+ * across renders instead of inheriting whatever Postgres returned.
  */
-export function scheduleRows(day: SheetDay): ScheduleRow[] {
-  const dayZone = day.timezone;
-
-  const ordered = [...day.event].sort((a, b) => {
-    const at = instantOfWallTime(day.date, a.starts_at_local, a.timezone ?? dayZone, a.day_offset);
-    const bt = instantOfWallTime(day.date, b.starts_at_local, b.timezone ?? dayZone, b.day_offset);
+export function inScheduleOrder<T extends SortableEvent>(
+  events: T[],
+  day: { date: string; timezone: string },
+): T[] {
+  return [...events].sort((a, b) => {
+    const at = instantOfWallTime(
+      day.date,
+      a.starts_at_local,
+      a.timezone ?? day.timezone,
+      a.day_offset,
+    );
+    const bt = instantOfWallTime(
+      day.date,
+      b.starts_at_local,
+      b.timezone ?? day.timezone,
+      b.day_offset,
+    );
 
     if (at !== bt) {
       if (at === null) return 1;
@@ -184,6 +224,10 @@ export function scheduleRows(day: SheetDay): ScheduleRow[] {
 
     return a.sort_order - b.sort_order || a.id.localeCompare(b.id);
   });
+}
+
+export function scheduleRows(day: SheetDay): ScheduleRow[] {
+  const ordered = inScheduleOrder(day.event, day);
 
   return ordered.map((event) => ({
     event,
@@ -272,11 +316,10 @@ export type SheetContact = { id: string; label: string; name: string; phone: str
 /**
  * Who to call, out of what the schema can actually answer.
  *
- * `design/Main.dc.html` draws a PRODUCTION contact here — the venue's own production manager — and
- * there is no table for one. `venue` has a name, an address and a note, and a Person is
- * organization-scoped with no link to a room, so rendering that line would mean a migration
- * inventing a relationship that not even `design/DayEditor.dc.html` has a field for. That gap is
- * recorded in docs/BACKLOG.md rather than guessed at.
+ * This is the Tour's own people. The venue's production manager is a different question and it has
+ * an answer now — `venueContactsOf` below, filling the gap M1c-04 recorded and M1c-07 closed with
+ * the `venue_person` table. The two stay separate deliberately: filing a tour manager under a
+ * heading that says VENUE would say she works at the Juniper Ridge Library.
  *
  * What the schema does hold is who is running this tour, and the other approved artboard draws
  * exactly that in exactly this slot: `design/ShareLink.dc.html` prints `TOUR MGR · Rae Okafor` and
@@ -299,6 +342,32 @@ export function contactsOf(day: SheetDay): SheetContact[] {
       phone: present(member.person!.phone),
     }))
     .filter((contact) => present(contact.name) !== null)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * The venue's own people — `PRODUCTION  Dana Whitfield · +1 831 555 0147`, which is what
+ * `design/Main.dc.html` draws inside the VENUE block (M1c-07).
+ *
+ * The same `SheetContact` shape as `contactsOf`, so `Contact` renders both and there is one
+ * `tel:` normaliser rather than two. They are still two functions because they answer two
+ * questions — who is running this tour, and who to ask about the room — and M1c-04's argument for
+ * keeping the tour's people out of a heading marked VENUE cuts the same way in reverse.
+ *
+ * A contact with no readable Person is dropped rather than rendered as a blank label. That is not
+ * a defensive nicety: `person_select_venue_contact` is what makes the embed resolve at all, and if
+ * that policy is ever narrowed this fails by showing nothing instead of by printing a row with no
+ * name in it.
+ */
+export function venueContactsOf(day: SheetDay): SheetContact[] {
+  return (day.venue?.venue_person ?? [])
+    .filter((link) => link.person && present(link.person.full_name))
+    .map((link) => ({
+      id: link.id,
+      label: present(link.role) ?? "Contact",
+      name: link.person!.full_name,
+      phone: present(link.person!.phone),
+    }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 

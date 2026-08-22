@@ -105,9 +105,9 @@ async function claimInvite(
  *
  * This is also the resilient boundary, and that is why the throw in `findClaimedPersonId` stops
  * here. Both callers reach this function on a request that has *already* established a session —
- * the callback moments after `verifyOtp`, `/auth/no-access` on every render — and there is no
- * `error.tsx` anywhere under `src/app`, so an escaping throw ends sign-in on Next's default error
- * page. That reader cannot even retry: reloading the callback re-verifies an OTP that has been
+ * the callback moments after `verifyOtp`, `/auth/no-access` on every render — and the only
+ * `error.tsx` under `src/app` is scoped to the day editor (M1c-07), so an escaping throw here
+ * still ends sign-in on Next's default error page. That reader cannot even retry: reloading the callback re-verifies an OTP that has been
  * spent, which answers `?error=link`. Their session exists and nothing on screen says so. Null
  * instead, which sends them to `/auth/no-access` — a page that explains itself and recovers on a
  * reload, and the outcome `claimInvite` swallows errors to reach.

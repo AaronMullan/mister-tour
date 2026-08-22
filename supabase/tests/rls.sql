@@ -54,7 +54,7 @@ declare
   au_stranger uuid := gen_random_uuid();
   au_outsider uuid := gen_random_uuid();
   au_invitee uuid := gen_random_uuid();
-  p_admin uuid; p_crew uuid; p_stranger uuid; p_outsider uuid; p_invitee uuid;
+  p_admin uuid; p_crew uuid; p_contact uuid; p_stranger uuid; p_outsider uuid; p_invitee uuid;
   v_act uuid; v_tour uuid; v_tour_other uuid; v_venue1 uuid; v_venue2 uuid; v_accom uuid;
   v_day1 uuid; v_day2 uuid;
   v_source uuid; v_source_other uuid; v_changeset uuid;
@@ -138,6 +138,17 @@ begin
     (org_a, v_tour, p_admin, 'tour manager', 'admin'),
     (org_a, v_tour, p_crew,  'FOH',          'member');
 
+  -- A venue contact (M1c-07), and deliberately on no Tour — that is what distinguishes them from
+  -- everybody else here. `person_select_colleague` lets you read yourself and anyone who shares a
+  -- Tour with you, so without `person_select_venue_contact` this row is unreadable to every
+  -- population below and the Day Sheet prints a contact line with no name on it. The `person`
+  -- counts above moved by one when that policy landed, which is the assertion that says it works.
+  insert into public.person (organization_id, full_name, phone)
+  values (org_a, 'Fixture Production', '+1 555 0100') returning id into p_contact;
+
+  insert into public.venue_person (organization_id, venue_id, person_id, role)
+  values (org_a, v_venue1, p_contact, 'Production');
+
   insert into public.share_link (organization_id, day_id, token_hash, label, expires_at, revoked_at)
   values
     (org_a, v_day1, private.hash_share_token(tok_valid),   'live',    now() + interval '7 days', null),
@@ -199,7 +210,7 @@ create temporary table _expected (population text, subject text, expected bigint
 
 insert into _expected (population, subject, expected) values
   -- admin: everything on the Tour, staff visibility included
-  ('admin', 'organization', 1), ('admin', 'person', 2), ('admin', 'venue', 2),
+  ('admin', 'organization', 1), ('admin', 'person', 3), ('admin', 'venue', 2),
   ('admin', 'accommodation', 1), ('admin', 'act', 1), ('admin', 'tour', 1),
   ('admin', 'day', 2), ('admin', 'event', 3), ('admin', 'accommodation_booking', 2),
   ('admin', 'travel', 2), ('admin', 'tour_person', 2), ('admin', 'share_link', 3),
@@ -207,9 +218,10 @@ insert into _expected (population, subject, expected) values
   -- One Source, not two: the other one is on a Tour in the same organization that this admin does
   -- not administer, and these policies are tour-admin (M2-01).
   ('admin', 'source', 1), ('admin', 'changeset', 1), ('admin', 'changeset_item', 2),
+  ('admin', 'venue_person', 1),
 
   -- crew: the same Tour, minus the two records marked visibility = 'staff', minus the links
-  ('crew', 'organization', 1), ('crew', 'person', 2), ('crew', 'venue', 2),
+  ('crew', 'organization', 1), ('crew', 'person', 3), ('crew', 'venue', 2),
   ('crew', 'accommodation', 1), ('crew', 'act', 1), ('crew', 'tour', 1),
   ('crew', 'day', 2), ('crew', 'event', 3), ('crew', 'accommodation_booking', 1),
   ('crew', 'travel', 1), ('crew', 'tour_person', 2), ('crew', 'share_link', 0),
@@ -217,14 +229,16 @@ insert into _expected (population, subject, expected) values
   -- The zeroes ADR 0003 asks for. Crew are on the Tour and read the Day Sheet; the email the Day
   -- Sheet was extracted from carries the guarantee, the promoter's mobile and the deal memo.
   ('crew', 'source', 0), ('crew', 'changeset', 0), ('crew', 'changeset_item', 0),
+  ('crew', 'venue_person', 1),
 
   -- stranger: in the organization, so the place library; on no Tour, so no Tour
-  ('stranger', 'organization', 1), ('stranger', 'person', 1), ('stranger', 'venue', 2),
+  ('stranger', 'organization', 1), ('stranger', 'person', 2), ('stranger', 'venue', 2),
   ('stranger', 'accommodation', 1), ('stranger', 'act', 1), ('stranger', 'tour', 0),
   ('stranger', 'day', 0), ('stranger', 'event', 0), ('stranger', 'accommodation_booking', 0),
   ('stranger', 'travel', 0), ('stranger', 'tour_person', 0), ('stranger', 'share_link', 0),
   ('stranger', 'person_invite', 0),
   ('stranger', 'source', 0), ('stranger', 'changeset', 0), ('stranger', 'changeset_item', 0),
+  ('stranger', 'venue_person', 1),
 
   -- outsider: another organization entirely. Sees their own org row and themselves, nothing of A
   ('outsider', 'organization', 1), ('outsider', 'person', 1), ('outsider', 'venue', 0),
@@ -233,6 +247,7 @@ insert into _expected (population, subject, expected) values
   ('outsider', 'travel', 0), ('outsider', 'tour_person', 0), ('outsider', 'share_link', 0),
   ('outsider', 'person_invite', 0),
   ('outsider', 'source', 0), ('outsider', 'changeset', 0), ('outsider', 'changeset_item', 0),
+  ('outsider', 'venue_person', 0),
 
   -- share_link: one Day, its Events, its Venue, and the Tour and Act names for the header.
   -- The zeroes on accommodation_booking and travel are ADR 0002's whole reason for existing.
@@ -246,7 +261,12 @@ insert into _expected (population, subject, expected) values
   -- printed and never compared — a later `grant select ... to anon` would flip it to 'read' and
   -- leave the count at 0, so the suite would stay green over exactly the change that matters.
   -- The write block asserts the grant itself; these three only pin the row count.
-  ('share_link', 'source', 0), ('share_link', 'changeset', 0), ('share_link', 'changeset_item', 0);
+  ('share_link', 'source', 0), ('share_link', 'changeset', 0), ('share_link', 'changeset_item', 0),
+  -- Zero, and this assertion is why the Share Link policy was dropped rather than shipped. `anon`
+  -- has no grant on `person`, so a link holder given `venue_person` would have read the link row
+  -- and not the human on it — a PRODUCTION line with nobody's name in it. What a logged-out
+  -- outsider sees is M1c-08's question and its artboard's (M1c-07).
+  ('share_link', 'venue_person', 0);
 
 -- Expired, revoked and tokenless all see nothing anywhere.
 insert into _expected (population, subject, expected)
@@ -254,8 +274,8 @@ select p, s, 0
 from unnest(array['share_link_expired', 'share_link_revoked', 'anon']) p
 cross join unnest(array[
   'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
-  'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite',
-  'source', 'changeset', 'changeset_item'
+  'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite', 'source',
+  'changeset', 'changeset_item', 'venue_person'
 ]) s;
 
 -- Measure --------------------------------------------------------------------------------------
@@ -269,7 +289,7 @@ declare
   tables text[] := array[
     'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
     'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite',
-    'source', 'changeset', 'changeset_item'
+    'source', 'changeset', 'changeset_item', 'venue_person'
   ];
   pops text[] := array[
     'admin', 'crew', 'stranger', 'outsider',
@@ -364,6 +384,9 @@ declare
   -- for the hash mid-statement would fail on the schema rather than on the policy.
   inv_revoked_hash text := private.hash_invite_token((select v from _tok where k = 'invite_revoked'));
   crew_hash text := private.hash_invite_token('crew tried this');
+  p_contact_id uuid := (select id from public.person
+                         where organization_id = (select v from _fx where k = 'org_a')
+                           and full_name = 'Fixture Production');
   affected int;
   outcome text;
   n bigint;
@@ -403,6 +426,26 @@ begin
   get diagnostics affected = row_count;
   execute 'set local role none';
   insert into _writes values ('crew unhides a staff Travel', '0 rows', affected || ' rows');
+
+  -- Venue contacts are venue-level knowledge, so they take `venue`'s write rule — organization
+  -- admin — rather than the Tour-admin rule the Day-scoped tables take (M1c-07). A member is
+  -- neither, and both shapes of refusal are asserted because they are not the same: an INSERT
+  -- raises, and an UPDATE quietly matches nothing. The day editor is built around that asymmetry.
+  set local role authenticated;
+  begin
+    insert into public.venue_person (organization_id, venue_id, person_id, role)
+      values (org_a, (select v from _fx where k = 'venue1'), p_contact_id, 'Crew tried this');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew adds a Venue contact', 'refused', outcome);
+
+  set local role authenticated;
+  update public.venue_person set role = 'crew tried this' where person_id = p_contact_id;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew edits a Venue contact', '0 rows', affected || ' rows');
 
   -- Crew cannot mint a Share Link.
   set local role authenticated;
@@ -575,6 +618,43 @@ begin
   get diagnostics affected = row_count;
   execute 'set local role none';
   insert into _writes values ('admin deletes another Tour''s Source', '0 rows', affected || ' rows');
+  -- And the admin can, which is what makes the two refusals above mean something rather than
+  -- describing a table nobody may write at all.
+  set local role authenticated;
+  update public.venue_person set role = 'Production manager' where person_id = p_contact_id;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('admin edits a Venue contact', '1 rows', affected || ' rows');
+
+  -- `public.can_admin_day` is the question the day editor asks before it draws a control, so the
+  -- two answers it must give are asserted here rather than trusted. It is a `security definer`
+  -- wrapper in `public` because `private` is not callable over PostgREST (AGENTS.md).
+  set local role authenticated;
+  select count(*) into n from (select public.can_admin_day(day1) as ok) x where x.ok;
+  execute 'set local role none';
+  insert into _writes values ('can_admin_day says yes to the admin', '1 rows', n || ' rows');
+
+  execute 'set local role none';
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_crew'), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  select count(*) into n from (select public.can_admin_day(day1) as ok) x where x.ok;
+  execute 'set local role none';
+  insert into _writes values ('can_admin_day says no to a member', '0 rows', n || ' rows');
+
+  -- A Day that does not exist answers false rather than raising, which is what lets the editor
+  -- treat "not permitted" and "not there" as one 404 (M1c-04).
+  set local role authenticated;
+  select count(*) into n
+    from (select public.can_admin_day('00000000-0000-4000-8000-000000000000'::uuid) as ok) x
+   where x.ok;
+  execute 'set local role none';
+  insert into _writes values ('can_admin_day on a missing Day', '0 rows', n || ' rows');
+
+  -- Put the admin's identity back for whatever follows.
+  execute 'set local role none';
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_admin'), 'role', 'authenticated')::text, true);
 
   set local role authenticated;
   select share_token into minted_token from public.create_share_link(day1, 'minted by the suite');
