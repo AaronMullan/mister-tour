@@ -1066,10 +1066,11 @@ underneath it.
       touring party's phones; and the fact that magic-link sign-in from a preview deployment lands on
       production, which will be confusing the first time somebody reviews a PR that way; and whether
       `install` in `public/sw.js` should precache the shell, per the review note above.
-- [ ] **M1d-04** Dogfood pass — walk the real tour on a phone and write down what's wrong.
-      **The walk is done and the three inherited items are not.** DMARC, the preview sign-in caveat
-      and the `install`-should-precache question are all still open, below. What follows is the
-      screen-by-screen pass, measured at a real 393×795 viewport against the local stack.
+- [x] **M1d-04** Dogfood pass — walk the real tour on a phone and write down what's wrong.
+      **Done: the walk, and the three items inherited from M1d-03.** DMARC is published, the
+      preview sign-in caveat has a home in AGENTS.md, and `install` should _not_ precache the shell
+      — all three are written up at the end of this entry, with what each one measured. What follows
+      first is the screen-by-screen pass, at a real 393×795 viewport against the local stack.
       **How, because getting a phone viewport was most of the work.** `resize_window` in the browser
       tooling reports success and does not resize — the tab stays at whatever the window is, and
       `outerWidth` reads 0 because it is not the foreground window. What does work is a sized
@@ -1107,6 +1108,16 @@ underneath it.
       a phone screen at all is a design question and is recorded below rather than answered here.**
       `min-w-fit` and not `min-w-max`, which was written first and measured wrong — the reasoning and
       the four variants are in the comment on `ScheduleEditor`.
+      **Since confirmed on the deployed site**, which the fix had not been until now — it shipped in
+      b42c481 measured only against a local production build. Driven at a real 393px viewport on
+      `https://mistertour.app/day/…0023/edit`, signed in, on production's own data: the container
+      reads 322 against a 452 `scrollWidth`, setting `scrollLeft = 500` moves it to its maximum of
+      130 while `pageXOffset` stays 0, `scrollBy(500, 0)` on the window leaves `pageXOffset` at 0,
+      and `documentElement.scrollWidth` equals `clientWidth` at 378. The `min-w-fit` wrapper is 452
+      wide, so the row spans the scroll width rather than the viewport. The day rail beside it is
+      378 against 1589 and scrolling inside itself, as before. Production carries one Event on this
+      Day rather than the fixture's eleven, so the table is real but short — the containment is
+      being exercised, not vacuously true.
       **2. The rail never scrolls the day you are editing into view.** Opening the editor for 2 Sep
       at 393px puts the selected item's box at x=365 of a 393px viewport — hard against the right
       edge, effectively off screen. The screen that tells you which day you are changing does not
@@ -1202,13 +1213,79 @@ underneath it.
       answer about what the screen says when the record is empty, which is the same shape as the
       `unresolved` chip already solves for a travel destination — so they belong with whoever next
       touches the artboards, not with a bug fix.
-      **Deferred. M1d-04 still owns three**, all inherited from M1d-03 and none of them started: a
-      DMARC record for `mistertour.app` — confirmed still absent, `_dmarc.mistertour.app` returns
-      nothing, while DKIM on `resend._domainkey` and SPF plus the feedback MX on `send.` are present
-      and correct, so both alignment legs would pass under relaxed the moment a record exists; the
-      fact that magic-link sign-in from a preview deployment lands on production; and whether
-      `install` in `public/sw.js` should precache the shell rather than leaving it to a crawl a
-      signed-out visit cannot run.
+      **The three inherited items are closed. Here is what each one turned out to be.**
+      **DMARC is published: `_dmarc.mistertour.app TXT "v=DMARC1; p=none;"`**, in Vercel's zone
+      beside DKIM and SPF. Resolving at the authoritative nameserver and at both 8.8.8.8 and
+      1.1.1.1. Aaron chose the policy and declined a `rua`, and the second half is worth writing
+      down because a bare record looks like a half-finished one: **there was no reporting address
+      available to put in it.** His Gmail cannot receive aggregate reports — RFC 7489's
+      external-destination rule means `gmail.com` would have to publish
+      `mistertour.app._report._dmarc.gmail.com` authorising it, and `dig` returns nothing — and
+      nothing receives mail at `@mistertour.app` either, because the apex has no MX at all; the only
+      MX in the zone is on `send.`, for SES feedback. So the real options were a third-party
+      reporting service or none, and none was chosen. `p=none` earns the deliverability benefit that
+      motivated the item on its own: Gmail and Outlook's bulk-sender guidance asks that a record
+      exist, not that it be strict. Adding `rua` later is a one-line DNS edit.
+      **The preview caveat now lives in AGENTS.md under "Working on this", beside the review
+      mandate** — deciding _where_ was most of this item. It is a cross-file surprise, so by that
+      file's own rule it goes in that file rather than in a comment; the question was which section.
+      "Deploying" owns the mechanism and holds the other three preview-and-env facts, but the person
+      who gets bitten is a reviewer opening a preview, and a reviewer reads the review paragraph and
+      never scrolls to "Deploying". So it went where the reader is standing, and deliberately was
+      **not** put in both places — the same sentence in two sections is how that file rots.
+      Both halves were re-measured rather than copied across from M1d-03. A preview signed out
+      answers `302` to `vercel.com/sso-api` while production answers the app's own `307` to
+      `/auth/sign-in`; `SITE_URL` is set on Production and Preview and unset on Development; and the
+      `/auth/v1/verify` curl substitutes a preview `redirect_to` with `https://mistertour.app` while
+      preserving the production one. That last one is the executable form of the claim and is what
+      the AGENTS.md paragraph tells the reader to run rather than trust it.
+      **`install` should not precache the shell, and the reason is not cost — it is that it cannot
+      work in the case it was proposed for.** Measured against `npm run build && next start` on
+      3187, in a throwaway worktree so the running dev server's `.next` was untouched.
+      `/offline` is **inside `src/proxy.ts`'s gate**. The matcher excludes root files carrying one of
+      a list of extensions; `/offline` has none, so it goes through, and a signed-out GET is
+      `307 → /auth/sign-in`. That is the whole answer. In the exact window the note was written
+      about — worker registered from an auth screen, signed out, three empty caches — an install-time
+      fetch of `/offline` follows that redirect and gets a 200 sign-in page, which `isStorable`
+      rejects because `redirected` is true. The precache stores nothing in the only case that
+      motivates it. And the one thing standing between it and filing a **sign-in page under
+      `/offline`** is that guard, which is precisely the trap `isStorable`'s own comment already
+      describes for `warm()`.
+      What _would_ land signed out is the manifest and the three icons — 510, 541, 2140 and 1955
+      bytes, 5.0 KB together, all four outside the matcher and all four answering 200. None of them
+      is a screen: a launcher icon does not make a page render with no signal.
+      Signed in, an install-time precache is duplicated work. `warm()` fetches the same five paths on
+      the same document load, moments later.
+      And "the shell" in the sense that would actually matter — the CSS, chunks and fonts a page
+      needs to draw itself — `install` **cannot** fetch, because it does not know what they are.
+      There is no build-time asset manifest wired into `sw.js`; the list is derived by parsing
+      rendered HTML, which is what `warm()` does and what its comment explains. An `install` that
+      parsed the one page it can reach signed out would pull **697 KB** onto every signed-out
+      visitor's phone — 1 stylesheet at 31.1 KB, 9 scripts at 558.8 KB, 7 `.woff2` at 107.0 KB,
+      summed over HTTP using the worker's own `STATIC_REF` regex — for the screen least useful
+      offline. So M1d-03 fixed the real defect when it corrected the word "precached" in
+      `PRECACHE_PATHS`; the behaviour underneath was already right.
+      **The obvious counter-move, recorded rather than left for somebody to re-derive.** Everything
+      above hangs on `/offline` being inside the gate — and that is one word away from not being,
+      exactly as `/sw.js` was in M1d-03. Exempt the route and a signed-out `install` fetch returns an
+      unredirected 200, and "cannot work" dissolves. The review of this PR was right that closing the
+      question without naming that was closing it too fast. It is still declined, and **here the
+      reason _is_ cost**, which is the one place the "not cost" framing above needs qualifying: the
+      route is exempted, and then a signed-out precache either stores 16 KB of HTML whose stylesheet
+      is not there — an unstyled NO SIGNAL page — or it chases the assets and costs the 697 KB above,
+      on every signed-out visitor, to give a reader with no Days cached a prettier way to be told
+      there is no signal. M1d-03's review already conceded that window is "no worse, and no better".
+      A proxy-gate change is not worth buying that. If a future task wants it, the thing that makes
+      it worth revisiting is a reader who has Days cached and no shell — not this window.
+      **What that window actually needs is a different change, and it is deferred rather than made
+      here.** `warm` is never posted after a sign-in. The register effect's deps are `[viewer]`,
+      `OfflineCache` renders in the root layout (`src/app/layout.tsx:75`), and the callback's
+      redirect is a client-side navigation through that shared layout — so `viewer` never changes,
+      the effect does not re-run, and the second effect returns early now that a session cookie is
+      present. A reader who signs in on their phone at the venue therefore holds three empty caches
+      until the next full document load. `src/app/offline-cache.tsx` already says this and the code
+      reads consistently with it, but **this was not driven in a browser** and is stated as a
+      reading, not a measurement. **M1d-06** below owns it.
 - [ ] **M1d-05** The phone-usability set M1d-04's walk turned up. Four items, measured, with the
       numbers and the reproduction in the M1d-04 entry above rather than repeated here.
       **Do finding 6 first — it is the only one with a reader stranded at a venue behind it.** Offline,
@@ -1232,6 +1309,40 @@ underneath it.
       item's box starts at x=365 of 393. - **3** The editor's controls at 36–40px, and the after-midnight label at ≈34×20.
       Explicitly **not** in scope: inventing a stacked phone layout for the schedule table. M1d-04
       contained its overflow so the page no longer drags sideways; going further is a design pass.
+- [ ] **M1d-06** The read cache is never warmed after a sign-in, so a phone that has just been
+      invited holds an empty cache until the app is next opened cold. Found while M1d-04 was
+      answering the `install`-should-precache question, and it is what that question was really
+      circling: the empty-cache window is real, but closing it from `install` is impossible
+      (`/offline` is behind the proxy gate signed out — the numbers are in M1d-04 above).
+      The mechanism, **read from the code and not yet driven in a browser** — verify before fixing.
+      `OfflineCache` renders in the root layout (`src/app/layout.tsx:75`) and its register effect
+      keys on `[viewer]`. The callback finishes with a Server Action `redirect("/")`, which is a
+      client-side navigation through that shared root layout, so `viewer` is never recomputed, the
+      effect never re-runs, and no `warm` is posted. The second effect does run on every pathname
+      change, but returns early the moment `hasSessionCookie()` is true — it exists to catch the
+      _sign-out_ direction.
+      **Two things do still end the window, and the first draft of this entry named only one.** The
+      next full document load, and **any `online` event** — the `rewarm` listener attached during
+      that first effect is still live for exactly the reason above (the effect never re-runs, so it
+      is never cleaned up) and posts `warm` with no signed-in guard. So: sign in at the venue, lose
+      signal, get it back, and the cache fills with no full load anywhere. On tour that fires in a
+      car park, which is most of this population. The gap is real but narrower than "nothing tells
+      the worker to crawl", and anyone verifying would have hit this in five minutes.
+      The cheap fix is the mirror of the sign-out effect: when a session cookie appears where there
+      was none, post `warm`. Note it must not also post `viewer` on that path — only a page that
+      came off the network may say who is signed in, and `offline-cache.tsx` explains why at length.
+      **And expect the first crawl to be thrown away, which is not obvious and is not a bug in the
+      fix.** On the callback page the second effect posts `viewer: null`, so `VIEWER_KEY` is `""`.
+      Warm after sign-in and the tour lands in `PAGES` while that key still says `""`. On the next
+      full document load, online, the first effect posts the real id, and `rememberViewer` sees
+      `"" !== <id>` and deletes `PAGES` and `WARMED_KEY` wholesale — everything just fetched, gone
+      and re-crawled. Nothing leaks and the offline window is still covered in between, so this is a
+      wasted crawl rather than a defect; whoever implements the fix should decide deliberately
+      whether to also correct the stored viewer at that point rather than discover this afterwards.
+      Worth confirming while there: `warm()` fetches `/` and the Days **before** `PRECACHE_PATHS`
+      and the static assets, so a crawl that dies part-way can leave Day Sheets cached with no
+      stylesheet. That ordering is deliberate for the Days-first reason, but nobody has asked what a
+      cached page with no CSS looks like at a load-in.
 
 ---
 

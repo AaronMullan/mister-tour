@@ -82,6 +82,20 @@ so and move on. Reproduce before you believe: reviews have been wrong about a me
 right that something smelled, and both of those need saying out loud. Everything fixed or rejected
 goes in the PR; everything deferred goes in `docs/BACKLOG.md` against the task that will own it.
 
+**A preview deployment is good for reading a screen and no good for exercising auth**, which is
+worth knowing before you send a reviewer at one. Two separate reasons, both re-measured in M1d-04.
+A preview is behind Vercel Authentication — signed out it answers `302` to `vercel.com/sso-api`,
+so a reviewer, human or agent, has to be logged in to Vercel to see anything at all; production
+is public and answers the app's own `307` to `/auth/sign-in`. And a magic link requested from a
+preview **signs you in to production**: `SITE_URL` is set on Preview as well as Production and
+both point at the production origin, so `requestOrigin` returns that and the emailed link never
+mentions the preview at all. Check it rather than trusting this paragraph — the `/auth/v1/verify`
+curl under "Deploying" answers it in one request, and today it returns `https://mistertour.app`
+for a preview `redirect_to` and the URL unchanged for the production one. Keeping preview origins
+off the Supabase allow-list is deliberate belt-and-braces on top: it is what would stop a forged
+`Host` mailing a sign-in link somewhere else if `SITE_URL` were ever unset, which is why the
+ordinary `https://*.vercel.app/**` entry is not there.
+
 **Where knowledge goes, because it keeps ending up nowhere.** A PR comment is not a place —
 Dependabot supersedes the PR and the reasoning goes with it, and nobody reads a merged PR again.
 A handoff message is not a place either: if the note you write for the next session runs past a

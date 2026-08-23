@@ -2,7 +2,18 @@ import Link from "next/link";
 
 /**
  * What a navigation gets when there is no connection and no cached copy of what was asked for
- * (M1d-01). `public/sw.js` precaches it and serves it as the last answer in `fromNetworkFirst`.
+ * (M1d-01). `public/sw.js` serves it as the last answer in `fromNetworkFirst`.
+ *
+ * **It is not precached, and this comment said it was until M1d-04.** `install` in that file only
+ * calls `skipWaiting()`; this page is fetched by `warm()` and by nothing else. M1d-03 corrected the
+ * same word where `PRECACHE_PATHS` is declared and it survived here, one file over — which is the
+ * whole argument for reading the diff rather than the sentence next to it.
+ *
+ * The consequence is not academic: a signed-out crawl never reaches this page at all, because
+ * `warm()` gives up when `/` comes back a redirect. And it could not reach it even if it tried,
+ * because the route is inside `src/proxy.ts`'s gate — the matcher exempts root files by extension
+ * and this one has none, so a signed-out GET is a 307 to the sign-in form. M1d-04 measured that
+ * and used it to answer "should `install` precache the shell?" with no.
  *
  * It is a route rather than a string inside the worker because it is a screen, and every other
  * screen in the app is drawn out of the tokens in `src/app/globals.css`. An offline page built

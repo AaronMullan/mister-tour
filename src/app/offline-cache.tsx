@@ -97,14 +97,26 @@ function useServiceWorker(viewer: string | null | undefined, pathname: string) {
          * M1d-03 was right to make that explicit. `warm()` fetches `/` first and returns before it
          * stamps `WARMED_KEY` if that came back a redirect, which it does for a signed-out reader —
          * and `install` only calls `skipWaiting()`, so there is no install-time precache to fall
-         * back on. A worker registered here therefore controls the origin with three empty caches
-         * until the next *full document load* on a signed-in page: the redirect out of the callback
-         * is a client-side navigation, so this effect does not re-run and no `warm` is posted.
+         * back on. A worker registered here therefore controls the origin with three empty caches,
+         * and the redirect out of the callback does not change that: it is a client-side navigation
+         * through the shared root layout, so `viewer` never changes, this effect never re-runs, and
+         * nothing posts a fresh `warm` on the way in.
+         *
+         * **Two things end that window, and an earlier version of this comment named only one.**
+         * The next full document load on a signed-in page, yes — but also any `online` event, because
+         * the `rewarm` listener below is still attached from this same run and posts `warm`
+         * unconditionally. On tour that fires in a car park, which is exactly the population this
+         * paragraph is about. Do not shorten this back to "no `warm` is posted".
          *
          * That window is not a regression — with no worker at all, a reader offline in it got the
-         * browser's own error page, and with an empty one they get it via `Response.error()`. It is
-         * not an improvement either, and `M1d-04` owns deciding whether `install` should precache
-         * the shell rather than leaving it to a crawl that a signed-out visit cannot run.
+         * browser's own error page, and with an empty one they get it via `Response.error()`.
+         *
+         * **M1d-04 settled the question this used to defer: `install` should not precache the
+         * shell.** Not on cost — because it cannot work. This route is inside `src/proxy.ts`'s gate,
+         * so a signed-out install fetches a 307 to the sign-in form, follows it, and hands
+         * `isStorable` a `redirected` response it correctly refuses; the precache stores nothing in
+         * the one case that motivates it. Signed in it duplicates what `warm()` does moments later.
+         * The residual gap — filling the cache promptly after a sign-in — is **M1d-06**.
          *
          * Note what this does *not* do: send the `viewer` message from an auth screen. `public/sw.js`
          * returns early for `/auth/*` before setting `servedFrom`, so on a first visit `ask()`
