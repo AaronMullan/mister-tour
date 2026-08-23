@@ -22,7 +22,7 @@ export default function DayNotFound() {
           you are not on.
         </p>
         <p>
-          <Link href="/" className="font-label text-13 tracking-16 uppercase">
+          <Link href="/" className="font-label text-13 tracking-16 touch-target uppercase">
             Back to the tour
           </Link>
         </p>

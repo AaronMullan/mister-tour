@@ -10,6 +10,7 @@ import { placeDetailOf, titleOf } from "@/lib/tour/day-list";
 import { inScheduleOrder } from "@/lib/tour/day-sheet";
 
 import { ChevronLeftIcon } from "../../../icons";
+import { DayRailList } from "./day-rail-list";
 import { DayTypePicker } from "./day-type-picker";
 import { DayNotes } from "./day-notes";
 import { ScheduleEditor } from "./schedule-editor";
@@ -216,7 +217,7 @@ function DayRail({
         </div>
       </div>
 
-      <ol className="flex overflow-x-auto md:flex-col md:overflow-visible">
+      <DayRailList currentId={currentId}>
         {days.map((day) => {
           const current = day.id === currentId;
           const date = parseCalendarDate(day.date);
@@ -248,7 +249,7 @@ function DayRail({
             </li>
           );
         })}
-      </ol>
+      </DayRailList>
     </nav>
   );
 }

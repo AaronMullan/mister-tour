@@ -29,6 +29,7 @@ import {
 } from "@/lib/tour/day-sheet";
 
 import { ChevronLeftIcon, NoteIcon } from "../../icons";
+import { EditLink } from "./edit-link";
 import { Schedule } from "./schedule";
 import { SheetActions } from "./sheet-actions";
 import { Contact, LabelledLine, Section, SectionHeading, StaffOnlyBadge } from "./sections";
@@ -292,7 +293,7 @@ function entryBadge(records: { visibility: Visibility }[], visibility: Visibilit
 function TopBar({ tourName, editHref }: { tourName: string | null; editHref: string | null }) {
   return (
     <div className="border-rule bg-panel px-gutter flex items-center justify-between gap-3 border-b pt-3.5 pb-3">
-      <Link href="/" className="text-blue -ml-1 flex items-center gap-1">
+      <Link href="/" className="text-blue touch-target -ml-1 flex items-center gap-1">
         <ChevronLeftIcon size={16} className="print:hidden" />
         <span className="font-label text-13 tracking-22 font-bold uppercase">Mister Tour</span>
       </Link>
@@ -301,15 +302,12 @@ function TopBar({ tourName, editHref }: { tourName: string | null; editHref: str
         the same question the policies ask, rather than a second copy of the rule in TypeScript.
         It decides what to draw and nothing else: the editor route asks again, and every write
         asks Postgres a third time. Hidden in print, where a link is a word that does nothing.
+
+        `EditLink` withholds it a second time, on the device, when a write could not reach the
+        server anyway (M1d-05). That is a connectivity question and not a permission one, and the
+        two are deliberately answered in different places — see the comment on that component.
       */}
-      {editHref && (
-        <Link
-          href={editHref}
-          className="font-label border-rule text-blue text-11 tracking-16 ml-auto border px-2 py-1 uppercase print:hidden"
-        >
-          Edit
-        </Link>
-      )}
+      {editHref && <EditLink href={editHref} />}
       {tourName && (
         <span className="font-label text-dim text-13 tracking-12 truncate uppercase">
           {tourName}

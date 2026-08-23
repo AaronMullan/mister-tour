@@ -1286,29 +1286,139 @@ underneath it.
       until the next full document load. `src/app/offline-cache.tsx` already says this and the code
       reads consistently with it, but **this was not driven in a browser** and is stated as a
       reading, not a measurement. **M1d-06** below owns it.
-- [ ] **M1d-05** The phone-usability set M1d-04's walk turned up. Four items, measured, with the
+- [x] **M1d-05** The phone-usability set M1d-04's walk turned up. Four items, measured, with the
       numbers and the reproduction in the M1d-04 entry above rather than repeated here.
-      **Do finding 6 first — it is the only one with a reader stranded at a venue behind it.** Offline,
-      the Day Sheet's banner says "Nothing can be changed until you're back" and the sheet still
-      renders EDIT, pointing at a route the crawl deliberately never caches. Tapping it lands on
-      NO SIGNAL, whose only control is "Back to the tour" → `/`, so the Day being read is gone and has
-      to be found again from the list. Either the sheet stops offering EDIT when it is being served
-      from cache — `src/app/offline-cache.tsx` already knows, that is what the banner is drawn from —
-      or NO SIGNAL learns to go back rather than home. The first is the honest one: a door that cannot
-      open should not be drawn.
-      Then the three touch-target items, which want one decision in front of them rather than three
-      fixes: **is the Day editor a phone screen?** `design/canvas.json` says no today — Day editor and
-      Changeset review are 1280px artboards, and only the Day Sheet, Share Link and Tour view are 390.
-      If the answer stays no, findings 2 and 3 are close to moot and only finding 4 survives, because
-      the Day Sheet _is_ a 390px artboard. If it becomes yes, this needs an artboard before it needs
-      code — `visibility-toggle.tsx:62` is the pattern to follow, keeping the drawn dimensions and
-      padding the hit target to 44px around them. - **4** (Day Sheet, and true either way) EDIT is 42×27 and hand-rolled at `day/[id]/page.tsx:308`
-      while the artboard it sits on uses `height: 44px` twelve times and draws no edit control at
-      all. `PanelButton` is the primitive. The unpadded ~20px back links on `/offline` and
-      `not-found` are the same shape and `/offline`'s is that screen's only control. - **2** The editor's day rail never scrolls the selected Day into view: at 393px the current
-      item's box starts at x=365 of 393. - **3** The editor's controls at 36–40px, and the after-midnight label at ≈34×20.
-      Explicitly **not** in scope: inventing a stacked phone layout for the schedule table. M1d-04
-      contained its overflow so the page no longer drags sideways; going further is a design pass.
+      **Three shipped, one closed won't-fix.** Findings 6, 4 and 2 are fixed; finding 3 is declined,
+      because Aaron settled the question the other three hung off — **the Day editor stays a desktop
+      screen**. `design/canvas.json` is unchanged: Day editor and Changeset review remain 1280,
+      only the Day Sheet, Share Link and Tour view are 390. 36px fields on a desktop artboard are
+      not a touch-rule violation, so the enumeration in M1d-04's finding 3 stands as a record rather
+      than a defect list. **If that answer ever changes this needs an artboard before it needs
+      code**, and `visibility-toggle.tsx:62` is the pattern — keep the drawn dimensions, pad the hit
+      target to 44px around them. Finding 2 was fixed anyway, and deliberately: it corrects an
+      initial scroll position rather than a drawn dimension, so it needed no drawing to be made
+      against, and "the screen that tells you which day you are changing does not show it" is a bug
+      at any width where the rail scrolls sideways.
+      **Everything below was measured against a production build at a real 393px viewport** — the
+      `window.open(url, name, 'width=393,…')` technique M1d-04 documented — in a throwaway worktree,
+      with the local stack's own data. Built rather than `next dev`, because the service worker
+      unregisters itself there (`offline-cache.tsx`) and finding 6 is unobservable without it.
+      **Finding 6 — the sheet no longer offers a door that cannot open.** `useOffline()` is a new
+      context on `OfflineCache`, and the point of it is that it is **the banner's own condition and
+      not a second opinion**: the bar saying "Nothing can be changed until you're back" and any
+      control that would attempt a change now read one value, so they cannot disagree, which is
+      precisely what the finding was. `src/app/day/[id]/edit-link.tsx` returns null on it. Verified
+      in all four states: online, EDIT renders with its href and no banner; server killed and the
+      page reloaded from cache, the banner reads "Showing the copy saved at 10:51…" and **EDIT is
+      not rendered and no link to `/edit` exists in the document at all**; `navigator.onLine`
+      forced false on a live page, banner without a timestamp and EDIT gone; restored, both back.
+      Note the second of those needs `navigator.onLine` actually overridden — dispatching a
+      synthetic `offline` event does nothing, because the handler reads the property rather than the
+      event, and a first run of this test passed for the wrong reason.
+      `OfflineCache` now wraps `{children}` in the root layout instead of sitting beside them. The
+      children are a server-rendered slot passed through a client component, so nothing below became
+      client code; a context provider emits no DOM, so the flex layout of `<body>` is unchanged.
+      **Two things the review corrected here, and the first invalidated the premise.**
+      **The editor _was_ cached, so "a route the crawl deliberately never caches" was true of the
+      wrong thing.** `warm()` has never crawled it — but `fromNetworkFirst` stored every successful
+      navigation outside `/auth/*`, with no path exclusion, so a reload of the editor, a typed URL, a
+      bookmark or the App Router's full-load fallback all put it in `PAGES`. Offline it then came
+      back _as a form_, under the "Nothing can be changed until you're back" bar, with none of
+      `day-type-picker`, `day-notes`, `schedule-editor` or `visibility-toggle` consulting
+      `useOffline()` — the same screen-contradicts-itself shape as finding 6, one route over, and
+      M1d-04 and the first draft of this task both asserted it away. `EDITOR_PATH` in `public/sw.js`
+      now enforces what the sentence claimed: the editor is served but never stored, so offline the
+      route falls to `/offline`. Verified — after two hard navigations to the editor and a reload
+      while online, `mt-pages-v1` holds `/` and the eight Day Sheets and **no `/edit` entry**. Copies
+      cached before this rule are removed by the crawl's own prune, which keeps only `/`, `/offline`
+      and the linked Days.
+      **Stale and offline are two different facts, and reading them as one was a regression.** The
+      first version hid EDIT on `stale || dropped`, and `stale` never clears: `served` is set once
+      per document, so an admin who read a cached sheet in the venue and walked out to the car park
+      got the signal back — the `rewarm` listener fires on exactly that event — and the control was
+      still gone until a full document load, which a standalone PWA has no button for. Worse, `stale`
+      is path equality, so a soft navigation away and back made it true again on a page that had just
+      come off the network. Now a recovery is remembered (`useRecovered`), and
+      `offline = dropped || (stale && !recovered)`. A captive portal never fires `online`, so `stale`
+      still carries the answer in the case it is believed for.
+      **The banner had to move with it, or the fix would have created the contradiction it removes.**
+      Its two sentences answer two different questions and are now emitted independently: the copy is
+      old whenever `stale`, a write is refused only while `offline`. The label follows the connection
+      too — "Offline" against "Saved copy" — because one word out of step with what the screen lets
+      you do is this whole bug. Measured: served from cache with `navigator.onLine` **true**, which
+      is the captive-portal shape, gives "Offline · Showing the copy saved at 11:19. Nothing can be
+      changed until you're back." with EDIT absent; after an `online` event, "Saved copy · Showing
+      the copy saved at 11:19. Reload to see the current version." with EDIT back and its href
+      intact. Still honest in both: the copy really is from 11:19 either way.
+      **The honest limit, stated because the shape of it invites a stronger reading.** `useOffline()`
+      starts false, so on a cached page EDIT is briefly present before it goes. How briefly depends
+      on which half answers: `dropped` lands on the first effect flush, while `stale` needs
+      `register()`, `serviceWorker.ready` and a `MessageChannel` round trip that `ask()` abandons
+      after a full second — and that slow path is the captive-portal case. So milliseconds usually,
+      up to a second where it matters most. This was measured accidentally: a probe run too soon
+      after a reload read no banner and EDIT present, which looked like the fix failing and was the
+      window. A tap inside it lands on NO SIGNAL, which is the old behaviour and no worse.
+      **Finding 4 — a `touch-target` utility, and four links that now have 44px under them.** New
+      `@utility` in `globals.css` rather than a component or a class constant, because the concern
+      is orthogonal to appearance and the four callers share nothing else. It expands the hit area
+      with an absolutely positioned `::after` and **not** with `h-touch -my-3.5`, which is what
+      `visibility-toggle.tsx:62` does: that one cancels a known amount of its own row's padding, so
+      it is right there and only there, and a utility used in four containers must not have to be
+      told its parent's padding. Measured: the `::after` computes to 44px on every caller;
+      `elementFromPoint` hits the link at the top, centre and bottom of the 44px band in all four
+      cases; drawn sizes are untouched (EDIT 42.2×26.5, Day Sheet back 112.1×19.5, `/offline` back
+      134×18, not-found back 116×16); and the Day Sheet's top bar is **53.5px with the utility and
+      53.5px with it removed at runtime**, which is the A/B rather than the assertion that it adds
+      no layout. The overhang steals no taps — 13–14px each side against gaps of 24px and 30px.
+      Not `PanelButton` for EDIT, which was M1d-04's suggestion: that primitive is a 44px-tall
+      `<button>`, this is a navigation, and giving the top bar a 44px box would push it past the
+      42px the drawing gives it to fix a hit target that was never about the bar's height.
+      **Finding 2 — the rail starts where the reader is.** `DayRailList` is the `<ol>` and nothing
+      else; the rows stay server-rendered and arrive as `children`. `scrollLeft` rather than
+      `scrollIntoView`, which walks every scrollable ancestor and would scroll the document to bring
+      the rail into view — moving the page out from under someone who has not touched it. Keyed on
+      `currentId` rather than `[]`, because moving between two Days in the editor re-renders this
+      component in place rather than remounting it, and a mount-only effect would leave the rail
+      pointing at the Day you just left. Verified: 2 Sep now sits at x=47–331 of a 378px rail, fully
+      visible, where M1d-04 measured its box starting at x=365 of 393. The ends clamp as the comment
+      claims — 31 Aug lands at `scrollLeft` 0, 7 Sep at 1206 which is exactly `maxScroll`, both fully
+      visible — and the middle centres. Navigating between three Days repositioned each time, which
+      is the `currentId` dep doing its job. `pageXOffset` and `pageYOffset` stay 0 throughout, and
+      M1d-04's overflow containment still holds (`documentElement.scrollWidth` equals `clientWidth`).
+      Above `md` it is inert and the guard is **measured, not a media query in JavaScript**:
+      `scrollWidth` 235 against `clientWidth` 235 at 1444px, so it returns early and the page does
+      not move.
+      **Rotation was missed first time round.** The guard is width-dependent and the width changes
+      without this component remounting, so opening the editor in landscape — a phone is 852–932 CSS
+      px that way, past `md` — returned early, and rotating to portrait left the rail at 0: finding 2
+      again, reachable by a turn of the wrist. It re-centres on `resize` now, guarded by a ref so it
+      only ever positions a Day it has not positioned yet. Measured across the breakpoint: at 900px
+      the guard returns early and `scrollLeft` is 0; resized to 393px the selected Day centres at
+      x=51–327 of 378; and scrolling back to 0 by hand and resizing again **leaves it at 0**, so the
+      handler does not fight a reader who has swiped.
+      **And the reason given for `[currentId]` over `[]` was wrong, though the code was not.** The
+      comment said a route change re-renders this component in place rather than remounting it.
+      Next 16.3.1 does the opposite: `layout-router.js` keys the segment subtree on
+      `createRouterCacheKey(segment)`, which is `` `id|<value>|d` `` for a dynamic segment, so
+      changing the Day changes the key and React remounts everything below `[id]`. A `[]` effect
+      would have run. The dependency stays because it is right either way — and the measurement
+      quoted for it, watching the rail reposition between Days, cannot tell the two mechanisms
+      apart, which is exactly how the claim outran the evidence.
+      **Finding 3, declined, and what would reopen it.** The editor's controls at 36–40px and the
+      after-midnight label at ≈34×20 are unchanged. They are not a violation while the editor is a
+      1280px artboard, and nothing here pretends the numbers went away — M1d-04's enumeration is the
+      record. What reopens this is a 390px Day editor artboard, not a later reading of the same
+      measurements. Note the one control on that screen that already _is_ 44px,
+      `visibility-toggle.tsx:62`, got there by padding the artboard's own 30×16 switch rather than
+      redrawing it, and `touch-target` above is now the reusable form of that move.
+      Explicitly **not** in scope, and still isn't: inventing a stacked phone layout for the schedule
+      table. M1d-04 contained its overflow so the page no longer drags sideways; going further is a
+      design pass.
+      **Left alone deliberately: NO SIGNAL still goes to `/` rather than back.** M1d-04 framed
+      finding 6 as either/or and preferred closing the door, which is what shipped. The other half —
+      teaching `/offline` to go back — is now reachable only through the small hydration window
+      above, or by opening an uncached URL directly, where there is often no history to go back to.
+      Not worth a control that sometimes does nothing.
 - [ ] **M1d-06** The read cache is never warmed after a sign-in, so a phone that has just been
       invited holds an empty cache until the app is next opened cold. Found while M1d-04 was
       answering the `install`-should-precache question, and it is what that question was really

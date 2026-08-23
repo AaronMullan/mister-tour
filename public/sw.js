@@ -76,6 +76,27 @@ const WARM_INTERVAL = 10 * 60 * 1000;
 /** Day Sheet URLs, as they appear in the Tour view's markup. A uuid, not thirty-six of anything. */
 const DAY_LINK = /\/day\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
+/**
+ * The day editor, which is served but never stored (M1d-05).
+ *
+ * `warm()` has never crawled this route, and until M1d-05 that was mistaken for it never being
+ * cached. It is not the same thing: `fromNetworkFirst` below stores **every** successful navigation
+ * outside `/auth/*`, so a reload of the editor, a typed URL, a bookmark or the App Router's
+ * full-load fallback after a failed RSC fetch all put it in `PAGES` — and then offline it is served
+ * back, with the "Nothing can be changed until you're back" bar sitting directly above a form whose
+ * every control still looks live. That is the M1d-04 finding 6 shape one route over: a screen
+ * contradicting itself.
+ *
+ * So the intent is enforced rather than assumed. An editor served from a cache is an editor that
+ * cannot save, and offline this route now falls through to `/offline` — NO SIGNAL, which is the
+ * honest answer — exactly as the Day Sheet's own EDIT link being withheld implies it should.
+ *
+ * Nothing is lost by not storing it: the editor's data is the Day Sheet's data, and that is cached.
+ * A copy already in `PAGES` from before this rule is pruned by the crawl below, which keeps only
+ * `/`, `/offline` and the Days the Tour view links to.
+ */
+const EDITOR_PATH = /^\/day\/[^/]+\/edit\/?$/;
+
 /** Set on every cached response by `stamped`, and read back by `src/app/offline-cache.tsx`. */
 const CACHED_AT = "x-mt-cached-at";
 
@@ -235,7 +256,11 @@ async function fromNetworkFirst(event) {
   try {
     const response = await fetch(event.request);
     servedFrom = { url: key, cached: false, savedAt: null, fallback: false };
-    event.waitUntil(store(cache, key, response.clone()));
+    // Served, not stored, for the editor — see `EDITOR_PATH`. The `match` below therefore never
+    // hits for it, and offline it falls to `/offline` rather than to a form that cannot save.
+    if (!EDITOR_PATH.test(new URL(key).pathname)) {
+      event.waitUntil(store(cache, key, response.clone()));
+    }
     return response;
   } catch {
     const hit = await cache.match(key);

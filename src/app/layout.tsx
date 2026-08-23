@@ -72,8 +72,13 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       className={`${barlowCondensed.variable} ${archivo.variable} ${ibmPlexMono.variable} h-full antialiased`}
     >
       <body className="flex min-h-full flex-col">
-        <OfflineCache viewer={await viewerId()} />
-        {children}
+        {/*
+          Wrapping rather than sitting beside `children` since M1d-05: the banner still renders
+          first, but anything inside the app can now read `useOffline()` and agree with it. The
+          children are a server-rendered slot passed through a client component, so nothing below
+          becomes client code by being in here.
+        */}
+        <OfflineCache viewer={await viewerId()}>{children}</OfflineCache>
       </body>
     </html>
   );

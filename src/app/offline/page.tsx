@@ -52,7 +52,7 @@ export default function OfflinePage() {
         The days you opened while you had signal are still here, and so is the tour list.
       </p>
       <p className="pt-2">
-        <Link href="/" className="font-label text-15 tracking-16 uppercase">
+        <Link href="/" className="font-label text-15 tracking-16 touch-target uppercase">
           Back to the tour
         </Link>
       </p>

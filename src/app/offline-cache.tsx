@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 /**
  * The app's half of the read cache (M1d-01): it registers `public/sw.js`, tells it who is reading,
@@ -21,7 +21,43 @@ type Served = {
   fallback: boolean;
 } | null;
 
+/**
+ * Whether a write would reach the server right now, as far as anything on this device can tell.
+ *
+ * This is **the banner's own condition, not a second opinion** — that is the whole point of it
+ * being one value. The bar that says "Nothing can be changed until you're back" and any control
+ * that would attempt a change have to agree, or the screen contradicts itself; M1d-04's finding 6
+ * was exactly that disagreement, with the Day Sheet offering EDIT underneath the sentence saying
+ * nothing could be edited.
+ *
+ * Two ways it becomes true, and they are different situations (see `OfflineNotice`): the worker
+ * served this very page out of the cache, or `navigator.onLine` has gone false on a page that came
+ * off the network. Neither is complete on its own and both are believed.
+ *
+ * **What it is not.** It is not a permission check and must never be read as one — a reader who is
+ * online still has to satisfy `can_admin_day` and RLS, which is settled in Postgres per query
+ * (docs/adr/0002). It only answers whether the network is worth attempting.
+ *
+ * **And it starts false**, so a control that hides on it is briefly visible before it disappears.
+ * How briefly depends on which half answers. `dropped` lands on the first effect flush after
+ * hydration, so a reader who is plainly offline loses the control almost at once. `stale` is the
+ * slow one — `register()`, then `serviceWorker.ready`, then a `MessageChannel` round trip that
+ * `ask()` gives up on after a full second — and that is the path the captive-portal case takes,
+ * where `onLine` lies and `stale` is the only true answer. So the window is milliseconds usually
+ * and up to a second in the case this is most needed.
+ *
+ * Worth stating rather than engineering away: what it leaves is the failure that already existed,
+ * on a smaller window, and the alternative is the server guessing at a connection it cannot see.
+ */
+const OfflineContext = createContext(false);
+
+export function useOffline() {
+  return useContext(OfflineContext);
+}
+
 type OfflineCacheProps = {
+  /** The app, so anything inside it can read `useOffline()`. Stays server-rendered. */
+  children: ReactNode;
   /**
    * The signed-in account's id, or `null` for signed out, or `undefined` for "the auth check
    * itself failed and nobody knows".
@@ -36,11 +72,91 @@ type OfflineCacheProps = {
   viewer: string | null | undefined;
 };
 
-export function OfflineCache({ viewer }: OfflineCacheProps) {
+export function OfflineCache({ viewer, children }: OfflineCacheProps) {
   const pathname = usePathname();
   const served = useServiceWorker(viewer, pathname);
+  const dropped = useDropped();
 
-  return <OfflineNotice served={served} pathname={pathname} />;
+  /*
+   * The worker's answer describes the document, so it stops being about this screen the moment a
+   * client-side navigation changes what is on it. After that only the connection is still known.
+   */
+  const stale =
+    served !== null && served.cached && !served.fallback && pathOf(served.url) === pathname;
+  const savedAt = stale && served.savedAt !== null ? new Date(served.savedAt) : null;
+
+  /*
+   * STALE AND OFFLINE ARE TWO DIFFERENT FACTS, and the first draft of M1d-05 conflated them.
+   *
+   * `stale` says the bytes on screen came out of the cache. That never becomes untrue while the
+   * page is open — the copy is still the copy — and it is deliberately not re-asked, because the
+   * worker's answer is about the document, not about the network.
+   *
+   * Whether a *write* can reach the server is a different question, and it changes underneath a
+   * page that is standing still. Reading them as one value meant EDIT stayed hidden after the
+   * signal came back: an admin reads a cached sheet in the venue, walks out to the car park, the
+   * app notices (the `rewarm` listener fires on exactly that event) — and the control was still
+   * gone until a full document load, which in a standalone PWA has no button. That was a
+   * regression against the behaviour before the fix, caught in review.
+   *
+   * So a recovery is remembered. Once `online` has fired, the link is known to have come back and
+   * `stale` stops implying anything about it. A captive portal never fires that event — `onLine`
+   * was true throughout — so `stale` still carries the answer in the case it was believed for.
+   */
+  const recovered = useRecovered();
+  const offline = dropped || (stale && !recovered);
+
+  return (
+    <OfflineContext.Provider value={offline}>
+      <OfflineNotice stale={stale} offline={offline} savedAt={savedAt} />
+      {children}
+    </OfflineContext.Provider>
+  );
+}
+
+/**
+ * Whether the browser says the link is down.
+ *
+ * Lifted out of `OfflineNotice` in M1d-05 so the banner and `useOffline()` cannot drift apart.
+ * `navigator.onLine` is half an answer on its own — it reports link state, so venue wifi behind a
+ * captive portal reads as online — which is why `stale` is believed alongside it rather than
+ * instead of it.
+ */
+function useDropped() {
+  const [dropped, setDropped] = useState(false);
+
+  useEffect(() => {
+    const update = () => setDropped(!navigator.onLine);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+
+  return dropped;
+}
+
+/**
+ * Whether the connection has been seen to come back since this document loaded.
+ *
+ * One way only, and that is the point rather than a simplification: `offline` going false again is
+ * what `dropped` is for. This answers the narrower question of whether a page that was served out
+ * of the cache is still evidence about the network, and once the browser has fired `online` it is
+ * not — the fetch that failed happened before a connection the device has since had.
+ */
+function useRecovered() {
+  const [recovered, setRecovered] = useState(false);
+
+  useEffect(() => {
+    const onOnline = () => setRecovered(true);
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
+  return recovered;
 }
 
 /**
@@ -270,27 +386,15 @@ function hasSessionCookie() {
  * ago: it is live, so there is nothing to date, and the only true thing left to say is that a write
  * will not work.
  */
-function OfflineNotice({ served, pathname }: { served: Served; pathname: string }) {
-  const [dropped, setDropped] = useState(false);
-
-  useEffect(() => {
-    const update = () => setDropped(!navigator.onLine);
-    update();
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    return () => {
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
-    };
-  }, []);
-
-  // The worker's answer describes the document, so it stops being about this screen the moment a
-  // client-side navigation changes what is on it. After that only the connection is still known.
-  const describesThisPage =
-    served !== null && served.cached && !served.fallback && pathOf(served.url) === pathname;
-  const savedAt = describesThisPage && served.savedAt !== null ? new Date(served.savedAt) : null;
-  const stale = describesThisPage;
-
+function OfflineNotice({
+  stale,
+  offline,
+  savedAt,
+}: {
+  stale: boolean;
+  offline: boolean;
+  savedAt: Date | null;
+}) {
   /*
    * The live region is always in the document and only its contents change. Rendered only while
    * offline it would be inserted and populated in the same paint, which is the case screen readers
@@ -299,7 +403,7 @@ function OfflineNotice({ served, pathname }: { served: Served; pathname: string 
    */
   return (
     <div role="status" aria-live="polite">
-      {(stale || dropped) && (
+      {(stale || offline) && (
         // Constrained to the same column as every screen's own header, so on anything wider than a
         // phone the bar sits over the app rather than across the window behind it.
         <div className="border-blue bg-panel px-gutter mx-auto flex w-full max-w-2xl flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b py-2 print:hidden">
@@ -309,9 +413,21 @@ function OfflineNotice({ served, pathname }: { served: Served; pathname: string 
            * primary action, and `unresolved` means a human has a decision to make, which this is
            * not. Adding a fourth hue for one banner would be the first crack in that.
            */}
+          {/*
+            The label follows the connection, not the copy. A page that came off the cache while
+            the signal is back is old, not offline, and calling it "Offline" beside a working EDIT
+            button would be the contradiction this whole fix is about — one word out of step with
+            what the screen lets you do.
+          */}
           <span className="font-label text-blue text-12 tracking-16 font-bold uppercase">
-            Offline
+            {offline ? "Offline" : "Saved copy"}
           </span>
+          {/*
+            Two sentences answering two different questions, and they are emitted independently
+            because they can now disagree. What is on screen is old whenever `stale`; a write is
+            refused only while `offline`. Written as one string, a reader whose signal came back
+            was told nothing could be changed while the control to change it was right there.
+          */}
           <span className="text-ink-soft text-13 text-pretty">
             {savedAt ? (
               <>
@@ -320,7 +436,11 @@ function OfflineNotice({ served, pathname }: { served: Served; pathname: string 
             ) : stale ? (
               <>Showing what already reached this phone. </>
             ) : null}
-            Nothing can be changed until you&rsquo;re back.
+            {offline ? (
+              <>Nothing can be changed until you&rsquo;re back.</>
+            ) : (
+              <>Reload to see the current version.</>
+            )}
           </span>
         </div>
       )}

@@ -188,6 +188,47 @@
 }
 
 /*
+ * A 44px hit target around a control that is drawn smaller (M1d-05).
+ *
+ * The design draws text links at their type size — the Day Sheet's EDIT is 27px tall, the back
+ * links on `/offline` and the Day not-found page are about 20px — and those are the drawing, not a
+ * mistake to correct. `design/Main.dc.html` is a 390px phone artboard built on a 44px box: ten
+ * `min-height: 44px` schedule rows, plus a `height: 44px` action button and a 44px square beside
+ * it. So what is wrong is the thumb landing area, not the letters. This grows the former and leaves
+ * the latter exactly where it was. (M1d-04 and the first draft of this comment both said "twelve
+ * times" of one property or the other; the count is a sum of two, and the rationale never needed
+ * it to be a single number.)
+ *
+ * **Why a pseudo-element and not `h-touch -my-3.5`,** which is what `visibility-toggle.tsx:62`
+ * does and is otherwise the pattern to copy. That one cancels a known amount of its own row's
+ * padding, so it is correct there and only there. This is used in four different containers, and a
+ * utility that has to be told its parent's padding in order not to move the layout is a utility
+ * that will be wrong in the fifth place somebody puts it. An absolutely positioned `::after` takes
+ * no space at all, so the box it expands cannot push anything around it.
+ *
+ * It expands vertically only. Width comes from the element, which for every current caller is a
+ * word or two of tracked uppercase and already wider than it is tall.
+ *
+ * Two things to know before reaching for it. The parent must not clip it — nothing here does, but
+ * an `overflow-hidden` ancestor would silently shrink the target back to the drawn size, and the
+ * shrinking would be invisible. And because the target overhangs, two of these stacked less than
+ * 44px apart would overlap and the upper one would take both taps; today's callers are a top bar
+ * and single links in flow, so none do.
+ */
+@utility touch-target {
+  position: relative;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 50%;
+    height: var(--spacing-touch);
+    translate: 0 -50%;
+  }
+}
+
+/*
  * Paper (M1c-06).
  *
  * The app is dark and only dark, and that is the whole problem with printing it. Browsers do not
