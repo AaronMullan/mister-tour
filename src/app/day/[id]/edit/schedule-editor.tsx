@@ -71,25 +71,60 @@ const GRID =
 const FIELD =
   "bg-ground border-rule focus:border-blue text-ink text-15 placeholder:text-faint h-9 min-w-0 border";
 
+/*
+ * The times table scrolls sideways inside itself, rather than taking the page with it (M1d-04).
+ *
+ * `GRID` has a floor: four fixed tracks (84 + 104 + 52 + 152 = 392px) plus five 12px gaps is 452px
+ * that cannot compress, because both flexible tracks are `minmax(0, …)` and give up first. This is
+ * a 1280px artboard — `design/canvas.json` sizes the Day editor and the Changeset review at 1280
+ * and only the three *read* screens at 390 — so that floor is never reached by the screen this was
+ * drawn for. It was reached at 393px, where the column offers 337px, and with nothing to contain
+ * the overflow it landed on the **document**: `scrollWidth` 480 against `clientWidth` 393, so the
+ * day-type buttons and the notes field slid 87px under the thumb along with the table.
+ *
+ * `min-w-fit` rather than a written-down 452px, and **not** `min-w-max`, which was tried first and
+ * does not work. A 452 written here would be arithmetic *about* `GRID`, in a second place, going
+ * stale the first time somebody retunes a track; `fit-content` resolves to the same floor by
+ * deriving it, and derives it identically for the heading row and every event row — the property
+ * the note on `GRID` is about, and why both sit in one scroll container rather than one each.
+ *
+ * WHY NOT `min-w-max`, measured at 393px because the difference is invisible by eye. An
+ * intrinsic-keyword minimum on a scroll container's child propagates up the ancestor chain as an
+ * intrinsic contribution, so `max-content` re-inflated the document to a 621px `scrollWidth` — the
+ * page still slid, now over empty space, because the content that made it wide was clipped. Four
+ * were measured: `max-content` and `fit-content` as `width`, and both as `min-width`. Only
+ * `min-width: fit-content` gives a contained document (378) *and* rows at the 452 floor (810 under
+ * the others, which overshoots to the widest an input will report). Rows at the floor matter for
+ * more than scroll distance — each carries `border-b`, so a row narrower than the content scrolled
+ * past it draws a rule that stops halfway.
+ *
+ * Nothing changes above the floor: `min-width` is a floor, so wherever the column is wider than the
+ * content the rows fill it exactly as before.
+ *
+ * This is containment, not a phone layout. There is no artboard for a phone editor, and inventing
+ * one here would be a design decision made in a bug fix — M1d-04 records the question instead.
+ */
 export function ScheduleEditor({ dayId, events }: { dayId: string; events: EditorEvent[] }) {
   return (
-    <div className="flex flex-col">
-      <div className={cn(GRID, "border-rule-soft border-b py-2")}>
-        {["Time", "Event", "Location", "Kind", "+1", ""].map((heading, index) => (
-          <span
-            key={heading || index}
-            className="font-label text-dim text-11 tracking-16 uppercase"
-          >
-            {heading}
-          </span>
+    <div className="overflow-x-auto">
+      <div className="flex min-w-fit flex-col">
+        <div className={cn(GRID, "border-rule-soft border-b py-2")}>
+          {["Time", "Event", "Location", "Kind", "+1", ""].map((heading, index) => (
+            <span
+              key={heading || index}
+              className="font-label text-dim text-11 tracking-16 uppercase"
+            >
+              {heading}
+            </span>
+          ))}
+        </div>
+
+        {events.map((event) => (
+          <EventRow key={event.id} dayId={dayId} event={event} />
         ))}
+
+        <EventRow key="add" dayId={dayId} event={null} />
       </div>
-
-      {events.map((event) => (
-        <EventRow key={event.id} dayId={dayId} event={event} />
-      ))}
-
-      <EventRow key="add" dayId={dayId} event={null} />
     </div>
   );
 }

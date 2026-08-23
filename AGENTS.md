@@ -143,13 +143,33 @@ sentences get skimmed along with the rest.
   blank page rather than an error.** Turbopack served a bare `<html id="__next_error__">` for a
   `notFound()` with the new `not-found.tsx` sitting right there on disk — the copy was in the HTML
   and the client wiped it. `rm -rf .next` and start again.
-- **`npm run dev` does not fail when something else already holds port 3000 — it defers to it**,
-  prints "You can access the existing server at http://localhost:3000", and exits 0. A `next start`
-  left over from a build therefore keeps serving the code that was built, and every subsequent
-  `npm run dev` looks like it worked while the browser shows a tree three rounds of edits old.
-  `rm -rf .next` does not help, because the problem is which process is answering. Check with
-  `lsof -nP -iTCP:3000 -sTCP:LISTEN` before believing that an edit had no effect; note that both
-  `next dev` and `next start` show up in `ps` as `next-server`, so `pkill -f "next dev"` misses one.
+- **A second `next dev` behaves three different ways, and only one of them lets you keep working.**
+  This bullet said for several milestones that `npm run dev` "defers to" an existing server and
+  exits 0, and that a leftover `next start` was how you ended up reading a stale tree. Both halves
+  were wrong, and M1d-04 measured all three cases against Next 16.3.1 rather than reasoning about
+  them. What decides the outcome is **whose `.next/dev/lock` it is** and whether you named a port.
+  - _Same checkout, another `next dev` already holding the lock._ It refuses — `⨯ Another next dev
+server is already running`, with the holder's PID and directory, **exit 1**. Bare and `-p 3199`
+    do exactly the same thing; the lock is per working directory, so naming a port changes nothing.
+    The line "You can access the existing server at …" is printed on the way out of that failure,
+    which is what made it look like a deferral. `next start` never takes this lock, so a leftover
+    `next start` cannot produce this message at all.
+  - _Different checkout, so a lock of its own, default port, 3000 held by somebody else._ It warns
+    `Port 3000 is in use by process <pid>, using available port 3001 instead` and **starts and
+    serves on 3001**. This is the one that costs you the afternoon: it exits 0, stays up, and your
+    edits are live on a port your browser is not looking at.
+  - _Different checkout, explicit `-p` on an occupied port._ Hard failure, `EADDRINUSE`, exits. It
+    does not hop when you named the port.
+    So: `lsof -nP -iTCP:3000 -sTCP:LISTEN` before believing an edit had no effect, and read the port
+    in the startup banner rather than assuming it is the one you asked for. Both `next dev` and
+    `next start` appear in `ps` as `next-server`, so `pkill -f "next dev"` misses one.
+    **Two `next dev`s in one checkout is not a thing; a second checkout is.** `git worktree add` plus
+    `cp -Rl node_modules` builds and runs on its own port without touching the `.next` the first one
+    owns — M1d-04 did this twice. Hard links rather than a symlink, because Turbopack rejects a
+    symlinked `node_modules` with "points out of the filesystem root", and `/private/tmp` is the same
+    APFS volume as the repo so `-l` works there. **Treat the second tree's `node_modules` as read
+    only**: `-l` shares inodes, so an `npm install`/`npm ci` run inside it — or anything that fires
+    the `prepare` hook — mutates the dependencies of the checkout you were trying to leave alone.
 - **Do not `pkill -f "next-server"` to fix that.** It matches every dev server on the machine, not
   yours — including the ones other agents are running from their worktrees, which is exactly what
   happened during M1c-07. Kill the PID you started, or the one `lsof -nP -iTCP:<port> -sTCP:LISTEN`

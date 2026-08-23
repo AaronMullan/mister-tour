@@ -1067,6 +1067,171 @@ underneath it.
       production, which will be confusing the first time somebody reviews a PR that way; and whether
       `install` in `public/sw.js` should precache the shell, per the review note above.
 - [ ] **M1d-04** Dogfood pass — walk the real tour on a phone and write down what's wrong.
+      **The walk is done and the three inherited items are not.** DMARC, the preview sign-in caveat
+      and the `install`-should-precache question are all still open, below. What follows is the
+      screen-by-screen pass, measured at a real 393×795 viewport against the local stack.
+      **How, because getting a phone viewport was most of the work.** `resize_window` in the browser
+      tooling reports success and does not resize — the tab stays at whatever the window is, and
+      `outerWidth` reads 0 because it is not the foreground window. What does work is a sized
+      `window.open(url, name, 'width=393,height=852,popup=yes')`: a real 393px viewport, same-origin,
+      scriptable from the opener, so layout can be measured even though the popup is outside the
+      tooling's tab group and cannot be screenshotted. Two traps beside it. Full screenshots are not
+      colour-faithful — a `#101519` page comes back with a light surround that is not on the page,
+      confirmed by painting `body` red and watching the surround follow; `zoom` on a region is
+      faithful and was used for every colour check. And same-origin means same **port**: the opener
+      has to move to the port under test before it can read the popup at all.
+      Everything below is a measurement, not an impression. The seeded tour has no Events outside
+      2 Sep, so **this ran against seed + fixture** (`supabase/fixtures/day-sheet.sql` was already
+      applied to the local database: 10 Events, 3 Travel, 2 bookings, 1 `venue_person`, and one venue
+      with an address). Good for a layout pass, since four of the screens are empty otherwise — but
+      the content below is fixture content and is not the real routing (ADR 0003, M1a-08).
+      **1. The day editor scrolls sideways on a phone, and the rail is not why.**
+      The six-track `GRID` at `src/app/day/[id]/edit/schedule-editor.tsx:61` has no responsive
+      variant, so its four fixed tracks (84 + 104 + 52 + 152 = 392px) plus five 12px gaps give a
+      452px floor inside the 337px the column actually has at 393px. There is
+      no scroll container around it, so the overflow lands on the **document**: `scrollWidth` 480
+      against `clientWidth` 393, on every one of the eleven rows. The whole page drifts 87px under
+      the thumb — day-type buttons, notes field and all — rather than the times table scrolling
+      inside itself. The comment above that line explains why the six tracks are what they are and
+      is about header-to-row agreement; it was tuned at desktop width and says nothing about narrow
+      ones. The day rail above it was the first suspect and is innocent: it is
+      `flex overflow-x-auto md:flex-col`, box 393, `scrollWidth` 1589 — correctly scrolling inside
+      itself.
+      **Fixed here.** One `overflow-x-auto` around the heading row and every event row, with
+      `min-w-fit` on the content inside it, so the table scrolls within itself and the page does not
+      move: at 393px `scrollBy(500, 0)` now leaves `pageXOffset` at 0, the container reads 322
+      against a 452 `scrollWidth`, and every row is 452 so its `border-b` spans the full width. At
+      1444px nothing changed — the container does not scroll and the tracks still resolve to
+      `84px 505px 180px 104px 52px 152px`. This is containment, not a phone layout: the editor is a
+      1280px artboard and there is no drawing for a phone one, so **whether the editor should become
+      a phone screen at all is a design question and is recorded below rather than answered here.**
+      `min-w-fit` and not `min-w-max`, which was written first and measured wrong — the reasoning and
+      the four variants are in the comment on `ScheduleEditor`.
+      **2. The rail never scrolls the day you are editing into view.** Opening the editor for 2 Sep
+      at 393px puts the selected item's box at x=365 of a 393px viewport — hard against the right
+      edge, effectively off screen. The screen that tells you which day you are changing does not
+      show it until you swipe.
+      **3. The editor's controls are mostly under 44px — but this is a desktop screen, and one
+      control already shows how it should be done.** Two corrections to what this entry said first,
+      both caught by the review. It claimed "the editor uses `h-touch` nowhere", which is false:
+      `src/app/day/[id]/edit/visibility-toggle.tsx:62` is `h-touch -my-3.5`, and the comment above it
+      explains that the hit target is deliberately padded to 44px around the artboard's 30×16 switch,
+      citing WCAG 2.5.8. It renders on any Day with a booking, which includes the very Day this walk
+      measured — the enumeration below simply missed it because the probe only listed controls
+      _under_ 44. And the "Happens after midnight" checkbox is not a 14×14 target: the `<input>` is
+      14×14, but it sits in a `<label>` that also holds the "+1", so the real region is ≈34×20.
+      Still short, and the number was wrong.
+      What survives: day-type buttons 40, every text input 36, the kind `<select>` 36, SAVE/REMOVE/ADD
+      36, "Preview sheet" 38, "Back to the tour" 16×16, the after-midnight label ≈34×20. And the
+      framing is weaker than it was written, because `design/canvas.json` sizes the Day editor at
+      **1280** — 36px fields on a desktop artboard are not a violation of a touch rule. The finding
+      that is actually worth acting on is the narrow one: the one control here that _is_ 44px shows
+      what the others would look like if this screen ever becomes a phone screen, and it got there by
+      padding the artboard's own dimensions rather than by redrawing them.
+      **4. On the Day Sheet, EDIT is the one interactive thing that ignores a rule the artboard keeps
+      twelve times.** `design/Main.dc.html` is a 390px phone artboard and uses `height: 44px` twelve
+      times; EDIT is 42×27, hand-rolled at `src/app/day/[id]/page.tsx:308` as `border px-2 py-1`,
+      while "Copy as text" — the thing you would reach for least at a load-in — is a correct 303×44
+      because it is a `PanelButton`. Sharper than first written, too: the phone artboard has **no
+      edit control at all**, so its size was invented by M1c-07 rather than taken from a drawing.
+      **The `tel:` half of this finding is withdrawn.** It said the 16px-tall phone numbers were a
+      rule violation; they are the design. `design/Main.dc.html:131` draws the number as an inline
+      `<a>` inside a 15px baseline-aligned line, and `sections.tsx:118` matches it exactly. A 16px
+      tap target for the number you call at a load-in is still worth raising — but as a question for
+      the artboards, not as an implementation bug, and this entry asserted a violation without
+      checking the drawing it was citing.
+      **5. Offline reading does what ADR 0004 promises.** Measured against a production build, since
+      `src/app/offline-cache.tsx:69` deliberately unregisters the worker under `next dev` — so the
+      offline half of a phone pass **cannot** be walked on the dev server, and a run that skips this
+      step has not tested the feature the app exists for. Built in a throwaway worktree so the
+      running dev server's `.next` was never touched (see AGENTS.md). Worker registered, activated
+      and controlling; 9 pages cached (`/` and all eight Days), 23 shell entries, meta carrying
+      viewer and warmed-at. Server killed: the Day Sheet and the Tour view both served from cache
+      under a dated OFFLINE banner, and `/day/<id>/edit` — never crawled, correctly — fell to the
+      NO SIGNAL page. Server back: live pages again, no stale copy, no intervention.
+      **6. Offline, the sheet says nothing can be changed and still offers EDIT.** The banner reads
+      "Showing the copy saved at 09:20. Nothing can be changed until you're back" and the EDIT link
+      is right there, rendered and tappable, pointing at a route that is not in the cache. Tapping it
+      gives NO SIGNAL, whose only action is "Back to the tour" → `/`, so the Day you were reading is
+      gone and you find it again from the list. Three taps to return to where you already were, in
+      the exact situation the cache exists for. Distinct from the M1c-01 deferral that M1c-07 closed:
+      that one was the editor's own error boundary, this is the sheet offering a door that is locked.
+      **7. The tour admin is a contact you cannot contact.** Rae Okafor renders under CONTACTS as a
+      bare name, while Rae Okafor beside him carries a number and is a `tel:` link. The account being
+      dogfooded is the one entry on the sheet with nothing to act on. The cause is `person.phone`
+      being null and nothing else: this entry first blamed `person.email` too, which is a non-cause
+      and would have sent somebody to fill in seed emails for no visible change —
+      `DAY_SHEET_COLUMNS` selects `person(full_name, phone)` (`src/lib/tour/day-sheet.ts:43-44`),
+      `SheetContact` carries no email, and `sections.tsx` renders name plus `tel:`. A populated email
+      would draw nothing. `supabase/seed.sql:125-126` declines to invent addresses under ADR 0005,
+      which is correct and unrelated.
+      **8. A missing venue address is silent, while a missing travel destination shouts.** An
+      undecided destination gets a loud `DESTINATION?` unresolved chip; a venue with no address
+      renders as nothing at all, and four of the five seeded venues have none. Not a bug and not a
+      licence to invent one (ADR 0003) — but a show day whose address is simply absent, on the screen
+      a driver opens, is worth an explicit answer rather than a gap.
+      **Checked and cleared, so nobody re-reports them.** PEOPLE and CHAT lead nowhere and that is
+      deliberate, reasoned in `tour-chrome.tsx` and rendered as `<span>` so nothing claims to be
+      pressable. The worker being absent under `next dev` is deliberate, as above. `+1 503 555 0198`
+      appearing on every Day looked like a venue contact leaking across Days and is Rae Okafor, a
+      tour manager, correctly on all of them. **Zero horizontal overflow** at 393px on the Tour view,
+      the Day Sheet, `/offline` and the not-found page, and `/day/not-a-uuid` answers "Day not found"
+      rather than erroring.
+      This list first said those four screens also had **zero sub-44px targets**, which contradicted
+      finding 4 twenty lines above it and was false for three of the four. Only the Tour view is
+      genuinely clean (`day-row.tsx:80` is `min-h-touch`, `TAB_LAYOUT` is `h-14`). The Day Sheet has
+      EDIT at 42×27 and its own unpadded back link; `/offline` and the not-found page each have a
+      bare `<Link>` around 20px tall (`offline/page.tsx:44`, `not-found.tsx:25`) as their **only**
+      control — and on `/offline` that is the one thing a reader with no signal can press. A cleared
+      list is read specifically so a later session can skip re-checking, so retiring real hits into
+      it is worse than not writing one.
+      **Not walked, and saying so rather than guessing.** The signed-out screens. `/auth/sign-in`
+      redirects a signed-in reader to `/`, and reaching them means signing out — which costs the
+      session and one of the two emails an hour `supabase/config.toml` allows. Static reading of
+      `src/app/auth/layout.tsx` shows an explicit single-column branch below `md` and a swatch row
+      that fits (≈312px inside 357px), but it has not been seen at 393px.
+      **What the walk produced, and who owns it.** Finding 1 is fixed above. Findings 5 and the
+      cleared list need nothing. The rest are real and none of them belong to a task yet, so they are
+      written here rather than left implied — the review caught this entry recording eight findings
+      and then deferring only the three it inherited. - **M1d-05** (new, below) takes the phone-usability set: findings 2, 3, 4 and 6 — the rail not
+      scrolling the current day into view, the editor's sub-44px controls _if_ the editor becomes a
+      phone screen, EDIT at 42×27 on a 390px artboard that keeps 44px twelve times, and the offline
+      sheet offering an EDIT link that cannot work. Finding 6 is the one with a reader stuck at a
+      venue behind it and should go first. - **Findings 7 and 8 are data-and-design questions, not code.** A tour manager with no phone
+      on the sheet, and a venue address that is absent rather than declared absent. Both want an
+      answer about what the screen says when the record is empty, which is the same shape as the
+      `unresolved` chip already solves for a travel destination — so they belong with whoever next
+      touches the artboards, not with a bug fix.
+      **Deferred. M1d-04 still owns three**, all inherited from M1d-03 and none of them started: a
+      DMARC record for `mistertour.app` — confirmed still absent, `_dmarc.mistertour.app` returns
+      nothing, while DKIM on `resend._domainkey` and SPF plus the feedback MX on `send.` are present
+      and correct, so both alignment legs would pass under relaxed the moment a record exists; the
+      fact that magic-link sign-in from a preview deployment lands on production; and whether
+      `install` in `public/sw.js` should precache the shell rather than leaving it to a crawl a
+      signed-out visit cannot run.
+- [ ] **M1d-05** The phone-usability set M1d-04's walk turned up. Four items, measured, with the
+      numbers and the reproduction in the M1d-04 entry above rather than repeated here.
+      **Do finding 6 first — it is the only one with a reader stranded at a venue behind it.** Offline,
+      the Day Sheet's banner says "Nothing can be changed until you're back" and the sheet still
+      renders EDIT, pointing at a route the crawl deliberately never caches. Tapping it lands on
+      NO SIGNAL, whose only control is "Back to the tour" → `/`, so the Day being read is gone and has
+      to be found again from the list. Either the sheet stops offering EDIT when it is being served
+      from cache — `src/app/offline-cache.tsx` already knows, that is what the banner is drawn from —
+      or NO SIGNAL learns to go back rather than home. The first is the honest one: a door that cannot
+      open should not be drawn.
+      Then the three touch-target items, which want one decision in front of them rather than three
+      fixes: **is the Day editor a phone screen?** `design/canvas.json` says no today — Day editor and
+      Changeset review are 1280px artboards, and only the Day Sheet, Share Link and Tour view are 390.
+      If the answer stays no, findings 2 and 3 are close to moot and only finding 4 survives, because
+      the Day Sheet _is_ a 390px artboard. If it becomes yes, this needs an artboard before it needs
+      code — `visibility-toggle.tsx:62` is the pattern to follow, keeping the drawn dimensions and
+      padding the hit target to 44px around them. - **4** (Day Sheet, and true either way) EDIT is 42×27 and hand-rolled at `day/[id]/page.tsx:308`
+      while the artboard it sits on uses `height: 44px` twelve times and draws no edit control at
+      all. `PanelButton` is the primitive. The unpadded ~20px back links on `/offline` and
+      `not-found` are the same shape and `/offline`'s is that screen's only control. - **2** The editor's day rail never scrolls the selected Day into view: at 393px the current
+      item's box starts at x=365 of 393. - **3** The editor's controls at 36–40px, and the after-midnight label at ≈34×20.
+      Explicitly **not** in scope: inventing a stacked phone layout for the schedule table. M1d-04
+      contained its overflow so the page no longer drags sideways; going further is a design pass.
 
 ---
 
