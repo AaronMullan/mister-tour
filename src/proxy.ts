@@ -279,11 +279,20 @@ export const config = {
      * The extension list is what `public/` actually holds plus the obvious near neighbours; the
      * app's own images go through `_next/image`, which is excluded by name.
      *
+     * `js` is on that list for `public/sw.js`, and it is the one entry that is load-bearing rather
+     * than a saved round trip (M1d-01, fixed in M1d-03). A service worker script that answers with
+     * a redirect is a hard registration failure — not a retry, not a warning — so while `.js` was
+     * missing here a signed-out request for `/sw.js` got a 307 to the sign-in form and offline
+     * reading simply did not exist for anyone who had not signed in first. There is nothing to
+     * protect: the worker is the same public asset for every reader, and what it may *cache* is
+     * whatever the session it fetches with is allowed to read, which is RLS's answer per request
+     * (docs/adr/0002) and not this matcher's.
+     *
      * `[^/]*` rather than `.*` before the extension, so the exclusion means what the sentence
      * above says it means — a file at the root, in `public/`. Written with `.*` it excludes any
      * path whose last segment ends in one of these at any depth, which would quietly take a
      * future `/tour/[id]/opengraph-image.png` or a Share Link ending `.xml` out of the gate.
      */
-    "/((?!_next/static|_next/image|favicon.ico|[^/]*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|webmanifest)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|[^/]*\\.(?:js|svg|png|jpg|jpeg|gif|webp|ico|txt|xml|webmanifest)$).*)",
   ],
 };

@@ -953,51 +953,119 @@ underneath it.
       bar is the one setting with no manifest equivalent and is `black`: `default` is white with
       black text directly above a `#101519` ground, and `black-translucent` puts the page underneath
       the status bar, which would need safe-area padding on every screen.
-- [ ] **M1d-03** Deploy to Vercel, env vars, production domain.
-      **`supabase db push` will not just work, and the reason is one digit.** `core_schema` is
-      recorded on the deployed project as version `20260820222002`; the file in this repo is
-      `20260820190000_core_schema.sql`. Every other version matches exactly. The CLI compares by
-      version string, so it reads the local file as a migration missing from the remote history and
-      tries to **apply** it, recreating twelve tables that already exist. Repair the remote's
-      recorded version with `supabase migration repair`, not the filename: the local dev database
-      has `20260820190000` recorded, so renaming trades a remote divergence for a local one.
-      Four migrations are unapplied there as of M1c-07 — `person_invite`, `event_kind`,
-      `source_and_changeset`, `venue_contact` — and none of that was an oversight.
-      **Consider resetting the project instead of repairing it.** It holds one organization, one
-      tour, eight days and one person — the seed — and **zero auth users**. Nothing has ever signed
-      in and no app has ever pointed at it, so replaying all twelve migrations from scratch is
-      cheaper and leaves a history matching the files exactly. Decide deliberately rather than
-      defaulting into `db push`.
-      The redirect allow-list is the setting to get right, and M1c-01's review found the cost of
-      getting it wrong is one notch worse than recorded. An origin missing from the list is
-      silently replaced with the Site URL, so an emailed link lands on `/` — the proxy forwards a
-      stray `token_hash` from there, so sign-in still works. But when the auth server rejects a
-      link it hands the reason back in the URL _fragment_, which never reaches the server at all;
-      landing on `/` therefore loses "that link has expired" and shows a bare sign-in form. With
-      the list correct the link lands on `/auth/callback`, which answers `?error=link` and says
-      so. Nothing in the app can recover the fragment server-side, so the allow-list is the fix.
-      **The deployed project is behind the repo and has to be caught up here.** As of M1c-04 it has
-      eight migrations and `supabase/migrations/` has ten: `person_invite` (M1c-02) and `event_kind`
-      (M1c-04) were never applied to it. Neither was an oversight worth fixing in place — applying
-      one out of order leaves a history that diverges from the files, and nothing is deployed
-      against that project yet. CI replays from zero into a throwaway Postgres and the drift check
-      compares against the committed files, so the repo has stayed the source of truth throughout.
-      Reconciling is part of deploying: apply the missing migrations in order, then confirm
-      `supabase db diff` against the remote is empty before pointing a domain at it.
-      Two things from M1d-01's review land here, both found by curling a real build.
-      **`/sw.js` is inside the proxy's gate.** The matcher in `src/proxy.ts` excludes what `public/`
-      holds by extension and `.js` is not on the list, so a signed-out request for the service worker
-      is answered with a 307 to the sign-in form — and a worker script that redirects is a hard
-      registration failure, not a retry. It also costs a Supabase round trip on every update check,
-      which is the exact cost that matcher's own comment says the exclusions exist to avoid.
-      M1d-01 works around it by registering only from a signed-in screen; the fix is one word in that
-      matcher, and it belongs to whoever next has that file open rather than to a task that does not.
-      **The root layout runs a second `getClaims()` per render**, after the proxy's, to hand the
-      offline cache an opaque per-account key. With `signing_keys_path` commented out in
-      `supabase/config.toml` the project still issues HS256, and `@supabase/auth-js` falls back to a
-      live call to the auth server rather than a local verify — so that is two round trips per page.
-      Setting asymmetric signing keys here makes both of them local and closes it without touching
-      either file.
+- [x] **M1d-03** Deploy to Vercel, env vars, production domain.
+      Live at **https://mistertour.app**, reading the `mister-tour` Supabase project. `www`
+      redirects to the apex; `mister-tour.vercel.app` remains an alias but is deliberately not a
+      valid redirect target (below).
+      **The project was reset rather than repaired, and that was the cheaper of the two.** The
+      recorded `core_schema` version digit and the four unapplied migrations are both moot now:
+      `supabase db reset --linked` replayed all twelve from zero and re-ran `seed.sql`. It cost
+      nothing because the project held one organization, one tour, eight days, one Person and
+      **zero auth users** — and repairing would have left the older seed behind, without the
+      `venue_person` table or the `source_id` columns. `supabase db diff --linked` answers "No
+      schema changes found". An earlier run of that diff reported a `drop extension` for `pg_net`,
+      which is not drift: it ships in the local Docker image, is absent on the hosted project, and
+      no migration references it.
+      **The redirect allow-list is two exact URLs, and it is checkable without sending mail.**
+      `https://mistertour.app/auth/callback` and `https://mistertour.app/auth/callback/*` — the only
+      two shapes the app builds, from `sign-in/actions.ts` and `scripts/invite.mts`. Deliberately
+      not `https://*.vercel.app/**`: `requestOrigin` falls back to request headers, and this list is
+      what stops a forged `Host` mailing a sign-in link to somebody else's server, so a wildcard over
+      every deployment on Vercel would hand that away. Verified by asking
+      `/auth/v1/verify` for an invalid token with a given `redirect_to`, and reading the `Location`:
+      both app URLs come back preserved, while `https://evil.example.com/auth/callback` and
+      `https://mister-tour.vercel.app/auth/callback` are both silently replaced with the Site URL.
+      That is the M1c-01 substitution behaviour, made observable in one curl.
+      **`SITE_URL` is set on Preview as well as Production, both to the production origin.** A
+      preview URL is not on the allow-list and would be substituted anyway, so the choice is between
+      the configured origin and the request header — and the header is the thing this variable
+      exists to stop trusting. The consequence, stated rather than discovered: a sign-in link
+      requested from a preview deployment signs you in to production. Development is left unset so
+      `next dev` keeps its request-origin fallback.
+      **Custom SMTP turned out to be a prerequisite for a working deploy, not a production
+      nicety, and that was not known when this task was written.** Supabase will not let you edit an
+      email template until the project has SMTP configured. That matters because the stock templates
+      do not merely look wrong — they break both auth flows. The stock magic link sends
+      `{{ .ConfirmationURL }}`, a PKCE code that only verifies in the browser that asked for it, so
+      M1c-01's whole "ask on a laptop, open on a phone" premise dies; the stock invite has nowhere to
+      carry the invite token that `scripts/invite.mts` puts in `RedirectTo`, so M1c-02's claim path
+      dies outright. Recorded in `supabase/config.toml` beside the two template declarations, where
+      somebody reading the overrides will find it.
+      Mail goes through **Resend**, sending as `noreply@mistertour.app`. Not the Vercel Marketplace
+      integration: its free plan is refused to an account that already belongs to a Resend team, and
+      paying $20/month there would have provisioned a second Resend whose only output —
+      `RESEND_API_KEY` in the Vercel project — nothing in this app reads, because it is Supabase
+      Auth that sends. DKIM and both SPF records live in Vercel's DNS zone for the domain, which
+      Vercel registers and nameservers, and Resend reports the domain verified. There is no DMARC
+      record; deferred to M1d-04 below.
+      **Production credentials live in `.env.prod`, and the name is the point** — Next.js loads
+      `.env.local` and `.env.production.local` automatically and does not load this one, so the
+      RLS-bypassing secret key cannot arrive by default in a command run for another reason. See
+      AGENTS.md.
+      Both items handed over by M1d-01's review are closed here.
+      **`/sw.js` is out of the proxy's gate**: `js` joins the extension list in the matcher, and the
+      workaround in `offline-cache.tsx` that registered only from signed-in screens went with it —
+      leaving a workaround beside a comment describing a fixed bug is how comments stop being
+      trusted. Verified against the real deployment: `/sw.js` answers 200 signed out, and on
+      `mistertour.app` the worker registers, activates, takes control and creates all three caches.
+      **The second `getClaims()` costs nothing in production, and the reason recorded against it was
+      wrong.** M1d-01 said the project still issues HS256 and so the layout's call is a second round
+      trip. A real access token from production decodes to
+      `{"alg":"ES256","kid":"81ed588b-…","typ":"JWT"}`, and that `kid` is the key the project's JWKS
+      publishes — so `getClaims` takes the local-verify branch, and `GLOBAL_JWKS` in
+      `@supabase/auth-js` is a module-level TTL cache written for exactly Vercel's shared-memory
+      execution. No signing-key setting was needed; the project was already asymmetric. The layout
+      comment now says what was measured, and says explicitly that the local stack's signing
+      algorithm was **not** measured rather than assuming it matches.
+      **The residual recorded against this task — no "link expired" message — did not survive
+      contact.** The reasoning behind it was that the auth server returns rejection reasons in the URL
+      fragment, which never reaches a server. True, but it applies only to links that go through the
+      auth server's `/verify`, and these templates deliberately do not: the emailed link goes
+      straight to `/auth/callback?token_hash=…`, so a dead link reaches the confirm button and fails
+      inside `confirmSignIn`, which redirects to `?error=link`. Walked in production with a spent
+      invite token: "That link has expired or has already been used." And the browser was signed in
+      at the time and was not bounced to `/`, so M1c-02's proxy exception holds there too.
+      Verified end to end on production, not inferred: invite sent through Resend and reported
+      delivered, subject `You're on the tour — Mister Tour` from `noreply@mistertour.app`; the link
+      in the delivered HTML carries the invite token as a path segment under `/auth/callback/`,
+      with `token_hash` and `type=invite` as query parameters joined by a literal `&`; the GET
+      renders "Finish
+      signing in" with no side effect (M1c-07); pressing it lands on the Tour view showing Coast Road
+      Solo 2026. On a second visit while signed in, the callback names the current account, which is
+      the shared-venue-laptop case M1c-07 built it for.
+      Reviewed adversarially by a fresh-context agent before merge. Three findings, all three the
+      same shape and all three in comments written by this task: a sentence asserting something the
+      code underneath does not do. `GLOBAL_JWKS` is shared between clients but is **not** "fetched
+      once per process" — `fetchJwk` re-requests on a ten-minute `JWKS_TTL` and on any `kid` the
+      cached set lacks, so the saving is small rather than the zero claimed. Registering the worker
+      from an auth screen does not fill any cache: `warm()` returns early for a signed-out reader and
+      `install` only calls `skipWaiting()`, so the worker controls the origin with three empty caches
+      until the next full document load. And the `viewer` message is not sent from an auth screen at
+      all, because `sw.js` returns before setting `servedFrom` for `/auth/*`, so `ask()` resolves
+      null — the reliable signed-out purge is the cookie-keyed effect, not that line.
+      One consequence claimed by the review was **rejected**: that the empty-cache worker creates an
+      offline failure. It does not create one — with no worker registered a reader offline in the
+      same window got the browser's own error page too. The window is no worse, and no better.
+      The fourth thing it found was pre-existing: `PRECACHE_PATHS` in `public/sw.js` is introduced as
+      "files precached", which `install` has never done. The word is corrected; whether `install`
+      _should_ precache the shell rather than leaving it to a crawl a signed-out visit cannot run is
+      recorded against M1d-04.
+      **The Vercel project is connected to GitHub**, so `main` deploys to production and every pull
+      request gets its own preview — confirmed by a preview build starting on its own seconds after
+      a push to this branch. `vercel link` could not make that connection: the repo is private and
+      the Vercel GitHub App had to be granted access to it by hand first, after which
+      `vercel git connect` found it already done.
+      Two caveats before anyone leans on previews for review. They sit behind Vercel Authentication
+      — a signed-out request answers `302` to `vercel.com/sso-api` — so a reviewer, human or agent,
+      has to be logged in to Vercel to open one at all; production is public, previews are not. And
+      a magic link requested from a preview signs you in to _production_, because the preview origin
+      is deliberately not on the Supabase allow-list. So a preview is good for reading a screen and
+      poor for exercising auth, which is worth knowing before it wastes somebody's afternoon.
+      **Deferred. M1d-04** owns three: a DMARC record for `mistertour.app`, which Resend does not require but
+      which makes Gmail and Outlook less inclined to junk a brand-new sending domain reaching a
+      touring party's phones; and the fact that magic-link sign-in from a preview deployment lands on
+      production, which will be confusing the first time somebody reviews a PR that way; and whether
+      `install` in `public/sw.js` should precache the shell, per the review note above.
 - [ ] **M1d-04** Dogfood pass — walk the real tour on a phone and write down what's wrong.
 
 ---

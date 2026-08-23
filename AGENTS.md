@@ -34,14 +34,15 @@ carry on, or propose changing the ADR explicitly.
 
 ## Environment
 
-|                  |                                                                      |
-| ---------------- | -------------------------------------------------------------------- |
-| Supabase project | `mister-tour` · ref `thwzxmqplxcwqtveupxu` · us-west-1               |
-| Supabase org     | `AaronMullan's Org` · `woundhxeghvziqdyqnqo`                         |
-| GitHub           | `AaronMullan/mister-tour`, private                                   |
-| Design canvas    | (private design canvas, not published) |
-| Issue tracker    | None, deliberately. `docs/BACKLOG.md` is it.                         |
-| Vercel           | Not yet linked. CLI not installed (`npm i -g vercel`).               |
+|                  |                                                                                                                                           |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Supabase project | `mister-tour` · ref `thwzxmqplxcwqtveupxu` · us-west-1                                                                                    |
+| Supabase org     | `AaronMullan's Org` · `woundhxeghvziqdyqnqo`                                                                                              |
+| GitHub           | `AaronMullan/mister-tour`, private                                                                                                        |
+| Design canvas    | (private design canvas, not published)                                                                      |
+| Issue tracker    | None, deliberately. `docs/BACKLOG.md` is it.                                                                                              |
+| Vercel           | `aaronmullans-projects/mister-tour` · production `https://mistertour.app` · GitHub-connected, so `main` ships and every PR gets a preview |
+| Production email | Resend, sending as `noreply@mistertour.app` (M1d-03)                                                                                      |
 
 Migrations live in `supabase/migrations/` and are applied through the Supabase MCP tools.
 `supabase/seed.sql` holds the real tour and is applied on every `supabase db reset`.
@@ -116,6 +117,10 @@ sentences get skimmed along with the rest.
   even when the first run failed — so a check that runs it twice, or runs it after anything else
   ran it, proves nothing either way. To see a real answer: `rm -rf .next tsconfig.tsbuildinfo`, run
   it **once**, then `npm run typecheck` to put the tree back.
+- `next-env.d.ts` flips between importing `./.next/types/…` and `./.next/dev/types/…` depending on
+  whether `next build` or `next typegen` ran last, and it says "should not be edited" while doing
+  it. `tsconfig.json` includes both directories, so the line is cosmetic either way — revert the
+  flip rather than committing it into an unrelated diff.
 - `npm run format` before committing, or CI fails on formatting (printWidth 100).
 - PostgREST embeds are named after the **table**, not the column: `venue(name, city)` resolves and
   `venue:venue_id(...)` returns PGRST200, because M1a-09 made those foreign keys composite.
@@ -304,6 +309,33 @@ in somebody's inbox — the sign-in half is good for an hour, the invite for a w
   alone will not pick them up — `supabase stop && supabase start` will.
 - Production's email templates and redirect allow-list live in the Supabase dashboard, not in this
   repo (M1d-03). Getting the allow-list wrong fails soft and confusingly; that entry says how.
+
+## Deploying
+
+Production is Vercel, at `https://mistertour.app`, reading the Supabase project in the table above.
+Deploys go out through the Vercel CLI. The `.vercel/` directory is gitignored and holds the project
+link; `vercel link` also appends `.env*` to `.gitignore` if you let it, which re-ignores the
+committed `.env.example` — the existing rule already handles env files correctly, so drop that line.
+
+Three things here are not guessable from the files.
+
+- **Production credentials live in `.env.prod`, and the name is load-bearing.** Next.js loads
+  `.env`, `.env.local`, `.env.production` and `.env.production.local` automatically; it does not
+  load `.env.prod`. That is the point — the secret key bypasses RLS entirely, so it must never
+  arrive by default in a command someone ran for another reason. `npm run invite` is
+  `--env-file-if-exists=.env.local`, so pointing it at production is deliberate and explicit:
+  `node --env-file=.env.prod scripts/invite.mts <person-id> <email>`. The local and production
+  secret keys are both `sb_secret_` plus 41 characters, so they cannot be told apart by eye; if one
+  is in the wrong file the symptom is `401 Invalid API key` with a hint about another project.
+- **Custom SMTP is a prerequisite for a working deploy, not a production nicety.** Supabase will not
+  let you edit an email template until the project has SMTP configured, and the stock templates
+  break both auth flows rather than merely looking wrong. `supabase/config.toml` has the detail
+  beside the two template declarations.
+- **The Supabase redirect allow-list can be checked without sending anything.** `GET
+/auth/v1/verify?token=invalid&type=magiclink&redirect_to=<url>` answers with a `Location` that is
+  either the URL you asked for — meaning it is on the list — or the project's Site URL, meaning it
+  was silently substituted. That is the whole failure mode from M1c-01, made observable in one
+  curl, and it is how the production list was verified rather than by reading the dashboard back.
 
 ## The tour in the seed data
 

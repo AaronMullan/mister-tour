@@ -97,13 +97,37 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
  * as three — an id, `null` for signed out, and `undefined` when the check itself failed and the
  * cache must be left alone rather than emptied.
  *
- * **This is the second `getClaims()` on the request**, after the proxy's, and on a project still
- * issuing HS256 tokens that is a second round trip to the auth server per render rather than a
- * local verify. Accepted rather than hidden, because the two honest ways out are both worse from
- * here: parsing the session cookie by hand puts a copy of `@supabase/ssr`'s storage format in this
- * file, and threading the proxy's answer through on a response header means editing `src/proxy.ts`,
- * which this task does not own. Recorded against M1d-03, which sets the production signing keys
- * and can make both calls local in one setting.
+ * **This is the second `getClaims()` on the request**, after the proxy's, and M1d-03 measured what
+ * that costs rather than leaving the estimate here. In production: nothing.
+ *
+ * M1d-01 recorded this as a second round trip to the auth server per render, on the grounds that
+ * the project was still issuing HS256. That was wrong. A real access token from
+ * `https://mistertour.app`, decoded out of the session cookie, has a header of
+ * `{"alg":"ES256","kid":"81ed588b-…","typ":"JWT"}`, and that `kid` is the key the project's
+ * `/auth/v1/.well-known/jwks.json` publishes. `GoTrueClient.getClaims` only falls back to a network
+ * `getUser()` when `header.alg` starts with `HS`, or there is no `kid`, or WebCrypto is missing —
+ * none of which hold. So it verifies locally.
+ *
+ * The public key is shared rather than re-fetched per client: `GLOBAL_JWKS` in
+ * `@supabase/auth-js` is a module-level cache keyed by storage key, written for exactly the
+ * shared-memory case Vercel's Fluid Compute is, so the proxy's client and this one draw on the
+ * same entry. It is **not** fetched once and kept: `fetchJwk` re-requests
+ * `/.well-known/jwks.json` when the cached copy is older than `JWKS_TTL`, which is ten minutes,
+ * and whenever a token arrives with a `kid` the cached set does not contain — which is what
+ * happens on every request for a moment after a signing key is rotated.
+ *
+ * So the honest number is at most one key fetch per ten minutes per process, shared between both
+ * calls, against one `getUser()` per call per render if this were HS256. Not zero; small, and
+ * paid by the pair rather than by this line.
+ *
+ * Deliberately left as it is, then. The two alternatives are both worse and neither buys much:
+ * parsing the session cookie by hand would put a copy of `@supabase/ssr`'s storage format in this
+ * file, and threading the proxy's answer through on a response header would couple a layout to the
+ * proxy to save half of an occasional key fetch.
+ *
+ * Not measured, and so not claimed: what the local stack signs with. It advertises an ES256 JWKS
+ * too, so dev and production most likely agree — but nobody has decoded a local token, and this
+ * comment is not the place to guess a second time.
  */
 async function viewerId(): Promise<string | null | undefined> {
   const supabase = await createServerSupabaseClient();

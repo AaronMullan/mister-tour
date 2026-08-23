@@ -49,8 +49,12 @@ const WARMED_KEY = "/__mt__/warmed-at";
 const OFFLINE_PATH = "/offline";
 
 /**
- * Files precached so that a phone which has been offline since it was installed still has the
- * fallback page, a manifest and the icons a launcher may re-read.
+ * The fallback page, a manifest and the icons a launcher may re-read.
+ *
+ * "Precached" overstates it, and M1d-03's review caught the word doing so. These are fetched by
+ * `warm()` and by nothing else — `install` only calls `skipWaiting()` — so a worker that has
+ * activated without a successful crawl has none of them. A signed-out crawl is exactly the case
+ * that returns early, which is why `src/app/offline-cache.tsx` says so where it registers.
  *
  * `/offline` is precached here but is *not* served cache-first: it is a route like any other and
  * goes through `fromNetworkFirst`, so somebody who opens it with a connection gets today's copy.

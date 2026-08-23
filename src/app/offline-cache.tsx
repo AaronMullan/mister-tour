@@ -86,27 +86,38 @@ function useServiceWorker(viewer: string | null | undefined, pathname: string) {
     void (async () => {
       try {
         /*
-         * Not on the auth screens, and this is a real constraint rather than tidiness.
-         * `src/proxy.ts`'s matcher excludes `public/`'s file extensions and `.js` is not among
-         * them, so a signed-out request for `/sw.js` is answered with a 307 to the sign-in form —
-         * and a worker script that redirects is a hard registration failure. Registering only from
-         * a signed-in screen means the request always carries a session and always gets the script.
-         * The proper fix is one word in that matcher, and this task does not own that file; it is
-         * recorded against M1d-03 in docs/BACKLOG.md.
+         * Registered from every screen, auth screens included. Until M1d-03 this was guarded to
+         * signed-in pages only, because `src/proxy.ts`'s matcher did not exclude `.js` and a
+         * signed-out request for `/sw.js` came back as a 307 to the sign-in form — which is a hard
+         * registration failure rather than a retry. That is one word in the matcher now, and the
+         * guard went with it: leaving a workaround in place beside a comment describing a bug that
+         * is fixed is how the next reader learns to distrust the comments.
          *
-         * The messages below still go out from `/auth` pages, through whatever worker is already
-         * controlling them — which is what makes signing out purge the cache.
+         * Nothing here needs a session, but nothing here fills the cache either, and the review of
+         * M1d-03 was right to make that explicit. `warm()` fetches `/` first and returns before it
+         * stamps `WARMED_KEY` if that came back a redirect, which it does for a signed-out reader —
+         * and `install` only calls `skipWaiting()`, so there is no install-time precache to fall
+         * back on. A worker registered here therefore controls the origin with three empty caches
+         * until the next *full document load* on a signed-in page: the redirect out of the callback
+         * is a client-side navigation, so this effect does not re-run and no `warm` is posted.
+         *
+         * That window is not a regression — with no worker at all, a reader offline in it got the
+         * browser's own error page, and with an empty one they get it via `Response.error()`. It is
+         * not an improvement either, and `M1d-04` owns deciding whether `install` should precache
+         * the shell rather than leaving it to a crawl that a signed-out visit cannot run.
+         *
+         * Note what this does *not* do: send the `viewer` message from an auth screen. `public/sw.js`
+         * returns early for `/auth/*` before setting `servedFrom`, so on a first visit `ask()`
+         * resolves `null` and the `answer && !answer.cached` test below is false. The signed-out
+         * purge that reliably happens is the second effect further down, which asks the cookie on
+         * every change of page.
+         *
+         * `updateViaCache: "none"` so the browser revalidates the worker script itself instead of
+         * serving it from its own HTTP cache. Without it a fix to `sw.js` can sit unapplied for up
+         * to a day — and the thing left running in the meantime is the thing that decides what a
+         * reader with no signal sees.
          */
-        const onAuthScreen = window.location.pathname.startsWith("/auth");
-        if (!onAuthScreen) {
-          /*
-           * `updateViaCache: "none"` so the browser revalidates the worker script itself instead
-           * of serving it from its own HTTP cache. Without it a fix to `sw.js` can sit unapplied
-           * for up to a day — and the thing left running in the meantime is the thing that decides
-           * what a reader with no signal sees.
-           */
-          await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
-        }
+        await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
 
         const worker = await controller();
         if (!live || !worker) return;
