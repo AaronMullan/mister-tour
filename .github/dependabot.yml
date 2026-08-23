@@ -15,6 +15,36 @@ updates:
         patterns: ["@supabase/*"]
       dev:
         dependency-type: development
+    # Two majors are held, and the holds are narrow on purpose: each names the version measured to
+    # fail and lets everything below it through.
+    #
+    # `eslint` >= 10 — `eslint-plugin-react@7.37.5` calls `context.getFilename()`, removed in 10.
+    #   Its peer ceiling is `^9.7`, and 7.37.5 is still the latest published version, so there is no
+    #   fix to take yet. `typescript-eslint` is *not* part of this: it already peers `^10.0.0`.
+    # `typescript` >= 7 — `@typescript-eslint/parser` throws `does not support TS 7.0` above
+    #   `versionMajor >= 7`. It peers `>=4.8.4 <6.1.0`, so TypeScript **6** is supported and is
+    #   deliberately not held. If Dependabot offers 6.0.3, CI is what judges it.
+    #
+    # Both blockers reach us through `eslint-config-next`, which depends on them by **caret**
+    # (`^7.37.0`, `^8.46.0`) and does not pin them — so the unblock is a lockfile refresh in this
+    # repo, not a Next release. Nothing will announce that it arrived: Dependabot's version updates
+    # only touch direct dependencies and neither of these is one. That is why the re-test is a task
+    # with an owner (M1d-08) rather than a condition written here and waited on.
+    #
+    # These entries also suppress Dependabot *security* updates whose only fix is inside a held
+    # range. Accepted: both held ranges are lines we are not on, and 9.x and 5.x still receive
+    # their own advisories.
+    #
+    # `@types/node` is held to the major CI actually runs (`node-version: 24`), not the newest
+    # published. Types ahead of the runtime typecheck against APIs that are not there at run time.
+    # Raise this bound and the dependency together when CI's Node moves.
+    ignore:
+      - dependency-name: eslint
+        versions: [">=10"]
+      - dependency-name: typescript
+        versions: [">=7"]
+      - dependency-name: "@types/node"
+        versions: [">=25"]
 
   - package-ecosystem: github-actions
     directory: /

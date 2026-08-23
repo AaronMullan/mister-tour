@@ -1502,6 +1502,26 @@ underneath it.
       same stored value, which is a `META` change and touches ADR 0002's account-per-cache rule.
       Do not fix it by making `rememberViewer` purge on `undefined`: the comment there is right that
       wiping a tour because a JWKS lookup timed out empties the cache at the moment it is needed.
+- [ ] **M1d-08** Re-test the three dev-dependency holds in `.github/dependabot.yml`, and remove the
+      ones that have stopped being true. Filed by #30, which added them, because an `ignore` entry
+      is otherwise permanent and silent: Dependabot's version updates only touch **direct**
+      dependencies, and neither blocker is one — so nothing will ever open a PR to announce that
+      the fix landed. The Parked entry below has the measurement and the two attributions that were
+      wrong the first time.
+      Each hold has its own check, and they are independent:
+      `eslint >= 10` lifts when `eslint-plugin-react` publishes past `7.37.5` with a peer ceiling
+      above `^9.7` — `npm view eslint-plugin-react version peerDependencies` answers it, and
+      `eslint-config-next` carries it as a caret, so a lockfile refresh is the whole of the fix.
+      `typescript >= 7` lifts when `typescript-eslint` peers past `<6.1.0`; note TS **6** is already
+      allowed through, so Dependabot may offer 6.0.3 before any of this and CI judges that on its
+      own.
+      `@types/node >= 25` is not an upstream wait at all — it is pinned to the Node CI runs, so it
+      moves when `node-version` in `.github/workflows/ci.yml` moves, and the two must move together.
+      **Worth deciding while here, and deliberately not done by #30:** nothing in the repo states the
+      runtime version. There is no `engines` field and no `.nvmrc`, so `node-version: 24` in CI is
+      the only statement of it, and Vercel is choosing its own default independently. An `engines.node`
+      would make the claim executable and is what Vercel reads to pick a runtime — which is exactly
+      why #30 left it alone: it changes what production runs, and that is not a dependency bump.
 
 ---
 
@@ -1612,12 +1632,33 @@ structured passport/visa/medical fields, and local-first offline editing (ADR 00
 - **`eslint` 10 and `typescript` 7** — Dependabot's dev-dependency group, blocked upstream rather
   than by anything here, and recorded because the analysis otherwise dies with the PR when
   Dependabot supersedes it. They fail **independently**, so dropping one major does not rescue the
-  group: `eslint-config-next@16.3.1` depends on `typescript-eslint@^8`, which hard-throws on TS 7
-  (`does not support TS 7.0`), and it bundles `eslint-plugin-react`, which calls
-  `context.getFilename()` — removed in ESLint 10. Verified by pinning TS back to 5.9.3 while
-  keeping ESLint 10: still fails, elsewhere. `@types/node` ^26 is the only member safe alone.
-  Unblocking it needs a Next release, not a change in this repo. Prettier **is** in the group — it is
+  group: `@typescript-eslint/parser` throws `does not support TS 7.0` above `versionMajor >= 7`,
+  and `eslint-plugin-react@7.37.5` calls `context.getFilename()` — removed in ESLint 10. Verified by
+  pinning TS back to 5.9.3 while keeping ESLint 10: still fails, elsewhere. `@types/node` is the
+  only member safe alone.
+  **Two attributions in the first version of this entry were wrong, and #30's review caught both.**
+  `typescript-eslint` is not part of the ESLint 10 failure at all — it peers
+  `^8.57.0 || ^9.0.0 || ^10.0.0`, and `eslint-plugin-react` is the whole of that half. And
+  `eslint-config-next@16.3.1` does not **pin** either plugin, it carries them as carets (`^7.37.0`,
+  `^8.46.0`) — so **"unblocking it needs a Next release, not a change in this repo" was false.** A
+  lockfile refresh here takes the fix the moment one exists. None does today: 7.37.5 is still the
+  latest published `eslint-plugin-react` and its peer ceiling is still `^9.7`.
+  **TypeScript 6 is not blocked, and deliberately so.** `typescript-eslint` peers
+  `>=4.8.4 <6.1.0`, so 6.0.3 is supported where 7 is not — only 7 was ever measured to fail. The
+  hold is written `versions: [">=7"]` rather than as a blanket major ignore for that reason, and if
+  Dependabot offers 6.0.3 then CI is what judges it.
+  Prettier **is** in the group — it is
   `dependency-type: development` with no exclusions — and is absent from #6 only because it and
   `prettier-plugin-tailwindcss` are already at their latest versions, so that PR carries no
   reformat. Prettier 4 will arrive through this group, so the reassurance is about #6 and not
   about the group.
+  **Acted on rather than left standing as a weekly red PR** (#30). Both failures were reproduced
+  before being believed. `@types/node` was taken on its own at **^24** — not the ^26 Dependabot
+  proposed, because CI pins `node-version: 24` and types ahead of the runtime typecheck against
+  APIs that are not there at run time — and is green across format, lint, a cold single-run
+  typecheck and a production build. All three now carry narrow `ignore` entries in
+  `.github/dependabot.yml`, each naming the version measured to fail rather than "major"; that file
+  carries the reasoning. **#6 was closed by hand rather than merged**, before #30 merged and not by
+  it: a closing keyword closes issues, not pull requests. **M1d-08 owns re-testing the holds** —
+  without it the holds are permanent and silent, because Dependabot's version updates only touch
+  direct dependencies and neither blocker is one.
