@@ -1541,7 +1541,7 @@ underneath it.
       9.x were still served. The date is the discriminating evidence; the deprecation string is not.
       The hold is still not what causes it (ESLint 10 cannot run here at all) and `eslint` never
       reaches production, so the exposure is CI and dev machines — but if an advisory lands this
-      stops being a wait and has to be forced. `typescript@5.9.3` carries no such notice.
+      stops being a wait and has to be forced. TypeScript carries no such notice on the version in use.
       And **the retraction of "Vercel is choosing its own default" was itself unchecked**, which is
       the same error one paragraph apart. `vercel project inspect` reports `Node.js Version 24.x`,
       and the first draft called that "explicitly set" — but the command prints the _effective_
@@ -1577,6 +1577,30 @@ underneath it.
       the runtime production ran. `"24.x"` is the spelling that makes both resolve identically, and
       today they provably do: CI logs `Resolved package.json as 24.x` and runs 24.19.0, and Vercel
       deploys the latest 24.x from the same field.
+      **TypeScript 6 arrived through this hold and brought a compiler default with it (#31).**
+      `versions: [">=7"]` let 6.0.3 through, CI passed it, and it is in. The narrow hold earned its
+      keep here: a blanket major ignore — which is what the first draft wrote — would have blocked a
+      working upgrade without ever measuring it.
+      **TS 6 stopped auto-enumerating `@types/*`.** Measured with the same probe under both
+      compilers, no `types` field set: 5.9.3 resolves `process` and `Buffer`, 6.0.3 answers
+      `TS2591: Cannot find name 'process'`. The repo still typechecked anyway, which is the part
+      worth knowing — Node globals were arriving through a
+      `/// <reference types="node" preserve="true" />` inside `next/dist/types.d.ts`, reached via the
+      `next-env.d.ts` that Next regenerates and that says it should not be edited. So the two `.mts`
+      scripts under `scripts/` were typechecking on an implementation detail of a dependency, and any
+      Next minor that moved that line would have failed `npm run typecheck` on files the offending PR
+      had not touched. `tsconfig.json` now sets `"types": ["node"]` and the dependency is explicit.
+      **A window nothing covers, recorded rather than closed.** `typescript` is `^6`, which spans up
+      to 7.0.0, while `typescript-eslint@8.67.0` peers `<6.1.0` — so a 6.1.x would be allowed by the
+      hold and unsupported by the linter. It is empty today and stays empty: stable 6.x is 6.0.2 and
+      6.0.3 and there is no 6.1. Deliberately not closed by tightening the hold to `>=6.1`, because
+      the hold's rule is to name the version **measured** to fail, and 7 is the only one that was —
+      6.1 does not exist to test. If it ever ships, this is the note that says to test it first.
+      **And TypeScript has now left automated maintenance entirely.** 6.0.3 is the newest version the
+      hold permits, `latest` is 7.0.2, and 7 is held — so Dependabot cannot open another `typescript`
+      PR at all. That is precisely the silence this task exists to break, arriving by a route the
+      three checks above do not cover: they ask whether a hold can lift, not whether anything is
+      still watching. Add it to the run.
 
 ---
 
@@ -1701,7 +1725,7 @@ structured passport/visa/medical fields, and local-first offline editing (ADR 00
   **TypeScript 6 is not blocked, and deliberately so.** `typescript-eslint` peers
   `>=4.8.4 <6.1.0`, so 6.0.3 is supported where 7 is not — only 7 was ever measured to fail. The
   hold is written `versions: [">=7"]` rather than as a blanket major ignore for that reason, and if
-  Dependabot offers 6.0.3 then CI is what judges it.
+  Dependabot offers 6.0.3 then CI is what judges it. It did, and CI passed it (#31).
   Prettier **is** in the group — it is
   `dependency-type: development` with no exclusions — and is absent from #6 only because it and
   `prettier-plugin-tailwindcss` are already at their latest versions, so that PR carries no

@@ -23,7 +23,11 @@ updates:
     #   fix to take yet. `typescript-eslint` is *not* part of this: it already peers `^10.0.0`.
     # `typescript` >= 7 — `@typescript-eslint/parser` throws `does not support TS 7.0` above
     #   `versionMajor >= 7`. It peers `>=4.8.4 <6.1.0`, so TypeScript **6** is supported and is
-    #   deliberately not held. If Dependabot offers 6.0.3, CI is what judges it.
+    #   deliberately not held. Dependabot duly offered 6.0.3 and CI passed it (#31), which is the
+    #   narrow hold earning its keep — a blanket major ignore would have blocked a working upgrade
+    #   unmeasured. Note what that leaves: 6.0.3 is the last stable 6.x (there is no 6.1), `latest`
+    #   is 7.0.2, and 7 is held — so **Dependabot cannot propose another `typescript` at all** until
+    #   the hold lifts. TypeScript has left automated maintenance; M1d-08 is where it is watched.
     #
     # Both blockers reach us through `eslint-config-next`, which depends on them by **caret**
     # (`^7.37.0`, `^8.46.0`) and does not pin them — so the unblock is a lockfile refresh in this
@@ -42,7 +46,7 @@ updates:
     # Accepted anyway, on two grounds that survive it: the hold is not the cause — ESLint 10 cannot
     # run here at all — and `eslint` is a devDependency that never reaches production, so the
     # exposure is CI and dev machines. If an advisory lands this stops being a wait and has to be
-    # forced. `typescript@5.9.3` carries no deprecation notice.
+    # forced. TypeScript carries no such notice on the version in use.
     #
     # `@types/node` is held to the major the app actually runs, not the newest published: types
     # ahead of the runtime typecheck against APIs that are not there at run time. That major is
