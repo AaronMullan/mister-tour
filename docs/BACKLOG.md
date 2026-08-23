@@ -1507,7 +1507,7 @@ underneath it.
       is otherwise permanent and silent: Dependabot's version updates only touch **direct**
       dependencies, and neither blocker is one — so nothing will ever open a PR to announce that
       the fix landed. The Parked entry below has the measurement and the two attributions that were
-      wrong the first time.
+      wrong the first time. **Stays open**: it is a standing re-test, not a thing that completes.
       Each hold has its own check, and they are independent:
       `eslint >= 10` lifts when `eslint-plugin-react` publishes past `7.37.5` with a peer ceiling
       above `^9.7` — `npm view eslint-plugin-react version peerDependencies` answers it, and
@@ -1515,13 +1515,68 @@ underneath it.
       `typescript >= 7` lifts when `typescript-eslint` peers past `<6.1.0`; note TS **6** is already
       allowed through, so Dependabot may offer 6.0.3 before any of this and CI judges that on its
       own.
-      `@types/node >= 25` is not an upstream wait at all — it is pinned to the Node CI runs, so it
-      moves when `node-version` in `.github/workflows/ci.yml` moves, and the two must move together.
-      **Worth deciding while here, and deliberately not done by #30:** nothing in the repo states the
-      runtime version. There is no `engines` field and no `.nvmrc`, so `node-version: 24` in CI is
-      the only statement of it, and Vercel is choosing its own default independently. An `engines.node`
-      would make the claim executable and is what Vercel reads to pick a runtime — which is exactly
-      why #30 left it alone: it changes what production runs, and that is not a dependency bump.
+      `@types/node >= 25` is not an upstream wait at all — it is pinned to the major the app runs,
+      which is `engines.node` in package.json, so it moves when that moves and the two go together.
+      **Run 2026-08-23, the same day it was filed, so it proves little about the holds and a lot
+      about what a run turns up.** None of the three lifted: `eslint-plugin-react` still 7.37.5 at
+      `^9.7`, `typescript-eslint` still 8.67.0 at `<6.1.0`, the declared Node still 24.
+      `eslint-config-next@16.3.2` shipped while the run was going and changed nothing but its own
+      `@next/eslint-plugin-next`. **That is not evidence for anything, and the first draft of this
+      paragraph claimed it was** — "the first evidence for the corrected mechanism rather than the
+      retracted one". It cannot be: `eslint-plugin-react` has published nothing past 7.37.5, so
+      there was no upstream fix for _any_ mechanism to deliver, and an observation both explanations
+      predict equally discriminates between them not at all. Recorded because writing it felt like
+      confirming the correction, which is the tell.
+      **Two things the run found that the three checks were not looking for.**
+      **ESLint v9 is end-of-life, and the date is the fact worth keeping.** The whole line went EOL
+      **2026-08-06** — seventeen days before this run — with 9.39.5 on 2026-07-10 as its last
+      release (eslint.org/version-support). Until that date 9.x sat in the maintenance tier, which
+      explicitly covers "critical bug fixes, including security issues". So the
+      "9.x still receives its own advisories" clause written into `dependabot.yml` an hour earlier
+      was true until three weeks ago and false when written. Corrected there.
+      **Do not re-derive this from npm**, which is what the first draft did and got half-right for
+      the wrong reason: it read `9.39.5 is deprecated` as though something had happened to that
+      version, when every 9.x carries the identical string, and `dist-tags` still reports
+      `maintenance: 9.39.5` with three 9.x releases shipped _after_ 10.0.0. npm alone reads as if
+      9.x were still served. The date is the discriminating evidence; the deprecation string is not.
+      The hold is still not what causes it (ESLint 10 cannot run here at all) and `eslint` never
+      reaches production, so the exposure is CI and dev machines — but if an advisory lands this
+      stops being a wait and has to be forced. `typescript@5.9.3` carries no such notice.
+      And **the retraction of "Vercel is choosing its own default" was itself unchecked**, which is
+      the same error one paragraph apart. `vercel project inspect` reports `Node.js Version 24.x`,
+      and the first draft called that "explicitly set" — but the command prints the _effective_
+      version and says nothing about provenance, and 24.x is Vercel's current default for a new
+      project. This project was created 2026-08-21. So the sentence being retracted was probably
+      right, and only `engines.node` makes the question moot. What is true either way: CI, Vercel
+      and `@types/node` already agreed on 24, and the repo declared it nowhere.
+      **Decided and done, having been left open by #30:** `engines.node` is `"24.x"`, and it is now
+      the only place a Node version is written. CI does not pin one — both jobs that need Node use
+      `node-version-file: package.json`, which resolves `engines.node` — and Vercel reads the same
+      field, overriding its dashboard setting. An earlier draft kept `node-version: 24` in CI and
+      added a step asserting the two agreed; the review pointed out that a single source makes the
+      drift unrepresentable instead of catching it one job later, and that the assertion had missed
+      the `audit` job anyway. Deleted in favour of the simpler thing.
+      **One cost, measured.** A local Node that is not 24 gets `npm warn EBADENGINE` on every
+      install — a warning, the install succeeds, measured against Node 25.5.0. `engine-strict` is
+      deliberately **not** set, which would turn that into a failed install on a working dev machine.
+      **A second cost was written here and then withdrawn, and the withdrawal is the point.** The
+      review observed that `engines.node` overrides the dashboard and therefore overrides whatever
+      Vercel does to a project when it retires a major, and this entry wrote that up as "the build
+      fails outright". That was taken on trust and is not supported: Vercel's Node version page
+      describes no such failure, and the platform demonstrably keeps serving majors long past their
+      upstream end — it still offers `20.x` today, four months after Node 20 went EOL on
+      2026-04-30. Node 24 is supported upstream until **2028-04-30**. So the deadline is real,
+      distant and soft, and `M1d-08` is the standing re-test that meets it. Recorded rather than
+      deleted because it was written into a paragraph about being careful, on the same day as three
+      other unchecked claims.
+      **Why a pin rather than a range, which would sidestep the deadline entirely.** Vercel resolves
+      any range to the newest major it offers — its own table maps `>=20.0.0` to "latest 24.x" — so
+      `">=24"` would move production forward on its own. `setup-node` resolves the same string
+      against every published Node, so CI would take 25 or 26 while Vercel stayed on its newest
+      offered major. One declaration, two different answers, and the runtime CI tested would not be
+      the runtime production ran. `"24.x"` is the spelling that makes both resolve identically, and
+      today they provably do: CI logs `Resolved package.json as 24.x` and runs 24.19.0, and Vercel
+      deploys the latest 24.x from the same field.
 
 ---
 
@@ -1654,8 +1709,9 @@ structured passport/visa/medical fields, and local-first offline editing (ADR 00
   about the group.
   **Acted on rather than left standing as a weekly red PR** (#30). Both failures were reproduced
   before being believed. `@types/node` was taken on its own at **^24** — not the ^26 Dependabot
-  proposed, because CI pins `node-version: 24` and types ahead of the runtime typecheck against
-  APIs that are not there at run time — and is green across format, lint, a cold single-run
+  proposed, because the app runs Node 24 and types ahead of the runtime typecheck against APIs
+  that are not there at run time (M1d-08 later made `engines.node` the one place that says so, so
+  CI no longer pins a version of its own) — and is green across format, lint, a cold single-run
   typecheck and a production build. All three now carry narrow `ignore` entries in
   `.github/dependabot.yml`, each naming the version measured to fail rather than "major"; that file
   carries the reasoning. **#6 was closed by hand rather than merged**, before #30 merged and not by

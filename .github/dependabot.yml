@@ -32,12 +32,22 @@ updates:
     # with an owner (M1d-08) rather than a condition written here and waited on.
     #
     # These entries also suppress Dependabot *security* updates whose only fix is inside a held
-    # range. Accepted: both held ranges are lines we are not on, and 9.x and 5.x still receive
-    # their own advisories.
+    # range, and for `eslint` that is not the mild trade it looks like. **The whole v9 line reached
+    # EOL on 2026-08-06** (eslint.org/version-support; last release 9.39.5 on 2026-07-10). Until
+    # that date 9.x was in the maintenance tier, which explicitly covers "critical bug fixes,
+    # including security issues" — so this genuinely changed, and recently. An ESLint advisory is
+    # now fixed only in 10.x, which is exactly what is held. Read it from the date, not from npm:
+    # every 9.x version carries the same `This version is no longer supported` string, and
+    # `dist-tags` still says `maintenance: 9.39.5`, so npm alone reads as if 9.x were still served.
+    # Accepted anyway, on two grounds that survive it: the hold is not the cause — ESLint 10 cannot
+    # run here at all — and `eslint` is a devDependency that never reaches production, so the
+    # exposure is CI and dev machines. If an advisory lands this stops being a wait and has to be
+    # forced. `typescript@5.9.3` carries no deprecation notice.
     #
-    # `@types/node` is held to the major CI actually runs (`node-version: 24`), not the newest
-    # published. Types ahead of the runtime typecheck against APIs that are not there at run time.
-    # Raise this bound and the dependency together when CI's Node moves.
+    # `@types/node` is held to the major the app actually runs, not the newest published: types
+    # ahead of the runtime typecheck against APIs that are not there at run time. That major is
+    # `engines.node` in package.json, which is the single declaration CI and Vercel both resolve —
+    # so this bound and `engines.node` move together, and nothing here reads a CI file any more.
     ignore:
       - dependency-name: eslint
         versions: [">=10"]

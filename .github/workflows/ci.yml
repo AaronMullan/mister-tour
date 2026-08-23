@@ -17,9 +17,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The Node version is `engines.node` in package.json and is not written here as well.
+      # `node-version-file` reads it (setup-node looks for `volta.node`, then `devEngines.runtime`,
+      # then `engines.node`; this repo has only the third), so the runner cannot disagree with what
+      # the repo declares — where two pinned numbers could, and an earlier draft of this shipped a
+      # step to catch them drifting apart. Making the drift unrepresentable beats catching it.
+      # Vercel reads `engines.node` too, so CI and production resolve the same declaration.
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version-file: package.json
           cache: npm
 
       - run: npm ci
@@ -113,9 +119,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Same single source as the App job above, for the same reason.
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version-file: package.json
           cache: npm
 
       - run: npm ci
