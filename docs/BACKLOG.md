@@ -1279,13 +1279,17 @@ underneath it.
       it worth revisiting is a reader who has Days cached and no shell — not this window.
       **What that window actually needs is a different change, and it is deferred rather than made
       here.** `warm` is never posted after a sign-in. The register effect's deps are `[viewer]`,
-      `OfflineCache` renders in the root layout (`src/app/layout.tsx:75`), and the callback's
+      `OfflineCache` renders in the root layout (`src/app/layout.tsx:81`), and the callback's
       redirect is a client-side navigation through that shared layout — so `viewer` never changes,
       the effect does not re-run, and the second effect returns early now that a session cookie is
       present. A reader who signs in on their phone at the venue therefore holds three empty caches
       until the next full document load. `src/app/offline-cache.tsx` already says this and the code
       reads consistently with it, but **this was not driven in a browser** and is stated as a
       reading, not a measurement. **M1d-06** below owns it.
+      **And driven in a browser it is false** — `warm` _is_ posted after a sign-in, because a Server
+      Function's `redirect()` re-renders from the root and `viewer` does change. This paragraph is
+      left as written, caveat included, because the caveat was the right one and it is what got the
+      measurement made. M1d-06 has the numbers and says what was actually broken.
 - [x] **M1d-05** The phone-usability set M1d-04's walk turned up. Four items, measured, with the
       numbers and the reproduction in the M1d-04 entry above rather than repeated here.
       **Three shipped, one closed won't-fix.** Findings 6, 4 and 2 are fixed; finding 3 is declined,
@@ -1419,40 +1423,85 @@ underneath it.
       teaching `/offline` to go back — is now reachable only through the small hydration window
       above, or by opening an uncached URL directly, where there is often no history to go back to.
       Not worth a control that sometimes does nothing.
-- [ ] **M1d-06** The read cache is never warmed after a sign-in, so a phone that has just been
-      invited holds an empty cache until the app is next opened cold. Found while M1d-04 was
-      answering the `install`-should-precache question, and it is what that question was really
-      circling: the empty-cache window is real, but closing it from `install` is impossible
-      (`/offline` is behind the proxy gate signed out — the numbers are in M1d-04 above).
-      The mechanism, **read from the code and not yet driven in a browser** — verify before fixing.
-      `OfflineCache` renders in the root layout (`src/app/layout.tsx:75`) and its register effect
-      keys on `[viewer]`. The callback finishes with a Server Action `redirect("/")`, which is a
-      client-side navigation through that shared root layout, so `viewer` is never recomputed, the
-      effect never re-runs, and no `warm` is posted. The second effect does run on every pathname
-      change, but returns early the moment `hasSessionCookie()` is true — it exists to catch the
-      _sign-out_ direction.
-      **Two things do still end the window, and the first draft of this entry named only one.** The
-      next full document load, and **any `online` event** — the `rewarm` listener attached during
-      that first effect is still live for exactly the reason above (the effect never re-runs, so it
-      is never cleaned up) and posts `warm` with no signed-in guard. So: sign in at the venue, lose
-      signal, get it back, and the cache fills with no full load anywhere. On tour that fires in a
-      car park, which is most of this population. The gap is real but narrower than "nothing tells
-      the worker to crawl", and anyone verifying would have hit this in five minutes.
-      The cheap fix is the mirror of the sign-out effect: when a session cookie appears where there
-      was none, post `warm`. Note it must not also post `viewer` on that path — only a page that
-      came off the network may say who is signed in, and `offline-cache.tsx` explains why at length.
-      **And expect the first crawl to be thrown away, which is not obvious and is not a bug in the
-      fix.** On the callback page the second effect posts `viewer: null`, so `VIEWER_KEY` is `""`.
-      Warm after sign-in and the tour lands in `PAGES` while that key still says `""`. On the next
-      full document load, online, the first effect posts the real id, and `rememberViewer` sees
-      `"" !== <id>` and deletes `PAGES` and `WARMED_KEY` wholesale — everything just fetched, gone
-      and re-crawled. Nothing leaks and the offline window is still covered in between, so this is a
-      wasted crawl rather than a defect; whoever implements the fix should decide deliberately
-      whether to also correct the stored viewer at that point rather than discover this afterwards.
-      Worth confirming while there: `warm()` fetches `/` and the Days **before** `PRECACHE_PATHS`
-      and the static assets, so a crawl that dies part-way can leave Day Sheets cached with no
-      stylesheet. That ordering is deliberate for the Days-first reason, but nobody has asked what a
-      cached page with no CSS looks like at a load-in.
+- [x] **M1d-06** The read cache after a sign-in. **The premise was wrong, and the real defect was
+      one line to its left.**
+      This was filed as "`warm` is never posted after a sign-in, so a just-invited phone holds an
+      empty cache until the app is next opened cold", read from the code and flagged twice — here
+      and in M1d-04 — as not having been driven in a browser. Driven in a browser it is false. A
+      Server Function's `redirect()` re-renders from the root, so `viewer` goes from `null` to the
+      account id, the register effect's `[viewer]` dependency changes, the effect runs again and
+      posts `warm`; the tour is in the cache about a second after the button. Measured three times
+      against `npm run build && npx next start` on Next 16.3.1, entering the way an invited phone
+      does — straight to the emailed link as the first visit to that origin — once with a real
+      `npm run invite` link and twice with a magic link. That the shared root layout is _not_ reused
+      across an action redirect is the one sentence three milestones of comments had backwards.
+      **What was actually broken: the cache filled under the signed-out key.** `viewer` was posted
+      only when `ask()` said this page came off the network, and on this path it says nothing at all
+      — `/auth/*` returns before `respondWith`, so the callback never sets `servedFrom`, and the
+      redirect out of it is client-side, so nothing else sets it either. `ask()` answers `null`, the
+      guard is false, and `warm` then files nine pages of one reader's tour beside a `VIEWER_KEY`
+      still reading `""`.
+      **Two costs, and this entry had predicted only the cheaper one.** The crawl is discarded on the
+      next document load — 9 of 9 pages refetched, measured by comparing `x-mt-cached-at` across the
+      reload. And the one nobody had named: **a sign-out in between purges nothing.**
+      `rememberViewer(null)` computes `""`, compares it against the stored `""`, finds them equal and
+      keeps its hands off — so a signed-out reader's day sheets, staff-only Accommodation and Travel
+      included, stay on the phone. That is the exact failure the second effect in
+      `offline-cache.tsx` exists to prevent, defeated by a stale key rather than by a missing call.
+      Nine pages survived a sign-out before the fix; none after.
+      **The fix is one condition, and the invariant under it is the part worth keeping.** A change in
+      `viewer` inside one document can only come from a live server render: cached HTML is the
+      _first_ render of a document and never a later one, and a client-side navigation fetches its
+      RSC payload over the network, falling back to a full load — a new document — when that fails.
+      So a re-run is precisely the case where `servedFrom` is stale and the prop is not, and the
+      effect may speak. It posts `viewer` before `warm`, and the worker serialises them, so the purge
+      lands on an empty cache and the crawl that follows is kept. After the fix 8 of 9 pages survive
+      a reload, the ninth being `/` itself, which the reload genuinely refetched.
+      **Declined: the "post `warm` when a session cookie appears" effect this entry proposed.** It is
+      a second mechanism for something that already happens, and it would race the register effect's
+      own `warm` — arriving first it would file the crawl under `""` again, which is the bug.
+      **Also corrected, from the same measurement: the sign-out comment.** The register effect
+      re-runs on `signOut`'s redirect too, and arrives silenced for the same reason
+      (`/auth/sign-in` sets no `servedFrom`), so the second effect had been doing the purging alone.
+      Its comment was wrong about the mechanism and right about the conclusion. Both speak now, which
+      `rememberViewer` takes as one purge and one no-op. The second effect stays: it asks the cookie
+      on every change of page, so it still catches a session that ended with no render to say so —
+      expired, cleared in another tab, revoked.
+      **Still not asked, and still worth asking:** `warm()` fetches `/` and the Days **before**
+      `PRECACHE_PATHS` and the static assets, so a crawl that dies part-way can leave Day Sheets
+      cached with no stylesheet. That ordering is deliberate for the Days-first reason, but nobody
+      has looked at what a cached page with no CSS is at a load-in.
+      **Two things that made this measurable, for whoever drives the next one.** Cookies ignore the
+      port, so `127.0.0.1:3187` and `localhost:3187` share a session with whatever is signed in on
+      `:3000` — `t1.localhost`, `t2.localhost` and so on each get a fresh jar, are still secure
+      contexts so the worker registers, and let you take a signed-out run without touching a
+      colleague's dev session. And `POST /auth/v1/admin/generate_link` with the secret key returns a
+      `token_hash` without sending mail, so it does not spend the two-per-hour email rate limit in
+      `supabase/config.toml`.
+      **One review finding rejected, and it turned up a real one on the way.** The review read
+      `rememberViewer`'s `previous !== null` guard as the same hole one step earlier — pages written
+      before any `viewer` message was ever stored surviving a sign-out. Chased, that state is not
+      reachable: the second effect posts `viewer: null` from the signed-out screen the reader
+      arrives on, which stores `""`, so `previous` is never `null` by the time anything can fill
+      `PAGES`. What _is_ reachable is one column over, and is **M1d-07** below.
+- [ ] **M1d-07** `warm` crawls whether or not the worker was told who is reading, and the two can
+      disagree. `viewerId()` in `src/app/layout.tsx` returns `undefined` when `getClaims` errors, and
+      `undefined` is the worker's word for "leave it alone" — `rememberViewer` returns before writing
+      anything. The register effect posts `warm` regardless. So a `getClaims` blip on the render that
+      follows a sign-in fills `PAGES` with a live session's Day Sheets while `VIEWER_KEY` still reads
+      `""`, and a sign-out before the next document load then purges nothing, because `""` compares
+      equal to `""`. That is M1d-06's failure reached through a different door, and M1d-06's fix does
+      not close it: the door is `undefined`, not the guard it changed.
+      Found by the review of M1d-06 (which proposed a different, unreachable route to the same
+      place — that entry says why) and **not driven in a browser**, because inducing a `getClaims`
+      failure at exactly that render needs the auth server interfered with. Verify before fixing;
+      this file has now been wrong twice about what this effect does.
+      The shape of a fix is a decision rather than a line. Either `warm` does not run when the reader
+      could not be identified — which costs a refresh to a transient blip, on the population whose
+      connection is worst — or the worker stops treating "nobody told me" and "signed out" as the
+      same stored value, which is a `META` change and touches ADR 0002's account-per-cache rule.
+      Do not fix it by making `rememberViewer` purge on `undefined`: the comment there is right that
+      wiping a tour because a JWKS lookup timed out empties the cache at the moment it is needed.
 
 ---
 

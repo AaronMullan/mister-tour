@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 /**
  * The app's half of the read cache (M1d-01): it registers `public/sw.js`, tells it who is reading,
@@ -178,7 +178,17 @@ function useRecovered() {
 function useServiceWorker(viewer: string | null | undefined, pathname: string) {
   const [served, setServed] = useState<Served>(null);
 
-  /* Register once, and ask what this page was served from. */
+  /**
+   * Whether the effect below has already run in this document.
+   *
+   * Not a guard against running twice — it is allowed to, and M1d-06 turned on the fact that it
+   * does. It is how the run can tell a `viewer` that *arrived* with the document from one that
+   * *changed* underneath it, which are two different claims about who is signed in. The comment on
+   * the `viewer` message below says why that distinction is the whole of this.
+   */
+  const hasRunHere = useRef(false);
+
+  /* Register, ask what this page was served from, and say who is reading. Again if `viewer` moves. */
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
 
@@ -199,6 +209,13 @@ function useServiceWorker(viewer: string | null | undefined, pathname: string) {
     let live = true;
     let stopListening: (() => void) | null = null;
 
+    /*
+     * Read before anything awaits, so a second run cannot race the first into setting it: false on
+     * the run that came with the document, true on any run caused by `viewer` moving afterwards.
+     */
+    const viewerChangedHere = hasRunHere.current;
+    hasRunHere.current = true;
+
     void (async () => {
       try {
         /*
@@ -213,32 +230,39 @@ function useServiceWorker(viewer: string | null | undefined, pathname: string) {
          * M1d-03 was right to make that explicit. `warm()` fetches `/` first and returns before it
          * stamps `WARMED_KEY` if that came back a redirect, which it does for a signed-out reader —
          * and `install` only calls `skipWaiting()`, so there is no install-time precache to fall
-         * back on. A worker registered here therefore controls the origin with three empty caches,
-         * and the redirect out of the callback does not change that: it is a client-side navigation
-         * through the shared root layout, so `viewer` never changes, this effect never re-runs, and
-         * nothing posts a fresh `warm` on the way in.
+         * back on. A worker registered here therefore controls the origin with three empty caches.
          *
-         * **Two things end that window, and an earlier version of this comment named only one.**
-         * The next full document load on a signed-in page, yes — but also any `online` event, because
-         * the `rewarm` listener below is still attached from this same run and posts `warm`
-         * unconditionally. On tour that fires in a car park, which is exactly the population this
-         * paragraph is about. Do not shorten this back to "no `warm` is posted".
+         * **What ends that window is this effect running again, and M1d-06 measured that it does.**
+         * This comment asserted the opposite for three milestones: that the callback's
+         * `redirect("/")` is a client-side navigation through the shared root layout, so `viewer`
+         * never changes and the effect never re-runs. It *is* a client-side navigation and the
+         * layout *is* shared, and the conclusion was still wrong — a Server Function's `redirect()`
+         * re-renders from the root, so `viewer` goes from `null` to the account id, the dependency
+         * changes, and everything below runs again. Measured three times against
+         * `npm run build && next start`, entering the way an invited phone does: straight to the
+         * emailed link as the first visit to the origin. The tour is in the cache about a second
+         * after the button. So do not shorten this back to "no `warm` is posted after a sign-in" —
+         * what was actually broken is the `viewer` message further down, not this one.
          *
-         * That window is not a regression — with no worker at all, a reader offline in it got the
-         * browser's own error page, and with an empty one they get it via `Response.error()`.
+         * Two other things also end it, and one of them is why the window was never total: any
+         * `online` event, because the `rewarm` listener below is still attached and posts `warm`
+         * unconditionally, and the next full document load. That window is not a regression either
+         * — with no worker at all a reader offline in it got the browser's own error page, and with
+         * an empty one they get it via `Response.error()`.
          *
          * **M1d-04 settled the question this used to defer: `install` should not precache the
          * shell.** Not on cost — because it cannot work. This route is inside `src/proxy.ts`'s gate,
          * so a signed-out install fetches a 307 to the sign-in form, follows it, and hands
          * `isStorable` a `redirected` response it correctly refuses; the precache stores nothing in
          * the one case that motivates it. Signed in it duplicates what `warm()` does moments later.
-         * The residual gap — filling the cache promptly after a sign-in — is **M1d-06**.
          *
-         * Note what this does *not* do: send the `viewer` message from an auth screen. `public/sw.js`
-         * returns early for `/auth/*` before setting `servedFrom`, so on a first visit `ask()`
-         * resolves `null` and the `answer && !answer.cached` test below is false. The signed-out
-         * purge that reliably happens is the second effect further down, which asks the cookie on
-         * every change of page.
+         * On a *first* run from an auth screen this stays quiet about who is reading, and only
+         * then: `public/sw.js` returns early for `/auth/*` before setting `servedFrom`, so `ask()`
+         * resolves `null` and the `answer && !answer.cached` half of the test below is false. On a
+         * re-run it speaks — `/auth/sign-in` is where `signOut` lands, and `viewer` moving to `null`
+         * there is a live render saying so. This paragraph said "never from an auth screen" until
+         * the review of M1d-06 caught it still saying it one screen below the line that had just
+         * stopped making it true. Do not put that sentence back.
          *
          * `updateViaCache: "none"` so the browser revalidates the worker script itself instead of
          * serving it from its own HTTP cache. Without it a fix to `sw.js` can sit unapplied for up
@@ -252,7 +276,21 @@ function useServiceWorker(viewer: string | null | undefined, pathname: string) {
 
         const answer = await ask(worker);
         if (!live) return;
-        setServed(answer);
+
+        /*
+         * Adopted only on the run that describes this document. `servedFrom` is set by a navigation
+         * the worker handled, and a re-run means there has not been a new one — so on a re-run this
+         * answer is about a document state that has since moved on, which is exactly the staleness
+         * the `viewer` message below refuses to act on.
+         *
+         * Nothing reachable turns on it today: every `viewer` change lands on `/` or `/auth/sign-in`
+         * through an action redirect, and a *cached* `servedFrom` for either implies a document
+         * loaded with no signal, which could not then have signed anybody in or out. It is guarded
+         * rather than left to that coincidence, because the comment below argues this answer is
+         * stale on a re-run and the line above it should not be quietly disagreeing — which is the
+         * failure this whole task was about.
+         */
+        if (!viewerChangedHere) setServed(answer);
 
         /*
          * Only a page that came off the network may say who is signed in. A page served from the
@@ -260,8 +298,40 @@ function useServiceWorker(viewer: string | null | undefined, pathname: string) {
          * somebody else's — and telling the worker that would not be a harmless no-op, it would
          * delete the current reader's whole tour on the way past. `undefined` is the worker's word
          * for "leave it alone", and "the worker did not answer" is treated the same way.
+         *
+         * **`viewerChangedHere` is the second way to know the answer is fresh, and M1d-06 is what
+         * happens without it.** `servedFrom` describes the last navigation the worker handled, and
+         * on a just-invited phone it never handled one: `/auth/*` returns before `respondWith`, so
+         * the callback sets nothing, and the redirect out of it is client-side, so nothing else
+         * does either. `ask()` answers `null`, the second test below is false, and the sign-in
+         * fills the page cache with `VIEWER_KEY` still saying `""`. Measured, and it cost two
+         * things. The whole crawl is thrown away on the next document load — 9 of 9 pages refetched,
+         * which is the wasted-work half the backlog predicted. And the half it did not: a sign-out
+         * in between purges **nothing**, because `rememberViewer` compares `""` against `""` and
+         * keeps its hands off — leaving a signed-out reader's day sheets, staff-only Accommodation
+         * and Travel included, on a phone that is about to be handed over. That is the exact failure
+         * the effect below exists to prevent, defeated by a stale key rather than by a missing call.
+         *
+         * Why a re-run is enough on its own: a change in `viewer` inside one document can only come
+         * from a live server render. Cached HTML is the *first* render of a document and never a
+         * later one, and a client-side navigation fetches its RSC payload over the network — when
+         * that fetch fails the router falls back to a full load, which is a new document.
+         *
+         * **Back and Forward across the sign-in were the case worth driving rather than asserting**,
+         * and the review of M1d-06 was right to ask. The action redirect is a `push` — `history`
+         * grows by one — so the pre-sign-in entry is still there, and restoring it from the router's
+         * own client cache would post `viewer: null` under a live session and undo all of this.
+         * Driven against a production build, it does not: Back re-renders the callback live, session
+         * and all, so `viewer` never goes backwards and this effect does not run in either
+         * direction. `VIEWER_KEY` and all nine pages survived a Back and a Forward untouched.
+         *
+         * So a re-run is precisely the case where `servedFrom` is stale and the prop is not.
+         *
+         * The order of these two messages is load-bearing. The worker serialises them, so `viewer`
+         * lands first, the purge it triggers finds an empty cache, and the crawl `warm` starts is
+         * kept. Posted the other way round the crawl is deleted the moment it finishes.
          */
-        if (answer && !answer.cached) {
+        if (viewerChangedHere || (answer && !answer.cached)) {
           worker.postMessage({ type: "viewer", viewer });
         }
 
@@ -287,20 +357,27 @@ function useServiceWorker(viewer: string | null | undefined, pathname: string) {
   }, [viewer]);
 
   /*
-   * Signing out, which the effect above cannot catch.
+   * Signing out, asked of the cookie rather than of a render.
    *
-   * `signOut` is a Server Action ending in `redirect("/auth/sign-in")`, and that is a client-side
-   * navigation: the root layout is a shared segment above both screens, so it is reused rather
-   * than re-rendered and `viewer` stays at whatever it was when the document loaded. Nothing
-   * remounts, the effect above never runs again, and the worker is never told the session ended —
-   * leaving one reader's day sheets, staff-only Accommodation and Travel included, on a phone that
-   * is about to be handed to somebody else.
+   * "Which the effect above cannot catch" is what this heading said until M1d-06, on the reasoning that
+   * `signOut`'s `redirect("/auth/sign-in")` is a client-side navigation through a shared root
+   * layout, so `viewer` never moves and the effect never re-runs. Measured, it does re-run — but it
+   * arrived silenced, because `/auth/sign-in` is a route the worker returns early for, so
+   * `servedFrom` is `null` and its test refused to speak. The conclusion was right and the
+   * mechanism was not; this effect was doing the purging on its own. Since that task the effect
+   * above speaks on a re-run too, so a sign-out is now told to the worker twice, which
+   * `rememberViewer` handles as one purge and one no-op.
    *
-   * So the question is asked again on every change of page, and asked of the cookie rather than of
-   * the markup: the session cookie is on the device now, while the markup is a description of who
-   * was signed in when the page was rendered. Only the unambiguous direction is acted on. No
-   * cookie means signed out and the cache goes; a cookie present proves nothing about *which*
-   * account, and the fresh-document path above is what answers that.
+   * That does not make this redundant, because it answers a different question: it asks the cookie
+   * on every change of page, so it catches a session that ended with no render to say so — expired,
+   * cleared in another tab, revoked. What it prevents when it is the one that fires is one reader's
+   * day sheets, staff-only Accommodation and Travel included, left on a phone that is about to be
+   * handed to somebody else.
+   *
+   * Asked of the cookie rather than of the markup: the session cookie is on the device now, while
+   * the markup is a description of who was signed in when the page was rendered. Only the
+   * unambiguous direction is acted on. No cookie means signed out and the cache goes; a cookie
+   * present proves nothing about *which* account, and the paths above are what answer that.
    */
   useEffect(() => {
     if (process.env.NODE_ENV !== "production") return;
