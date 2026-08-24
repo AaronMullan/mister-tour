@@ -236,19 +236,44 @@ function useServiceWorker(viewer: string | null | undefined, pathname: string) {
          * This comment asserted the opposite for three milestones: that the callback's
          * `redirect("/")` is a client-side navigation through the shared root layout, so `viewer`
          * never changes and the effect never re-runs. It *is* a client-side navigation and the
-         * layout *is* shared, and the conclusion was still wrong — a Server Function's `redirect()`
-         * re-renders from the root, so `viewer` goes from `null` to the account id, the dependency
-         * changes, and everything below runs again. Measured three times against
-         * `npm run build && next start`, entering the way an invited phone does: straight to the
-         * emailed link as the first visit to the origin. The tour is in the cache about a second
-         * after the button. So do not shorten this back to "no `warm` is posted after a sign-in" —
-         * what was actually broken is the `viewer` message further down, not this one.
+         * layout *is* shared, and the conclusion was still wrong: `viewer` goes from `null` to the
+         * account id, the dependency changes, and everything below runs again. Measured three times
+         * against `npm run build && next start`, entering the way an invited phone does: straight
+         * to the emailed link as the first visit to the origin. The tour is in the cache about a
+         * second after the button. So do not shorten this back to "no `warm` is posted after a
+         * sign-in" — what was actually broken is the `viewer` message further down, not this one.
          *
-         * Two other things also end it, and one of them is why the window was never total: any
+         * **The mechanism M1d-06 gave for that is not what happens, and M1d-07 logged it.** It said
+         * a Server Function's `redirect()` re-renders from the root, inside the POST. On Next 16.3.1
+         * the server sees `POST /auth/callback` and then a *separate* `GET /`, with no layout render
+         * in the POST at all: the redirect is answered by the router's own **RSC fetch**, and that
+         * request is what renders this layout with the new session.
+         *
+         * Read that as a document navigation and the paragraph below about `servedFrom` stops making
+         * sense — so read it as what it is. `public/sw.js` deliberately does not treat an RSC fetch
+         * as a navigation, so it sets no `servedFrom` for it. On the phone this was measured on that
+         * leaves `ask()` answering nothing at all; on a worker that has handled an earlier
+         * navigation it answers that one, which is stale by definition — and either way it is
+         * `viewerChangedHere` below, not the answer, that lets the sign-in speak. It is the
+         * same document throughout, which is how this was measured: a probe installed on the
+         * callback page was still there, recording, after the app landed on `/`.
+         *
+         * Two other things also end it, and one of them is why the window was never total: an
          * `online` event, because the `rewarm` listener below is still attached and posts `warm`
-         * unconditionally, and the next full document load. That window is not a regression either
-         * — with no worker at all a reader offline in it got the browser's own error page, and with
-         * an empty one they get it via `Response.error()`.
+         * again — though only usefully while this render could name the reader, since it carries
+         * that answer and the worker refuses the rest — and the next full document load. That
+         * window is not a regression either — with no worker at all a reader offline in it got the
+         * browser's own error page, and with an empty one they get it via `Response.error()`.
+         *
+         * **A full document load is not a guarantee and is not always available, which is the price
+         * of the M1d-07 refusal.** It ends the window only if its own `getClaims` succeeds, and
+         * `src/app/layout.tsx` says why that can fail on any route. Meanwhile the effect below
+         * re-runs only when `viewer` changes, a client-side navigation reuses this layout's answer
+         * rather than asking again, and a standalone PWA has no reload button — the same absence
+         * M1d-05 ran into one paragraph up. So a reader whose auth check blipped at exactly the
+         * wrong moment holds no offline copy until the app is closed and reopened. That is the
+         * trade the refusal buys, and it is the right way round: the alternative is a tour cached
+         * for a reader nobody can name and a sign-out that cannot clear it.
          *
          * **M1d-04 settled the question this used to defer: `install` should not precache the
          * shell.** Not on cost — because it cannot work. This route is inside `src/proxy.ts`'s gate,
@@ -335,11 +360,33 @@ function useServiceWorker(viewer: string | null | undefined, pathname: string) {
           worker.postMessage({ type: "viewer", viewer });
         }
 
-        if (navigator.onLine) worker.postMessage({ type: "warm" });
+        /*
+         * The crawl says who it is for — including when that is `undefined`, which is the worker's
+         * cue to leave the cache alone rather than fill it (M1d-07; `warm` in `public/sw.js` has
+         * the failure it prevents and how it was measured).
+         *
+         * This value and the message above it are the same fact reaching the worker twice, and the
+         * two are silent in different ways. The `viewer` message is withheld whenever this page
+         * cannot vouch for the answer, and the full list matters now that it is also the list of
+         * loads on which `warm` claims or refuses the cache: a cached page, a worker that did not
+         * handle this navigation, and either way of `ask()` coming back empty — the one-second
+         * timeout it gives up after, below, or the browser having terminated the worker in between,
+         * which `public/sw.js` notes where `servedFrom` is declared. A withheld message used to
+         * leave the crawl running,
+         * filling
+         * `PAGES` for a live session under whatever `VIEWER_KEY` already said, or under none at all.
+         * Carrying the value here closes the case where the answer is `undefined`; the case where it
+         * is withheld is closed in `warm` itself, which settles the key before it stores anything.
+         * Neither is closed by this line alone, and the review of M1d-07 was right to say so.
+         */
+        if (navigator.onLine) worker.postMessage({ type: "warm", viewer });
 
         // And again when the signal comes back, which on tour is a car park rather than a desk.
-        // The worker throttles this; asking often costs nothing.
-        const rewarm = () => worker.postMessage({ type: "warm" });
+        // The `viewer` this run captured, which is this render's answer and not necessarily the
+        // document's last one — when it moves, the effect re-runs and the cleanup below swaps this
+        // listener for one holding the new answer. The worker throttles the crawl; asking often
+        // costs nothing.
+        const rewarm = () => worker.postMessage({ type: "warm", viewer });
         window.addEventListener("online", rewarm);
         stopListening = () => window.removeEventListener("online", rewarm);
       } catch (error) {

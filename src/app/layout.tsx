@@ -113,26 +113,48 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
  * `getUser()` when `header.alg` starts with `HS`, or there is no `kid`, or WebCrypto is missing —
  * none of which hold. So it verifies locally.
  *
- * The public key is shared rather than re-fetched per client: `GLOBAL_JWKS` in
- * `@supabase/auth-js` is a module-level cache keyed by storage key, written for exactly the
- * shared-memory case Vercel's Fluid Compute is, so the proxy's client and this one draw on the
- * same entry. It is **not** fetched once and kept: `fetchJwk` re-requests
- * `/.well-known/jwks.json` when the cached copy is older than `JWKS_TTL`, which is ten minutes,
- * and whenever a token arrives with a `kid` the cached set does not contain — which is what
- * happens on every request for a moment after a signing key is rotated.
+ * The public key is cached rather than re-fetched per client: `GLOBAL_JWKS` in
+ * `@supabase/auth-js` is a module-level cache keyed by storage key. It is **not** fetched once and
+ * kept: `fetchJwk` re-requests `/.well-known/jwks.json` when the cached copy is older than
+ * `JWKS_TTL`, which is ten minutes, and whenever a token arrives with a `kid` the cached set does
+ * not contain — which is what happens on every request for a moment after a signing key is rotated.
  *
- * So the honest number is at most one key fetch per ten minutes per process, shared between both
- * calls, against one `getUser()` per call per render if this were HS256. Not zero; small, and
- * paid by the pair rather than by this line.
+ * **It is not shared with the proxy, and this comment said it was until M1d-07 measured it.**
+ * Module-level means per module *instance*, and `GoTrueClient` is compiled into two of them: the
+ * proxy's copy in `.next/server/chunks/[root-of-the-server]…` and the app's in
+ * `.next/server/chunks/ssr/…`, which never load each other. Next 16 is explicit that the proxy
+ * "can run outside of your application's main runtime", and on Vercel it is a function of its own.
+ * So the two calls hold two caches and each fetches its own key — measured directly, one request
+ * logging the proxy `signed-in` and this function erroring on a JWKS request that was refused
+ * only for it.
+ *
+ * The honest number is therefore one key fetch per ten minutes **per runtime holding a copy**,
+ * rather than one shared by both. Two in a single `next start` process, which is what was measured;
+ * one apiece on Vercel if the proxy is the separate function its own config says it is, which was
+ * not. Against one `getUser()` per call per render if this were HS256, still
+ * small; just not paid by the pair.
  *
  * Deliberately left as it is, then. The two alternatives are both worse and neither buys much:
  * parsing the session cookie by hand would put a copy of `@supabase/ssr`'s storage format in this
  * file, and threading the proxy's answer through on a response header would couple a layout to the
  * proxy to save half of an occasional key fetch.
  *
- * Not measured, and so not claimed: what the local stack signs with. It advertises an ES256 JWKS
- * too, so dev and production most likely agree — but nobody has decoded a local token, and this
- * comment is not the place to guess a second time.
+ * Measured for the local stack as well, in M1d-07, because the paragraph above turns on it: a token
+ * minted by `supabase start` carries `{"alg":"ES256","kid":"b81269f1-…"}`, and that `kid` is the one
+ * the local project's own JWKS publishes. Dev verifies locally exactly as production does, so a
+ * measurement taken against either applies to both.
+ *
+ * **Where `undefined` actually comes from, since the first answer to that was wrong (M1d-07).**
+ * `src/proxy.ts` calls `getClaims` first on every request and reads a failure as signed out, so a
+ * check that fails for *both* of them redirects a protected route to the sign-in form and this
+ * function is never reached. That much held up. The inference drawn from it — that a success there
+ * therefore protects this call — did not, because of the two caches above: the proxy can verify a
+ * session happily while this call's own key request fails, and then a protected route renders with
+ * `viewer: undefined`. Reproduced by refusing one JWKS request and letting the next through.
+ *
+ * Which is why nothing downstream may treat `undefined` as rare or as confined to `/auth/*`. The
+ * worker refuses to crawl for a reader it cannot name (`warm` in `public/sw.js`), and that is the
+ * guard, not the route.
  */
 async function viewerId(): Promise<string | null | undefined> {
   const supabase = await createServerSupabaseClient();

@@ -1430,7 +1430,10 @@ underneath it.
       and in M1d-04 — as not having been driven in a browser. Driven in a browser it is false. A
       Server Function's `redirect()` re-renders from the root, so `viewer` goes from `null` to the
       account id, the register effect's `[viewer]` dependency changes, the effect runs again and
-      posts `warm`; the tour is in the cache about a second after the button. Measured three times
+      posts `warm`; the tour is in the cache about a second after the button. **M1d-07 corrected the
+      mechanism in that sentence and left the conclusion standing**: the layout is not rendered
+      inside the action POST at all — the server logs `POST /auth/callback` and then a separate
+      `GET /`, and it is that request which renders with the new session. Measured three times
       against `npm run build && npx next start` on Next 16.3.1, entering the way an invited phone
       does — straight to the emailed link as the first visit to that origin — once with a real
       `npm run invite` link and twice with a magic link. That the shared root layout is _not_ reused
@@ -1484,24 +1487,99 @@ underneath it.
       reachable: the second effect posts `viewer: null` from the signed-out screen the reader
       arrives on, which stores `""`, so `previous` is never `null` by the time anything can fill
       `PAGES`. What _is_ reachable is one column over, and is **M1d-07** below.
-- [ ] **M1d-07** `warm` crawls whether or not the worker was told who is reading, and the two can
-      disagree. `viewerId()` in `src/app/layout.tsx` returns `undefined` when `getClaims` errors, and
-      `undefined` is the worker's word for "leave it alone" — `rememberViewer` returns before writing
-      anything. The register effect posts `warm` regardless. So a `getClaims` blip on the render that
-      follows a sign-in fills `PAGES` with a live session's Day Sheets while `VIEWER_KEY` still reads
-      `""`, and a sign-out before the next document load then purges nothing, because `""` compares
-      equal to `""`. That is M1d-06's failure reached through a different door, and M1d-06's fix does
-      not close it: the door is `undefined`, not the guard it changed.
-      Found by the review of M1d-06 (which proposed a different, unreachable route to the same
-      place — that entry says why) and **not driven in a browser**, because inducing a `getClaims`
-      failure at exactly that render needs the auth server interfered with. Verify before fixing;
-      this file has now been wrong twice about what this effect does.
-      The shape of a fix is a decision rather than a line. Either `warm` does not run when the reader
-      could not be identified — which costs a refresh to a transient blip, on the population whose
-      connection is worst — or the worker stops treating "nobody told me" and "signed out" as the
-      same stored value, which is a `META` change and touches ADR 0002's account-per-cache rule.
-      Do not fix it by making `rememberViewer` purge on `undefined`: the comment there is right that
-      wiping a tour because a JWKS lookup timed out empties the cache at the moment it is needed.
+- [x] **M1d-07** `warm` now carries the identity it is warming for, and it settles whose cache it is
+      filling before it fills it. A crawl that cannot answer either question does not run.
+      **The failure is real. So is the route this entry named — though the first four runs said it
+      was not, and the paragraph built on them was wrong twice over.**
+      Filed as: a `getClaims` blip on the render that follows a sign-in fills `PAGES` with a live
+      session's Day Sheets while `VIEWER_KEY` still reads `""`. `src/proxy.ts` calls `getClaims`
+      **first** on every request and reads a failure as signed out, so a check that fails for _both_
+      of them bounces a protected route to `/auth/sign-in` and, a round trip later, back. Four runs
+      failing exactly one JWKS request at exactly that moment ended correct every time —
+      `VIEWER_KEY` the account id, nine pages — and this entry concluded from that the layout could
+      not fail on a protected route at all, because the two calls shared one key cache.
+      **They do not share one, and the review of the PR is what caught it.** `GLOBAL_JWKS` is module
+      state and `GoTrueClient` is compiled into two module instances — the proxy's in
+      `.next/server/chunks/[root-of-the-server]…`, the app's in `.next/server/chunks/ssr/…`, neither
+      loading the other. Next 16's own proxy doc says it "can run outside of your application's main
+      runtime", and on Vercel it is a function of its own. So each call fetches its own key. Refuse
+      the **second** JWKS request of a cold server and one request logs the proxy `signed-in` and
+      `viewerId` erroring: `/` renders with `viewer: undefined`. What the four runs showed is only
+      that failing the _first_ request takes the proxy down with it. The two-fetch pattern was in
+      the harness logs from the first control run, unexplained and written off — which is the whole
+      of how the wrong conclusion got written down as a measurement.
+      **The first reproduction, before any of that was understood, came through `/auth/*`** — the one
+      surface the proxy does not gate, and where the bounce lands. Failing the first four JWKS
+      requests and passing the rest: the sign-in screen renders with `viewer: undefined`, the page
+      posts `viewer: undefined` (a no-op in `rememberViewer`) and then `warm`, the crawl succeeds
+      because the endpoint is back, and nine Day Sheets of a live session land under
+      `VIEWER_KEY: ""`. The cached `/day/…22` is the signed-in render — `200`, Tidewater Music Hall, no
+      sign-in form. Posting the exact message the second effect sends on a sign-out
+      (`{type:"viewer", viewer:null}`) purged **nothing**: all nine still there. The next
+      network-served document load heals it — purge, re-crawl under the id — so the exposure runs
+      from the blip to that load, and a sign-out inside it is the leak.
+      **The review found a second door with no blip in it at all, and it is the wider one.**
+      `rememberViewer` writes `VIEWER_KEY` only when the page can vouch for the answer, and on the
+      first load after the worker installs it cannot: the worker did not handle that navigation, so
+      `servedFrom` is `null`, `ask()` answers nothing and the `viewer` message is withheld. A reader
+      **already signed in** when the worker first appeared therefore had a tour cached under no key
+      at all — and `rememberViewer`'s `previous !== null` guard then skips the purge, so the sign-out
+      after it deletes nothing. Reproduced by clearing the worker and the caches with the session
+      cookie left intact, which is also what Safari's seven-day eviction leaves behind: nine pages,
+      `VIEWER_KEY` absent, all nine still there after the sign-out message. That is not a narrow
+      window — it is every signed-in reader on the deploy that first shipped the worker.
+      **What shipped, in two halves.** `warm` takes `viewer` and returns before touching anything
+      when it is `undefined`; and it then settles `VIEWER_KEY` — claiming the cache for this crawl
+      when nothing has claimed it, and refusing to fill a cache claimed by somebody else. The
+      refusal is deliberately not a purge: the value can be a _stale_ id off a cached page, and
+      M1d-06's rule is that a claim nothing vouches for must never delete a tour. Re-measured
+      against both doors: with the blip, `warm` arrives carrying `undefined`, nothing is cached and
+      `WARMED_KEY` is unstamped; with the worker cleared under a live session, the crawl now writes
+      the key and the sign-out message takes all nine pages with it. The healthy path is unchanged —
+      nine pages under the account id, 23 shell entries.
+      **The three options, and why this one.** Having the _page_ skip `warm` on `undefined` has the
+      same effect on the first door and puts the rule where the invariant is not: everything in
+      `PAGES` belongs to `VIEWER_KEY` is the worker's rule, and the worker would still take a crawl
+      request from anywhere — nor would it have closed the second door. Teaching `META` to tell "not
+      told" from "signed out" fixes the purge rather than the state, and spends an amendment to ADR
+      0002's account-per-cache rule. Making `rememberViewer` purge on `undefined` stays rejected for
+      the reason the comment there gives.
+      **One thing the refusal buys that was not the point of it.** Two tabs, one phone: tab A signs
+      out and the worker purges and stores `""`, while tab B's `online` retry still holds `B` in its
+      closure and fires later. That used to re-crawl B's tour into the cache the sign-out had just
+      emptied; now the stored `""` does not match and it is refused. Read off the rule rather than
+      driven, and noted by the second review rather than by the fix.
+      **What the fix still does not cover, because nothing in that file can.** A page served from the
+      cache quotes the account it was rendered for, so its `viewer` can be _stale_ rather than
+      unknown or absent, and no comparison in the worker would tell. `servedFrom` and the guard in
+      `offline-cache.tsx` are what stand there, unchanged.
+      **Two things measured on the way that were not the task.** The local stack signs ES256 with a
+      `kid` its own JWKS publishes — which closes the "not measured, and so not claimed" paragraph in
+      `layout.tsx` and means a measurement taken against either stack applies to both. And M1d-06's
+      _mechanism_ for the post-sign-in re-render is wrong: the server sees `POST /auth/callback` and
+      then a separate `GET /`, with no layout render inside the POST. That `GET /` is the router's
+      RSC fetch, not a document navigation — the same document throughout, which is how it was
+      measured, and which is what keeps `viewerChangedHere` load-bearing rather than dead. Corrected
+      in `offline-cache.tsx` and against M1d-06 above.
+      **The price, stated because it is real and nowhere else records it.** A refusal is sticky for
+      the life of the document: the effect only re-runs when `viewer` changes, a client-side
+      navigation reuses the layout's answer, and the `online` retry re-posts the same refused value.
+      What ends it is the next document load whose own auth check succeeds — and a standalone PWA
+      has no reload button, the same absence M1d-05 hit from the other side. So a reader whose auth
+      check blipped at the wrong moment holds no offline copy until the app is closed and reopened.
+      That is the right way round — the alternative is a tour cached for a reader nobody can name
+      and a sign-out that cannot clear it — but if it ever bites, the shape of the answer is a way
+      to re-ask who is reading without a full load, not a loosening of the refusal.
+      **The harness, because the next person will need it.** A transparent reverse proxy in front of
+      the local stack, forwarding everything and failing `/.well-known/jwks.json` on demand — as a
+      one-shot, as the Nth request, or for a fixed window — with the app built against it through
+      `NEXT_PUBLIC_SUPABASE_URL`; `POST /auth/v1/admin/generate_link` for sign-in links that spend no
+      email budget; a fresh `*.localhost` subdomain per run for a clean cookie jar, worker and cache;
+      and a `ServiceWorker.prototype.postMessage` shim in the page to record what the app told the
+      worker. **No app code was patched to produce the error** — one 503 on the JWKS endpoint makes
+      `getClaims` return `AuthRetryableFetchError` with no retry, which was probed on its own before
+      any of the runs above. It is a scratch harness and is not checked in; the shape above is
+      enough to rebuild it in ten minutes.
 - [ ] **M1d-08** Re-test the three dev-dependency holds in `.github/dependabot.yml`, and remove the
       ones that have stopped being true. Filed by #30, which added them, because an `ignore` entry
       is otherwise permanent and silent: Dependabot's version updates only touch **direct**

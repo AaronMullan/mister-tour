@@ -173,7 +173,7 @@ self.addEventListener("message", (event) => {
     event.waitUntil(serialise(() => rememberViewer(message.viewer)));
   }
   if (message.type === "warm") {
-    event.waitUntil(serialise(() => warm()));
+    event.waitUntil(serialise(() => warm(message.viewer)));
   }
   if (message.type === "served") {
     // Answered from a variable rather than from storage, so there is nothing to await and no way
@@ -420,9 +420,72 @@ async function rememberViewer(viewer) {
  * wrong. The Day Sheets that come back are filtered the same way, by the same session.
  *
  * Throttled, because it costs a server render per Day and the app calls it on every load.
+ *
+ * **A crawl says who it is for, and one that cannot is not run (M1d-07).** `viewer` is the same
+ * three-valued answer `rememberViewer` takes, from the same render, and `undefined` means the app
+ * could not identify the reader — `getClaims` failing is the way that happens. Crawling anyway is
+ * not merely unhelpful: `rememberViewer` returns without writing on `undefined`, so the pages land
+ * under whatever `VIEWER_KEY` already said. On a phone that has just signed in that is `""`, and a
+ * sign-out before the next document load then compares `""` against `""` and purges nothing —
+ * M1d-06's failure reached through a different door. Driven in a browser against a production
+ * build with the project's JWKS endpoint made to fail for the length of one navigation: nine Day
+ * Sheets of a live session cached under `""`, and all nine still there after the sign-out message.
+ * The identity and the crawl were one fact arriving as two messages, and only one of them was
+ * allowed to be silent.
+ *
+ * What this cannot cover, because nothing in this file can: a page served from this cache quotes
+ * the account it was rendered for, so its `viewer` may be *stale* rather than unknown, and no
+ * comparison here would tell. `servedFrom` and the guard in `src/app/offline-cache.tsx` are what
+ * stand there — but only over the `viewer` *message*. This one is ungated by design, so a stale id
+ * does now reach this function, and below it can be written into `META` when nothing has claimed
+ * the cache. Traced rather than assumed: a stale id can only have come from a page already in
+ * `PAGES`, writing it can only *add* purges (an unclaimed cache never purges at all), and the next
+ * live render either agrees with it or purges against it.
+ *
+ * A `warm` posted by a page built before this change carries no `viewer` at all, which arrives as
+ * `undefined` and is refused for the same reason. The next live render posts one.
  */
-async function warm() {
+async function warm(viewer) {
+  if (viewer === undefined) return;
+
   const meta = await caches.open(META);
+
+  /*
+   * Whose cache this is, settled before anything is put in it — the second half of M1d-07, and the
+   * one the first fix missed.
+   *
+   * `rememberViewer` writes `VIEWER_KEY` only when the app is in a position to vouch for the
+   * answer, and on the first load after this worker installs it is not: the worker did not handle
+   * that navigation, so `servedFrom` is `null`, `ask()` answers nothing and the `viewer` message is
+   * withheld. A reader who was **already signed in** when the worker first appeared therefore had a
+   * tour cached under no key at all — and `rememberViewer`'s own `previous !== null` guard then
+   * skips the purge on the way out, so the sign-out that follows deletes nothing. Reproduced in a
+   * browser: nine Day Sheets cached with `VIEWER_KEY` absent, all nine still there after the
+   * sign-out message. Same failure as the `undefined` one above, reached by never being told rather
+   * than by being told "I don't know".
+   *
+   * So: an unclaimed cache is claimed here, and a cache claimed by somebody else is left alone.
+   *
+   * Claimed *here* and not by the crawl, which is a real difference and the ordering is deliberate:
+   * this runs before the throttle below and before the first fetch, so a `warm` that is throttled
+   * away, or one whose `/` comes back a redirect, still leaves the cache claimed. That is what
+   * stops a throttled load from having to leave it unclaimed for ten minutes. The cost is that the
+   * key can name a reader whose crawl stored nothing, which no other part of this file minds.
+   *
+   * The refusal is deliberately not a purge — this value can be a *stale* id off a cached page, and
+   * M1d-06's rule is that a claim nothing vouches for must never delete a tour. It is sticky for
+   * the life of the document rather than for one crawl: the effect that posts this only re-runs
+   * when `viewer` changes, and the `online` retry re-posts the same refused value. What ends it is
+   * the next document load whose own auth check succeeds.
+   */
+  const stored = await meta.match(VIEWER_KEY);
+  const next = viewer === null ? "" : String(viewer);
+  if (stored) {
+    if ((await stored.text()) !== next) return;
+  } else {
+    await meta.put(VIEWER_KEY, new Response(next));
+  }
+
   const last = await meta.match(WARMED_KEY);
   if (last) {
     const at = Number(await last.text());
