@@ -1570,16 +1570,25 @@ underneath it.
       That is the right way round — the alternative is a tour cached for a reader nobody can name
       and a sign-out that cannot clear it — but if it ever bites, the shape of the answer is a way
       to re-ask who is reading without a full load, not a loosening of the refusal.
-      **The harness, because the next person will need it.** A transparent reverse proxy in front of
-      the local stack, forwarding everything and failing `/.well-known/jwks.json` on demand — as a
-      one-shot, as the Nth request, or for a fixed window — with the app built against it through
-      `NEXT_PUBLIC_SUPABASE_URL`; `POST /auth/v1/admin/generate_link` for sign-in links that spend no
-      email budget; a fresh `*.localhost` subdomain per run for a clean cookie jar, worker and cache;
-      and a `ServiceWorker.prototype.postMessage` shim in the page to record what the app told the
-      worker. **No app code was patched to produce the error** — one 503 on the JWKS endpoint makes
-      `getClaims` return `AuthRetryableFetchError` with no retry, which was probed on its own before
-      any of the runs above. It is a scratch harness and is not checked in; the shape above is
-      enough to rebuild it in ten minutes.
+      **The harness is checked in, because the next person will need it and a description is not a
+      tool.** `scripts/jwks-blip.mts`, `npm run jwks-blip`: a reverse proxy in front of the local
+      stack that forwards everything and fails `/.well-known/jwks.json` on demand, armed over
+      `POST /__blip/fail?count=N&after=M` — pass `M` key requests, then fail `N`. **`after` is the
+      control that matters and the first draft of this tool did not have it**, which the review
+      caught: `count` alone selects a prefix, and a prefix starting at the first request always
+      takes `src/proxy.ts` down with it, so a protected route redirects to the sign-in form and the
+      render is never reached. `after=1` is what leaves the proxy satisfied and the render blind.
+      Driven that way against the merged fix: `/` renders, and the worker is left with no
+      `VIEWER_KEY` and no `PAGES` at all — the two-cache finding, reproduced by the checked-in tool
+      rather than by the scratch one that found it. Its header carries the rest of the recipe: build
+      the app against that port, use a production build, restart the server for a cold key cache,
+      and take a fresh `*.localhost` subdomain per run. The two things not in it,
+      because they are one line each: `POST /auth/v1/admin/generate_link` for sign-in links that
+      spend no email budget, and a `ServiceWorker.prototype.postMessage` shim in the page to record
+      what the app told the worker. **No app code is patched to produce the error** — one 503 there
+      makes `getClaims` return `AuthRetryableFetchError` with no retry, probed on its own before any
+      of the runs above. Rewritten from the scratch version and re-driven end to end against the
+      merged fix, so the recipe in that header is measured rather than remembered.
 - [ ] **M1d-08** Re-test the three dev-dependency holds in `.github/dependabot.yml`, and remove the
       ones that have stopped being true. Filed by #30, which added them, because an `ignore` entry
       is otherwise permanent and silent: Dependabot's version updates only touch **direct**
@@ -1599,7 +1608,9 @@ underneath it.
       about what a run turns up.** None of the three lifted: `eslint-plugin-react` still 7.37.5 at
       `^9.7`, `typescript-eslint` still 8.67.0 at `<6.1.0`, the declared Node still 24.
       `eslint-config-next@16.3.2` shipped while the run was going and changed nothing but its own
-      `@next/eslint-plugin-next`. **That is not evidence for anything, and the first draft of this
+      `@next/eslint-plugin-next`. (**It did not ship while the run was going**: it published
+      2026-08-21T09:43Z, two days before. Corrected by the run of 2026-08-24, which got the same
+      date wrong in the other direction before checking it.) **That is not evidence for anything, and the first draft of this
       paragraph claimed it was** — "the first evidence for the corrected mechanism rather than the
       retracted one". It cannot be: `eslint-plugin-react` has published nothing past 7.37.5, so
       there was no upstream fix for _any_ mechanism to deliver, and an observation both explanations
@@ -1679,6 +1690,43 @@ underneath it.
       PR at all. That is precisely the silence this task exists to break, arriving by a route the
       three checks above do not cover: they ask whether a hold can lift, not whether anything is
       still watching. Add it to the run.
+      **Run 2026-08-24, the second — and it was five hours after the first, which is the first thing
+      to say about it.** Nothing upstream can move in five hours, so "none of the three lifted" is
+      true and worth nothing; what the run was good for is the fourth check and the one finding
+      below. Read it as a same-night re-check rather than as a week of evidence.
+      `eslint-plugin-react` still 7.37.5 peering `^9.7`, `eslint` at 10.9.0. `typescript-eslint`
+      still 8.67.0 peering `<6.1.0`, and stable 6.x is still only 6.0.2 and 6.0.3 — the 6.1 window
+      this entry says nothing covers is still empty, as predicted, so there is still nothing to
+      test. `engines.node` still `24.x`, which is the whole of the `@types/node` question, against
+      an `@types/node` latest of 26.2.0.
+      **The first draft of this paragraph reported two of those as movement and neither had moved.**
+      It said `eslint` "is now 10.9.0, so that gap is widening" and that `@types/node` "has moved to
+      26.2.0, so the drift is two majors now rather than one". Publish times say otherwise:
+      `eslint@10.9.0` landed 2026-08-21T13:07Z and `@types/node@26.2.0` on 2026-08-07T17:52Z, both
+      _before_ run 1, and `@types/node@26.0.0` back on 2026-06-19 — so it was already two majors
+      ahead when the hold was written. Nothing moved between the runs. Written down because it is
+      the same error as the one M1d-07 made an hour earlier: a confident statement of change with
+      the prior state never measured. **A run reports versions and publish dates, not verbs.**
+      **The ESLint EOL exposure has not fired.** `npm audit` is clean today, with and without dev
+      dependencies. That is the fact that keeps this a wait rather than a forced upgrade, and it is
+      worth writing down each run precisely because the absence of news is what the hold is resting
+      on.
+      **The `next` group has been silent for three days, and "it is only the schedule" does not
+      survive its own dates.** `next` and `eslint-config-next` are both a patch behind at 16.3.1
+      against 16.3.2, with no Dependabot PR open and none ever opened for that group. The first
+      draft explained that away as the weekly Monday schedule not having run yet, with 16.3.2
+      "published shortly beforehand". Both halves are wrong: both packages published **2026-08-21**
+      at about 09:45Z, two and a half days earlier — and Dependabot ran in between, off schedule,
+      when #30 changed `dependabot.yml`. That run opened #31 at 2026-08-23T20:57Z for the dev group
+      "in the / directory", with zero PRs open and the limit of five nowhere near, and produced
+      nothing for the `next` group. So the condition this entry wanted to defer to the next run has
+      already been tested once, and came back silent.
+      What cannot be settled from here is _why_, because Dependabot's job logs are not in the API —
+      only the dashboard's "Last checked", under Insights → Dependency graph, can say whether the
+      group was evaluated at all. **That is the next step, and it is available now rather than next
+      week.** Phrase the check as "is the newest `next` offered at all", not "is 16.3.2 offered": by
+      then a 16.3.3 may exist, Dependabot only ever offers the newest, and a test naming one version
+      would answer ambiguously.
 
 ---
 
