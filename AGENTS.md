@@ -268,6 +268,37 @@ server is already running`, with the holder's PID and directory, **exit 1**. Bar
   Component receives a custom header and does not receive `next-router-prefetch` or `rsc` — both
   measured with curl against `next start`, and the first version of that guard read the header that
   is never there.
+- **Upgrading the Supabase CLI breaks two things on a local stack the old one created, and both
+  look like your bug.** Measured going 2.98.2 → 2.115.0 (`brew upgrade supabase`; the Vercel CLI is
+  an npm global despite the Homebrew symlink, so it is `npm i -g vercel@latest`).
+  **A phantom `db diff`.** `supabase db diff --local --schema public,private` — CI's exact command —
+  reported 76 lines of `grant … to "service_role"` against a database that was correct. The live
+  database was initialised by the old CLI and the shadow is built by the new one, so the two
+  disagree about `service_role`; CI never sees it because it builds both sides with one version.
+  `supabase stop --no-backup && supabase start` recreates the stack and the diff is empty again.
+  **`npm run invite` stops working**, with `permission denied for table person` and then
+  `permission denied for function create_person_invite`. The new CLI grants `service_role` only
+  `REFERENCES, TRIGGER, TRUNCATE` on public tables — no DML, no function EXECUTE. **The repo has
+  never declared those grants**: `grep -rn service_role supabase/migrations/` finds nothing that
+  grants anything, so they were always the platform's default and the default changed. Production is
+  unaffected — the hosted project still has all seven, checked — so this is local-only, and it is
+  why `M1a-02`'s "narrow the grants yourself" argument was right about `anon` and `authenticated`
+  and simply had not been extended here. Until a migration declares them, re-apply after **every**
+  `supabase db reset`, which wipes them back to three:
+
+  ```sh
+  docker exec -i supabase_db_mister-tour psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "
+  do \$\$ declare t record; begin
+    for t in select tablename from pg_tables where schemaname='public' loop
+      execute format('grant select, insert, update, delete on public.%I to service_role', t.tablename);
+    end loop; end; \$\$;
+  grant execute on all functions in schema public to service_role;"
+  ```
+
+  Also new: `WARN: config section [inbucket] is deprecated. Please use [local_smtp] instead.` on
+  every command, against `supabase/config.toml`. Harmless today, not yet changed — the rename wants
+  a stack restart to verify and local email is what `npm run invite` is read through.
+
 - A `supabase db diff` that is interrupted can leave its shadow database running on `shadow_port`
   (54320), and every later diff then fails with "Try stopping the running project". It is an
   unnamed container carrying `com.supabase.cli.project=mister-tour`; remove it and retry.

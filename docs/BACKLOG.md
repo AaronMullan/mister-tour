@@ -2024,11 +2024,62 @@ travel`; `tour(tour_person(…))` alone → `42501 … tour_person`; the five gr
       One factual correction while here: `@types/react*` is in the `next` group's patterns, and
       `@types/react-dom` is 19.2.4 against 19.2.5, so `next` and `eslint-config-next` are not the
       only members of that group behind. `react` and `react-dom` are current at 19.2.8.
-      **The generalisable bit, which is why this is not just a dated note:** a weekly schedule means
-      a package published Tue–Sun waits, so "Dependabot has not offered X" is evidence of nothing
-      until a scheduled run has passed _and_ no off-schedule run has been silent. Check the publish
-      date and the run history against the schedule before opening an investigation — and check
-      whether this entry already answered it.
+      **Run 2026-08-24, the third — and the `next` question is answered.** Not by reasoning about
+      schedules: by reading the job log, which says in one line what four paragraphs above were
+      inferring. Dependabot evaluated the group on both earlier runs and declined the update because
+      **its own view of the registry was stale**.
+      **The logs are reachable, and this entry said they were not.** "Dependabot's job logs are not
+      in the API — only the dashboard's Last checked" is wrong. Insights → Dependency graph →
+      Dependabot → Recent update jobs → _view logs_ lands on `/actions/runs/<run>/job/<job>`,
+      because a Dependabot version-update job **is** an Actions job — so
+      `gh api repos/AaronMullan/mister-tour/actions/jobs/<id>/logs` returns the whole thing as text.
+      That is the tool this question needed for two days and the entry had ruled out.
+      **What the logs say.** The Monday scheduled run (`job 1537733174`, started
+      `2026-08-24T05:46:39Z`) ran `Starting update group for 'next'`, then
+      `Checking if next 16.3.1 needs updating`, `HEAD .../next-16.3.2.tgz → 200`, and then
+      **`Latest version is 16.3.1`** → `No update needed`. Same for `eslint-config-next`. So the
+      group was evaluated by name, the newer tarball was fetched, and the updater still concluded
+      the latest version was the one already installed — while npm's `dist-tags.latest` had been
+      16.3.2 since 2026-08-21T09:54Z and it is not deprecated.
+      **Every other explanation is separately falsified, and one of them was mine.** _Not the
+      schedule_ — the Monday run happened and was silent. _Not the group_ — named in the log. _Not
+      the exact pins_: `@types/react-dom` is `^19` and was equally invisible at 19.2.4 against a
+      19.2.5 published eight hours before that run. _Not `engines.node`_ — the pre-`engines` run of
+      23 Aug (`job 1536985083`, 20:57Z, the one that opened #31) declined `next` in identical words,
+      and `engines.node` did not land until 21:31Z; the run that later **succeeded** emitted the
+      same warning. _Not resolution_ — `npm install --dry-run next@16.3.2 eslint-config-next@16.3.2
+@types/react-dom@19.2.5` resolves cleanly, six packages changed, no peer conflict.
+      **It reproduces live, which is what makes this a finding rather than a story.** A manual
+      _Check for updates_ at 20:51Z opened #38 for the `next` group — `Latest version is 16.3.2`,
+      `Updating next from 16.3.1 to 16.3.2` — and **in the same run** reported
+      `Latest version is 0.12.4` for `@supabase/ssr` and `2.112.3` for `@supabase/supabase-js`,
+      whose 0.12.5 and 2.112.4 had published that morning at 11:35Z and 10:35Z. One run, one
+      config: a package three days stale is now seen, and two packages ten hours stale are not.
+      **UNVERIFIED: why the lag exists.** The job definition carries `"proxy-cached": true` and the
+      run pulls `ghcr.io/dependabot/proxy`, so a cached registry response is the obvious guess and
+      it is a guess — the cache is GitHub's and nothing here can see inside it. What is established
+      is the behaviour and its shape, not the cause. Do not write the cause into this file until
+      something measures it.
+      **Two facts worth keeping on their own.** The weekly run fires at about **05:46 UTC**, so of
+      the two conflicting docs the older "05:00 UTC" is much closer than "assigned at random" —
+      one measurement, recorded as one. And `WARN Unrecognized constraint format for node: 24.x`
+      appears in every run since M1d-08 added `engines.node`: **Dependabot cannot parse `24.x`** and
+      is therefore ignoring the Node constraint when it picks versions. Not the cause of anything
+      here, and deliberately not changed — `24.x` is the spelling that makes `setup-node` and Vercel
+      resolve identically, which is the reason it was chosen and is worth more than a hint to
+      Dependabot. Recorded so the next person does not rediscover it as a cause.
+      **#38 is open and green** — `next` and `eslint-config-next` 16.3.1 → 16.3.2, all five checks
+      passing. The `@supabase/*` bumps will arrive on their own once the lag clears; nothing needs
+      doing about them.
+      **The generalisable bit, and it is stronger than the version this entry had.** The old rule
+      said a weekly schedule means a package published Tue–Sun waits, so "Dependabot has not offered
+      X" is evidence of nothing until a scheduled run has passed and no off-schedule run has been
+      silent. True, and insufficient: both of those conditions were met here and the config was
+      still innocent, because Dependabot's own idea of the latest version can lag npm by days.
+      So: **read the job log first.** It names the group it evaluated and states the version it
+      believes is latest, which is the fact every theory above was trying to infer. Check the
+      publish date and the run history too — but after, not instead, and check whether this entry
+      already answered it.
 
 ---
 
