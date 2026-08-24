@@ -257,6 +257,17 @@ server is already running`, with the holder's PID and directory, **exit 1**. Bar
   is not something a human typing the URL normally hits. It needs an `Origin: http://127.0.0.1:3000`
   header or a `sec-fetch-site: cross-site` classification, which is what browser-automation tooling
   sends — and that tooling is how every screen here gets reviewed.
+- **The offline worker renders every Day Sheet on the tour, so a render-time side effect on
+  `/day/[id]` fires eight times for one visit to the front door.** M1d-01's crawl follows the Tour
+  view's own `/day/<id>` links with ordinary same-origin GETs — nothing in the request says it is a
+  crawl, and nothing in `src/app/day/[id]/page.tsx` would suggest looking at `public/sw.js`.
+  M1c-09's changed-since-last-viewed stamp was written this way and marked all eight Days as read
+  before anybody opened one; measured against a production build, eight renders and eight
+  `day_view` rows from a reader who had opened nothing. The crawl now sends `x-mt-warm: 1` and the
+  page checks it. **Next's own router headers are not available for this**: `headers()` in a Server
+  Component receives a custom header and does not receive `next-router-prefetch` or `rsc` — both
+  measured with curl against `next start`, and the first version of that guard read the header that
+  is never there.
 - A `supabase db diff` that is interrupted can leave its shadow database running on `shadow_port`
   (54320), and every later diff then fails with "Try stopping the running project". It is an
   unnamed container carrying `com.supabase.cli.project=mister-tour`; remove it and retry.
@@ -422,6 +433,12 @@ Three things here are not guessable from the files.
   `node --env-file=.env.prod scripts/invite.mts <person-id> <email>`. The local and production
   secret keys are both `sb_secret_` plus 41 characters, so they cannot be told apart by eye; if one
   is in the wrong file the symptom is `401 Invalid API key` with a hint about another project.
+- **`supabase db push` is how a migration reaches production, and it needs no prompting.** The
+  section above says migrations go through the Supabase MCP tools; those write a version number of
+  their own, which then disagrees with the file in `supabase/migrations/`. Push the file. M1c-08's
+  went out this way and was verified in step with local rather than assumed — zero table-level
+  `anon` grants, seven column-granted tables, `person.email` refused, `mistertour.app/s/<bogus>`
+  rendering the dead-link screen.
 - **Custom SMTP is a prerequisite for a working deploy, not a production nicety.** Supabase will not
   let you edit an email template until the project has SMTP configured, and the stock templates
   break both auth flows rather than merely looking wrong. `supabase/config.toml` has the detail

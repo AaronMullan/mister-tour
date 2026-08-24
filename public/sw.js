@@ -103,6 +103,27 @@ const CACHED_AT = "x-mt-cached-at";
 /** Build assets, as they appear in a rendered page — in `<link>`, `<script>` and the flight data. */
 const STATIC_REF = /\/_next\/static\/[A-Za-z0-9._~\-/]+/g;
 
+/**
+ * The header every fetch the crawl makes carries, so the server can tell a crawl from a read.
+ *
+ * **This is not decoration and M1c-09 is the task that needed it.** The Day Sheet stamps
+ * `day_view.viewed_at` when it renders, and the crawl below fetches every Day on the tour — so
+ * without this, one visit to the front door marks the whole routing as read and the
+ * changed-since-last-viewed marker never fires for anybody again. Measured before it was fixed,
+ * against `npm run build && npx next start`: loading the Tour view signed in produced eight Day
+ * Sheet renders and eight `day_view` rows, from a reader who had opened nothing.
+ *
+ * A request header rather than a query parameter, because the URL is the cache key — `keyFor`
+ * uses it, and `/day/x?warm=1` would file the crawl's copy where no navigation could find it.
+ * Custom headers survive to `headers()` in a Server Component and Next's own router headers do
+ * not, which is measured in `src/lib/tour/day-view.ts` and is why this exists rather than a check
+ * for `next-router-prefetch`.
+ *
+ * Forging it costs the forger their own marker on their own Day and nothing else, which is why it
+ * is a plain header and not something signed.
+ */
+const WARM_HEADERS = { "x-mt-warm": "1" };
+
 /** How many of the Tour's Days to fetch at once while warming. */
 const WARM_CONCURRENCY = 4;
 
@@ -507,7 +528,9 @@ async function warm(viewer) {
     if (Number.isFinite(at) && Date.now() - at < WARM_INTERVAL) return;
   }
 
-  const index = await fetch("/", { credentials: "same-origin" }).catch(() => null);
+  const index = await fetch("/", { credentials: "same-origin", headers: WARM_HEADERS }).catch(
+    () => null,
+  );
   if (!isStorable(index)) return;
 
   // Written before the crawl, not after: a warm that dies half way through a tunnel should not be
@@ -528,7 +551,10 @@ async function warm(viewer) {
   for (let start = 0; start < days.length; start += WARM_CONCURRENCY) {
     await Promise.all(
       days.slice(start, start + WARM_CONCURRENCY).map(async (path) => {
-        const response = await fetch(path, { credentials: "same-origin" }).catch(() => null);
+        const response = await fetch(path, {
+          credentials: "same-origin",
+          headers: WARM_HEADERS,
+        }).catch(() => null);
         if (!isStorable(response)) {
           everyAsset = false;
           return;
@@ -547,7 +573,10 @@ async function warm(viewer) {
    * the same stylesheet to look like one.
    */
   for (const path of PRECACHE_PATHS) {
-    const response = await fetch(path, { credentials: "same-origin" }).catch(() => null);
+    const response = await fetch(path, {
+      credentials: "same-origin",
+      headers: WARM_HEADERS,
+    }).catch(() => null);
     if (!isStorable(response)) {
       everyAsset = false;
       continue;

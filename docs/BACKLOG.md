@@ -895,19 +895,149 @@ travel`; `tour(tour_person(…))` alone → `42501 … tour_person`; the five gr
       nothing to ring. Dropping contacts without a number would make an admin who has not filled in
       their phone vanish from every share with no signal, which is worse; the name is still worth
       having at a box office. The signed-in sheet behaves identically.
-- [ ] **M1c-09** Changed-since-last-viewed highlighting on the Day Sheet.
-      **Deferred here from M1c-08: `day.updated_at` does not move when an Event is written or
-      deleted**, and this task needs it to. `private.set_updated_at` is `BEFORE UPDATE` on `day` and
-      on `event` and on nothing else — checked in `pg_trigger`, not assumed — so the Share Link
-      footer's `updated 11:04` is a maximum over the rows that are _present_ and cannot see a
-      deletion at all. Pull the support slot and the stamp stays where it was; delete the
-      most-recently-touched Event and it moves **backwards**. `updatedStampOf` says this in as many
-      words rather than claiming otherwise, which is where it stood when M1c-08 shipped.
-      The fix is an `AFTER INSERT OR UPDATE OR DELETE` trigger on `event` touching `day.updated_at`,
-      and it belongs here rather than there because "has this Day changed since you last looked" is
-      the question this task is built around — building it twice is how the two answers start
-      disagreeing. Whether `travel` and `accommodation_booking` should touch it too is this task's
-      call, and the Share Link sheet does not read either.
+- [x] **M1c-09** Changed-since-last-viewed highlighting on the Day Sheet.
+      `20260824120000_day_view.sql`, `src/lib/tour/day-view.ts`, and the marker on both screens.
+      **The deferral from M1c-08 is closed, and its supporting claim was false.** It said — and so
+      did `src/lib/tour/share-link.ts` — that `private.set_updated_at` is `BEFORE UPDATE` on `day`
+      and `event` "and on nothing else — checked in `pg_trigger`, not assumed". `pg_trigger` says
+      fourteen tables: the eleven from the core-schema loop plus `venue_person`, `changeset` and
+      `changeset_item`. `venue` is one of them, which matters because `updatedStampOf` reads
+      `venue.updated_at` in the same expression. The mechanism was right — BEFORE UPDATE, so blind
+      to INSERT and DELETE, and that holds for all fourteen — and the census was invented. Both
+      sentences are corrected here. A citation is not a measurement, and this one read like one.
+      **The stamp covers `event` and nothing else, and that is a reversal.** The first version of
+      this branch also hung the trigger on `travel` and `accommodation_booking`, reasoning that all
+      three name exactly one Day and are drawn on that Day's sheet. The adversarial review found
+      what that costs and it is the worst possible audience: `day.updated_at` is granted to `anon`
+      and is the leading term in `updatedStampOf`, so it is the `updated 16:40` a **logged-out
+      promoter** reads in the Share Link footer — and those two tables are exactly the ones a Share
+      Link holder reads zero rows of. Reproduced before it was believed, across two transactions
+      because `now()` is transaction time and a single-transaction test answers "did not move" for
+      the wrong reason: editing a `visibility = 'staff'` booking moved `day.updated_at` from
+      19:58:33.340 to 19:58:33.454, and `has_column_privilege('anon', 'public.day', 'updated_at')`
+      is true. The promoter's footer would have moved for a record they cannot see the existence of.
+      `event` carries no `visibility` column, so every row that moves the stamp is one every reader
+      of the sheet — signed in or holding a link — can already see. Drawing the line at the schema
+      rather than at a judgement about which edits feel sensitive is what makes that checkable.
+      That also dissolves the member-visible leak this entry used to argue for at length: with no
+      `visibility`-bearing table in the trigger set, a member never sees a marker for a record they
+      cannot read, and no sentence on screen has to be careful about it.
+      **Deferred, and it is a real cost rather than a tidy one.** A Travel leg or a hotel booking
+      that changes moves nothing, so it marks nothing and does not date the Share Link footer.
+      Today that costs almost nothing — the app never writes `travel`, and its only write to
+      `accommodation_booking` is the staff/tour toggle in the day editor, which is the leakiest
+      thing that could have moved it. **Whichever task first edits either table owns this**, and
+      what it needs is a second stamp `anon` cannot read, not a wider one that it can. Re-hanging
+      `touch_day_updated_at` on those tables now fails CI in four places, deliberately.
+      `venue` is out for a different reason and always was: organization-level, outlives any Tour,
+      so touching it would fan out to every Day that ever played the room across Tours the editor
+      may not administer. `updatedStampOf` reaches a corrected address through its own
+      `venue.updated_at` term.
+      **`day_view` has one writer and it is not the caller.** `authenticated` holds `select` and
+      nothing else; `public.mark_day_viewed` is `security definer`, derives `organization_id` from
+      the Day rather than trusting a client to send it, gates on `private.can_read_day`, and moves
+      the stamp with `greatest` so two renders racing cannot move a reader's last-viewed backwards.
+      Same shape and same reasons as `create_share_link` and the invite functions (ADR 0005).
+      **Never read is not the same as changed.** A Day with no `day_view` row draws no marker. The
+      alternative lights up the entire tour on a first sign-in, where the marker would mean "you
+      are new here". A Day added to the routing yesterday is likewise new rather than changed.
+      **THE THING THAT NEARLY SANK IT, AND IT WAS NOT PREFETCH.** The Day Sheet stamps as a side
+      effect of rendering, so the question was what else renders one. Measured against
+      `npm run build && npx next start`: signing in and loading the Tour view produced **eight Day
+      Sheet renders and eight `day_view` rows**, for a reader who had opened nothing — M1d-01's
+      service worker follows the Tour view's own `/day/<id>` links to fill the offline cache, and
+      those are ordinary same-origin GETs. The marker would never have fired for anybody. `sw.js`
+      now sends `x-mt-warm: 1` on every crawl fetch and the page skips the stamp when it sees it;
+      re-measured after the fix, the crawl cached all eight Days and wrote zero rows, and opening
+      one Day wrote exactly one.
+      A header rather than a query parameter because the URL is the worker's cache key — a
+      `?warm=1` copy is filed where no navigation can find it.
+      **The guard that was written first could not have worked.** It read `next-router-prefetch`.
+      `headers()` in a Server Component does not receive Next's internal router headers: sent with
+      curl against the production build, `x-probe: yes` and `x-mt-warm: 1` both arrive and appear
+      in `headers().keys()`, while `next-router-prefetch: 1` and `rsc: 1` are absent from that list
+      entirely. **Left open for whoever adds a `loading.tsx`.** With the crawl throttled, loading
+      the Tour view with all eight rows on screen rendered no Day Sheet at all — Next 16.3.1 does
+      not prefetch a fully dynamic route with no `loading.tsx`. Adding one is a one-file change
+      that would turn eight silent prefetches into eight false reads, and nothing in the app can
+      detect it. Re-measure this if that file ever appears.
+      **The Tour view carries the marker too, which is wider than this entry's title.** Said plainly
+      because it is a widening: the Day Sheet is where a change is described, and nobody opens a
+      Day Sheet to find out whether it was worth opening. A blue dot on the row, the blue UPDATED
+      chip on the rows that moved, the band above the sheet. Blue throughout because the palette's
+      three roles are a closed system and none of them is a notice — the call M1d-01's offline
+      banner already made.
+      `TourDay` grew `updated_at`, which forced `NamedDay` out of it: the four naming helpers in
+      `day-list.ts` read only `day_type`, `city` and `venue`, and typing them to that lets
+      `EditorDay` — the Day the editor is editing — keep satisfying them without growing a column
+      it never draws. Not the editor's _rail_, which looks like the same case and is not: the rail
+      goes through `tourDays` and `TOUR_DAY_COLUMNS`, so it reads `updated_at` and ignores it. The
+      first version of this entry and of the comment in `day-list.ts` both said "rail", and the
+      widening grep under AGENTS.md is what caught it — in prose written in the same session as
+      the change it describes.
+      **Asserted rather than claimed.** `constraints.sql` proves all nine cases — three tables ×
+      insert/update/delete — write the Day row, plus the trigger timing out of `pg_trigger`;
+      `rls.sql` proves a Person reads their own `day_view` row and not their colleague's, that
+      `authenticated` has no insert/update/delete grant, and that `mark_day_viewed` answers true
+      for a member and false for a stranger. Both were falsified before being believed: dropping
+      `event_touch_day` fails four assertions, and granting insert plus widening the policy to
+      `can_read_day` fails four more.
+      The `updated_at` assertion cannot be written the obvious way — `now()` is transaction time,
+      so inside the suite's single transaction the trigger writes the value the row already has.
+      `ctid` is the row version and changes on any UPDATE, so it answers the question actually
+      being asked. That is in the file, where the next person to touch it will be standing.
+      **Reviewed adversarially by a fresh-context agent before merge, which is the process
+      (AGENTS.md).** Seventeen findings; every one acted on, two rejected with reasons. Four are
+      worth naming beyond the Share Link reversal above.
+      **The stated reason for `security definer` on the trigger function was unreachable.** It said
+      that without it `day_update_admin` would filter the UPDATE to zero rows and the stamp would
+      fail silently. It cannot: `day_update_admin` is `is_tour_admin(tour_id)`, every policy
+      admitting a write to `event` is `can_admin_day(day_id)` — the same predicate — and
+      `authenticated` holds table UPDATE on `day`. A mechanism claim with no measurement under it,
+      which is the shape this repo keeps producing. `security definer` stays; the reason it stays is
+      now the true one, and `constraints.sql` asserts `prosecdef` on both functions.
+      **Read-before-stamp could swallow a change permanently.** The sheet reads `day.updated_at`,
+      responds, then stamps in an `after` callback; a write committing in that window was recorded
+      as seen by a reader never shown it, and never marked again because the comparison is
+      one-sided. `mark_day_viewed` now takes the render instant, bounded by `least(…, now())` so
+      the future cannot be stamped and `greatest` so the past cannot overwrite a later read.
+      **The editor was marking its own work as news.** `/day/[id]/edit` is a different route and
+      never stamped, so a tour manager who retimed three rows and navigated back read "Changed
+      since you last read this" over rows they had just typed. Every write in `edit/actions.ts` now
+      stamps the Day it changed — writing a row being the strongest evidence there is that you were
+      looking.
+      **`rls.sql` asserted a parity its own comment claimed and it did not measure.** The oracle
+      argument needs a Day you may not read and a Day that does not exist to answer identically;
+      only the first was exercised. Both are now, plus the fact that a refused mark writes no row —
+      counted as the owner, because `day_view_select_own` would hide such a row from any other
+      reader and a count taken as somebody else cannot tell "refused" from "written and invisible".
+      Two rejected. The per-row trigger writes the Day once per Event rather than once per
+      statement; a `REFERENCING NEW TABLE` form would fix it, and a day editor save is a handful of
+      Events on one Day, so it is not worth getting the three `tg_op` arms right in — revisit if
+      M2's apply ever writes Events in bulk. And `harden_schema_advisories.sql` saying
+      `set_updated_at` runs "on every write to eleven tables" was left alone once as historical,
+      then corrected: the count is fourteen and "on every write" is wrong in exactly the way this
+      whole branch is about.
+      **Applied to production ahead of the merge, and verified in step rather than trusted.**
+      `supabase db push`, one migration, `20260824120000`; local and remote now report the same
+      version. Migration first is the right order here: the schema is additive, so the deployed
+      code carries on unaffected, whereas merging first would leave `lastViewedAt` reading a table
+      that does not exist. Checked afterwards against the real project — the table, RLS on, one
+      policy, `select` for `authenticated` and nothing else, no `anon` grant, `execute` on
+      `mark_day_viewed` for `authenticated` and not `anon`, `prosecdef` on both functions, and the
+      trigger AFTER row insert/update/delete on `event` and on no other table. Fifteen checks,
+      all matching local.
+      The behavioural half ran inside a `do` block ending in `raise exception`, so the probe Event
+      it wrote never existed: `insert=t update=t delete=t`, and afterwards production still holds
+      eight Days, zero Events and zero `day_view` rows. That shape is worth reusing — production
+      carries the real tour and ADR 0003 says a fabricated record there is worse than an absent
+      one, so a behavioural check against it has to be one that cannot leave anything behind.
+      One thing the push confirmed independently: `set_updated_at` is on **fourteen** triggers in
+      production too, which is the census this branch corrected in two files and was told was
+      eleven in a third.
+      **Where the widening grep still does not reach.** It found three sentences and missed that
+      one, in a listed root, in a file containing `set_updated_at` — because its output was read as
+      a list of candidates and each hit was not opened. The tool worked; the triage of it did not.
 
 ## M1d — Ship
 

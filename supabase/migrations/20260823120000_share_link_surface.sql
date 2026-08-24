@@ -61,8 +61,12 @@ grant select (
 
 revoke select on public.venue from anon;
 grant select (id, organization_id, name, address, city, updated_at) on public.venue to anon;
--- `updated_at` on both `venue` and `event` feeds the footer's `updated 11:04`, which is the latest
--- thing that changed on the sheet rather than the Day row's own stamp (`updatedStampOf`). Granted
+-- `updated_at` on both `venue` and `event` feeds the footer's `updated 11:04` — the latest thing
+-- that changed on the sheet, taken as a maximum across the rows the sheet draws (`updatedStampOf`).
+-- This comment used to add "rather than the Day row's own stamp", and M1c-09 falsified that half:
+-- `day.updated_at` now moves when an Event is written *or removed*, so it is the leading term
+-- rather than the one being worked around. Both grants below still have that function as their
+-- reader — see `updatedStampOf` for what each of its three terms is still doing. Granted
 -- because it has a consumer: `ends_at_local` was on this list for one draft with none, and a review
 -- asked what it was for. Nothing here is granted speculatively — a column with no reader is a
 -- column nobody can justify narrowing back later.

@@ -188,6 +188,15 @@ begin
      (select id from public.event where day_id = v_day1 and title = 'Set time'),
      jsonb_build_object('starts_at_local', '21:30'));
 
+  -- Changed-since-last-viewed (M1c-09). Two rows on the same Day, one each for admin and crew,
+  -- which is what makes the expected count of 1 an assertion rather than a coincidence: a policy
+  -- scoped to the Day, or to the Tour, would read 2 here and hand each of them the other's reading
+  -- history.
+  insert into public.day_view (organization_id, person_id, day_id, viewed_at)
+  values
+    (org_a, p_admin, v_day1, now() - interval '1 hour'),
+    (org_a, p_crew,  v_day1, now() - interval '1 hour');
+
   insert into _fx values
     ('source', v_source), ('source_other', v_source_other), ('changeset', v_changeset),
     ('tour_other', v_tour_other),
@@ -219,6 +228,9 @@ insert into _expected (population, subject, expected) values
   -- not administer, and these policies are tour-admin (M2-01).
   ('admin', 'source', 1), ('admin', 'changeset', 1), ('admin', 'changeset_item', 2),
   ('admin', 'venue_person', 1),
+  -- One of the two `day_view` rows on this Day: their own. Two would mean a Person can read what
+  -- their colleagues have and have not looked at (M1c-09).
+  ('admin', 'day_view', 1),
 
   -- crew: the same Tour, minus the two records marked visibility = 'staff', minus the links
   ('crew', 'organization', 1), ('crew', 'person', 3), ('crew', 'venue', 2),
@@ -229,7 +241,7 @@ insert into _expected (population, subject, expected) values
   -- The zeroes ADR 0003 asks for. Crew are on the Tour and read the Day Sheet; the email the Day
   -- Sheet was extracted from carries the guarantee, the promoter's mobile and the deal memo.
   ('crew', 'source', 0), ('crew', 'changeset', 0), ('crew', 'changeset_item', 0),
-  ('crew', 'venue_person', 1),
+  ('crew', 'venue_person', 1), ('crew', 'day_view', 1),
 
   -- stranger: in the organization, so the place library; on no Tour, so no Tour
   ('stranger', 'organization', 1), ('stranger', 'person', 2), ('stranger', 'venue', 2),
@@ -238,7 +250,7 @@ insert into _expected (population, subject, expected) values
   ('stranger', 'travel', 0), ('stranger', 'tour_person', 0), ('stranger', 'share_link', 0),
   ('stranger', 'person_invite', 0),
   ('stranger', 'source', 0), ('stranger', 'changeset', 0), ('stranger', 'changeset_item', 0),
-  ('stranger', 'venue_person', 1),
+  ('stranger', 'venue_person', 1), ('stranger', 'day_view', 0),
 
   -- outsider: another organization entirely. Sees their own org row and themselves, nothing of A
   ('outsider', 'organization', 1), ('outsider', 'person', 1), ('outsider', 'venue', 0),
@@ -247,7 +259,7 @@ insert into _expected (population, subject, expected) values
   ('outsider', 'travel', 0), ('outsider', 'tour_person', 0), ('outsider', 'share_link', 0),
   ('outsider', 'person_invite', 0),
   ('outsider', 'source', 0), ('outsider', 'changeset', 0), ('outsider', 'changeset_item', 0),
-  ('outsider', 'venue_person', 0),
+  ('outsider', 'venue_person', 0), ('outsider', 'day_view', 0),
 
   -- share_link: one Day, its Events, its Venue, and the Tour and Act names for the header.
   -- The zeroes on accommodation_booking and travel are ADR 0002's whole reason for existing.
@@ -275,7 +287,7 @@ insert into _expected (population, subject, expected) values
   -- `venue_person` stayed shut anyway, because `design/ShareLink.dc.html` draws no PRODUCTION line.
   -- The contact it draws is the **Tour's** manager, not the room's. So a promoter still cannot read
   -- who runs the venue, and this zero is now the artboard's decision rather than a side effect.
-  ('share_link', 'venue_person', 0);
+  ('share_link', 'venue_person', 0), ('share_link', 'day_view', 0);
 
 -- Expired, revoked and tokenless all see nothing anywhere.
 insert into _expected (population, subject, expected)
@@ -284,7 +296,7 @@ from unnest(array['share_link_expired', 'share_link_revoked', 'anon']) p
 cross join unnest(array[
   'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
   'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite', 'source',
-  'changeset', 'changeset_item', 'venue_person'
+  'changeset', 'changeset_item', 'venue_person', 'day_view'
 ]) s;
 
 -- Measure --------------------------------------------------------------------------------------
@@ -298,7 +310,7 @@ declare
   tables text[] := array[
     'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
     'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite',
-    'source', 'changeset', 'changeset_item', 'venue_person'
+    'source', 'changeset', 'changeset_item', 'venue_person', 'day_view'
   ];
   pops text[] := array[
     'admin', 'crew', 'stranger', 'outsider',
@@ -359,6 +371,7 @@ begin
     from jsonb_array_elements(collected) e;
   end loop;
 
+
   perform set_config('request.jwt.claims', '', true);
   perform set_config('request.headers', '', true);
 end;
@@ -398,6 +411,8 @@ declare
                            and full_name = 'Fixture Production');
   affected int;
   outcome text;
+  marked boolean;
+  marked_missing boolean;
   n bigint;
 begin
   select id into p_stranger from public.person
@@ -918,6 +933,76 @@ begin
   insert into _writes values (
     'anon may select public.share_link', 'no',
     case when has_table_privilege('anon', 'public.share_link', 'select') then 'yes' else 'no' end);
+
+  /*
+   * M1c-09 — `day_view` has exactly one writer, and it is not the caller.
+   *
+   * `mark_day_viewed` is `security definer` so it can write a row `authenticated` holds no grant
+   * for, which makes the grants the fence and the function the only gate in it. The table
+   * privileges are the half that would go quietly wrong: a later migration adding `grant insert`
+   * to make some other screen easier leaves every row count in this suite green while turning
+   * "when did you last read this" into a field anybody can set to anything.
+   */
+  insert into _writes
+  select 'authenticated may ' || priv || ' public.day_view', expected,
+         case when has_table_privilege('authenticated', 'public.day_view', priv)
+              then 'yes' else 'no' end
+  from (values ('select', 'yes'), ('insert', 'no'), ('update', 'no'), ('delete', 'no'))
+    as g(priv, expected);
+
+  insert into _writes values (
+    'anon may select public.day_view', 'no',
+    case when has_table_privilege('anon', 'public.day_view', 'select') then 'yes' else 'no' end);
+
+  insert into _writes values (
+    'authenticated may execute mark_day_viewed', 'yes',
+    case when has_function_privilege('authenticated', 'public.mark_day_viewed(uuid, timestamptz)', 'execute')
+         then 'yes' else 'no' end);
+  insert into _writes values (
+    'anon may execute mark_day_viewed', 'no',
+    case when has_function_privilege('anon', 'public.mark_day_viewed(uuid, timestamptz)', 'execute')
+         then 'yes' else 'no' end);
+
+  -- ...and the gate itself. All three arms, because a review pointed out that the sentence which
+  -- used to sit here asserted a parity the test never measured: a member stamps the Day, a Person
+  -- on no Tour gets `false`, and a Day id that does not exist gets `false` too. The last two have
+  -- to be indistinguishable — otherwise this is an oracle for which Day ids are real, on the ids
+  -- M1c-08 hands to promoters — and asserting only one of them proves nothing about the pair.
+  execute 'set local role none';
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_crew'), 'role', 'authenticated')::text,
+    true);
+  set local role authenticated;
+  select public.mark_day_viewed(day1) into marked;
+  execute 'set local role none';
+  insert into _writes values ('crew marks a Day on their Tour', 'true', marked::text);
+
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_stranger'), 'role', 'authenticated')::text,
+    true);
+  set local role authenticated;
+  select public.mark_day_viewed(day1) into marked;
+  select public.mark_day_viewed(gen_random_uuid()) into marked_missing;
+  execute 'set local role none';
+  insert into _writes values ('stranger marks a Day on a Tour they are not on', 'false', marked::text);
+  insert into _writes values ('stranger marks a Day id that does not exist', 'false', marked_missing::text);
+
+  -- And that the refusal wrote nothing. Counted here, as the owner, rather than under the
+  -- stranger's own role: `day_view_select_own` would hide a stranger's row from every other
+  -- reader, so a count taken as somebody else cannot tell "refused" from "written and invisible".
+  select count(*) into affected
+    from public.day_view where person_id = (select id from public.person
+                                             where auth_user_id = (select v from _fx where k = 'au_stranger'));
+  insert into _writes values ('a refused mark writes no row', '0 rows', affected || ' rows');
+
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_crew'), 'role', 'authenticated')::text,
+    true);
+  set local role authenticated;
+  select count(*) into affected from public.day_view where day_id = day1;
+  execute 'set local role none';
+  insert into _writes values (
+    'crew still reads one day_view row after both calls', '1 rows', affected || ' rows');
 
   perform set_config('request.jwt.claims', '', true);
   perform set_config('request.headers', '', true);

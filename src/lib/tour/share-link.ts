@@ -101,28 +101,42 @@ export function shareContactsOf(day: ShareDay): SheetContact[] {
  * A Share Link is forwarded, screenshotted and read hours later off a phone in a production office.
  * The failure it exists to prevent is the one M1d-01 wrote a whole offline banner about: somebody
  * acting on a set time that moved this morning, with no way to tell how old what they are looking
- * at is. So the stamp is the latest thing that changed on this sheet, not the Day row's own
- * `updated_at` — editing an Event does not touch `day.updated_at`, so the Day alone would say
- * "updated 09:00" over a schedule somebody rewrote at 16:00, which is worse than no stamp because
- * it is a claim.
+ * at is. So the stamp is the latest thing that changed on this sheet.
  *
- * **WHAT IT STILL CANNOT SEE, because the first version of this comment claimed more than the code
- * delivers and a review caught it.** This is a maximum over rows that are *present*, so it moves
- * when a row is written and cannot move when one is taken away: `private.set_updated_at` is
- * `BEFORE UPDATE` on `event` and on `day` and on nothing else — checked in `pg_trigger`, not
- * assumed — so deleting an Event leaves every remaining stamp exactly where it was. Pull the
- * support slot at 16:00 and the footer still says whatever the last edit said, which is the precise
- * failure the paragraph above says this prevents. A deletion can even move the stamp *backwards*,
- * if the row removed was the most recently touched one.
+ * **THE DELETION HOLE IS CLOSED, AS OF M1c-09.** This function used to be a maximum over rows that
+ * are *present*, which meant it moved when a row was written and could not move when one was taken
+ * away — pull the support slot at 16:00 and the footer still said whatever the last edit said,
+ * which is precisely the failure the paragraph above says it prevents.
+ * `20260824120000_day_view.sql` added an `AFTER INSERT OR UPDATE OR DELETE` trigger on `event`
+ * that touches `day.updated_at`, so a deletion now moves the Day's own stamp. Measured against the local stack, on the fixture Day: after deleting one Event,
+ * `day.updated_at` was 19:37:54 while the newest surviving `event.updated_at` was 19:37:34 — the
+ * Day's stamp ahead of every row still there, which is exactly what a maximum over present rows
+ * cannot produce.
  *
- * Closing it properly means an `AFTER INSERT OR UPDATE OR DELETE` trigger on `event` touching
- * `day.updated_at`, which is a migration and is recorded against M1c-09 — the task that needs
- * exactly this machinery for changed-since-last-viewed, and the wrong thing to build twice.
- * Until then the stamp is "the last time something on this sheet was written", which is true, and
- * narrower than it reads at a glance.
+ * **The three terms below are therefore not redundant, and each is here for its own reason.**
+ * `day.updated_at` is the one that sees a deletion. The Events are still in the maximum because
+ * the trigger is not retroactive: a row edited before that migration left its Day's stamp where it
+ * was, so on data that predates it the Day alone can still read older than its own schedule.
+ * `venue.updated_at` is load-bearing rather than belt-and-braces — a Venue is organization-level
+ * and outlives any Tour, so the trigger deliberately does not touch every Day that ever played the
+ * room, and a corrected address reaches this stamp through this term and no other.
  *
- * `venue.updated_at` is in the maximum because a room's address changing changes this sheet, and
- * because a column granted to `anon` with no consumer is a grant nobody can justify later.
+ * **`travel` and `accommodation_booking` are deliberately not in the trigger and must not be added
+ * to it, and this function is the reason.** A draft of that migration had them, on the reasoning
+ * that both hang off one Day. But `day.updated_at` is granted to `anon` and read right here, and
+ * those are precisely the two tables a Share Link holder reads zero rows of — so stamping from
+ * them would move a promoter's footer for a staff-only hotel booking they cannot see the existence
+ * of. Measured before it was changed: a `visibility = 'staff'` booking edit moved
+ * `day.updated_at` from 19:58:33.340 to 19:58:33.454. `constraints.sql` now fails if either
+ * trigger comes back. The cost is that a hotel or a Travel leg changing does not date this
+ * footer, which is recorded against M1c-09 for whichever task first edits either table.
+ *
+ * A note on a claim this comment used to make, since it is the kind this repo keeps producing.
+ * It said `private.set_updated_at` was `BEFORE UPDATE` on `event` and on `day` "and on nothing
+ * else — checked in `pg_trigger`, not assumed". `pg_trigger` says fourteen tables, `venue` among
+ * them, which matters because `venue.updated_at` is read in the very same expression. The half
+ * that was doing the work — BEFORE UPDATE, so blind to INSERT and DELETE — was right, and held for
+ * all fourteen.
  *
  * In the Day's zone, like every other time on the sheet (docs/adr/0001) — see `clockTimeIn`.
  */

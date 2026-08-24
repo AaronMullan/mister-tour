@@ -42,6 +42,7 @@ export function DayRow({
   day,
   isToday,
   setTime,
+  changed,
 }: {
   day: TourDay;
   isToday: boolean;
@@ -52,6 +53,12 @@ export function DayRow({
    * are in is the one thing you already know.
    */
   setTime: string | null;
+  /**
+   * Something drawn on this Day's sheet moved since this reader last opened it (M1c-09). False for
+   * a Day they have never opened, which is deliberate and is argued in `day-view.ts`: never read is
+   * not the same as changed, and drawing it as one would light up the whole tour on a first sign-in.
+   */
+  changed: boolean;
 }) {
   const state = isToday ? "today" : "other";
 
@@ -132,6 +139,31 @@ export function DayRow({
             {unresolved && <UnresolvedChip label={unresolved} className="shrink-0" />}
           </span>
         </span>
+
+        {/*
+         * The changed marker: a blue dot, before the TODAY badge on the one row that has one.
+         *
+         * A dot rather than the Day Sheet's UPDATED chip because a row is 44px with a venue name
+         * already truncating in it, and a second word would push the city out of a row whose whole
+         * job is to say where you are. It is blue for the reason the band on the sheet is — the
+         * three palette roles are a closed system and none of them is a notice, so structure's
+         * colour is what points at something.
+         *
+         * The text is `sr-only` rather than absent: a dot is not a word, and this is the only
+         * signal on the row that the Day has moved. It goes inside the link, which is what a
+         * screen reader reads as one item.
+         *
+         * `print:hidden` on the wrapper, so the sentence goes with the dot rather than being left
+         * behind in the accessible name of a printed page. The band and the chip on the Day Sheet
+         * are hidden for the same reason and it applies here too — a printed tour list has no
+         * reader for "since you last looked" to be about, and `globals.css` prints this screen.
+         */}
+        {changed && (
+          <span className="flex shrink-0 items-center print:hidden">
+            <span className="sr-only">Changed since you last read this</span>
+            <span aria-hidden className="bg-blue size-2 rounded-full" />
+          </span>
+        )}
 
         {isToday && (
           <span className="font-label text-ground bg-blue text-11 tracking-16 shrink-0 px-1.75 py-0.75 font-bold uppercase">

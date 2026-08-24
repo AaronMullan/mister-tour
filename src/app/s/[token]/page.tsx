@@ -191,7 +191,14 @@ export default async function ShareLinkPage({ params }: PageProps<"/s/[token]">)
             page shows whatever is current each time you open it.
           </p>
         ) : (
-          <Schedule rows={rows} />
+          /*
+           * `viewedAt={null}`, so no row is ever marked UPDATED here, and that is a statement
+           * rather than a default. Changed-since-last-viewed is per Person (M1c-09) and a Share
+           * Link holder is not one — the whole point of the token is that it carries no identity
+           * (M1a-04). There is nothing to compare against, and the footer's `updated` stamp is the
+           * freshness signal this page has instead.
+           */
+          <Schedule viewedAt={null} rows={rows} />
         )}
       </section>
 

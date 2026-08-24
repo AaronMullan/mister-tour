@@ -1,6 +1,9 @@
 import { MonoTime, NextDayBadge } from "@/components/mono-time";
 import { cn } from "@/lib/cn";
 import type { ScheduleRow } from "@/lib/tour/day-sheet";
+import { changedSince } from "@/lib/tour/day-view";
+
+import { ChangedChip } from "./sections";
 
 /**
  * The schedule, from `design/Main.dc.html` (M1c-04).
@@ -43,17 +46,41 @@ function emphasisOf(row: ScheduleRow): Emphasis {
   return "plain";
 }
 
-export function Schedule({ rows }: { rows: ScheduleRow[] }) {
+export function Schedule({
+  rows,
+  viewedAt,
+}: {
+  rows: ScheduleRow[];
+  /**
+   * When this reader last opened the Day, or null if they never have (M1c-09). Passed down rather
+   * than resolved here: the stamp is one row of `day_view` read once by the page, and a component
+   * that queried for it would ask again per schedule row.
+   */
+  viewedAt: string | null;
+}) {
   return (
     <ol>
       {rows.map((row, index) => (
-        <ScheduleEntry key={row.event.id} row={row} index={index} />
+        <ScheduleEntry
+          key={row.event.id}
+          row={row}
+          index={index}
+          changed={changedSince(row.event.updated_at, viewedAt)}
+        />
       ))}
     </ol>
   );
 }
 
-function ScheduleEntry({ row, index }: { row: ScheduleRow; index: number }) {
+function ScheduleEntry({
+  row,
+  index,
+  changed,
+}: {
+  row: ScheduleRow;
+  index: number;
+  changed: boolean;
+}) {
   const state = emphasisOf(row);
 
   /*
@@ -79,6 +106,7 @@ function ScheduleEntry({ row, index }: { row: ScheduleRow; index: number }) {
         <span className="flex flex-wrap items-center gap-2">
           <span className={TITLE[state]}>{row.event.title}</span>
           {row.event.day_offset === 1 && <NextDayBadge />}
+          {changed && <ChangedChip />}
           {/*
            * The Event's own zone, on the rows that are not in the Day's (docs/adr/0001). A Day
            * that crosses zones holds its Events in different ones, and a time printed without

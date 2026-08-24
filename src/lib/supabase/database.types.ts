@@ -373,6 +373,49 @@ export type Database = {
           },
         ]
       }
+      day_view: {
+        Row: {
+          day_id: string
+          organization_id: string
+          person_id: string
+          viewed_at: string
+        }
+        Insert: {
+          day_id: string
+          organization_id: string
+          person_id: string
+          viewed_at?: string
+        }
+        Update: {
+          day_id?: string
+          organization_id?: string
+          person_id?: string
+          viewed_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "day_view_day_id_fkey"
+            columns: ["day_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "day"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "day_view_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "day_view_person_id_fkey"
+            columns: ["person_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "person"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
       event: {
         Row: {
           created_at: string
@@ -1045,6 +1088,10 @@ export type Database = {
           share_link_id: string
           share_token: string
         }[]
+      }
+      mark_day_viewed: {
+        Args: { p_day_id: string; p_viewed_at?: string }
+        Returns: boolean
       }
       share_link_expires_at: { Args: never; Returns: string }
     }

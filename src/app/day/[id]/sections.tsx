@@ -84,6 +84,30 @@ export function StaffOnlyBadge() {
 }
 
 /**
+ * The blue UPDATED chip: this row moved since the reader last opened the Day (M1c-09).
+ *
+ * The same outline shape as `UnresolvedChip` and a different role, which is the distinction the
+ * palette is built on: amber means a human still has to decide something, blue means the app is
+ * telling you where to look. Beside the row's own words rather than as a colour on the row,
+ * because two of the three schedule rows are already banded orange and a fourth background would
+ * be a hue the system does not have.
+ *
+ * The `sr-only` prefix is the whole sentence for a reader who cannot see it sitting under a band
+ * that already said it once: "Updated" alone, announced mid-row, is a word with no subject.
+ *
+ * Hidden in print for the same reason the band is (M1c-06) — a printed sheet has no reader for
+ * "since you last looked" to be about.
+ */
+export function ChangedChip() {
+  return (
+    <span className="font-label text-blue border-blue text-11 tracking-14 border px-1.25 uppercase print:hidden">
+      <span className="sr-only">Changed since you last read this — </span>
+      Updated
+    </span>
+  );
+}
+
+/**
  * `PRODUCTION  Dana Whitfield · +1 831 555 0147` — a labelled line under the venue.
  *
  * The label column is the artboard's 78px, and a longer label wraps inside it rather than pushing

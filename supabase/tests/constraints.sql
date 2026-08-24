@@ -627,6 +627,184 @@ begin
 end;
 $$;
 
+
+-- M1c-09: the Day's stamp, and day_view's two composite keys ------------------------------------
+--
+-- `private.touch_day_updated_at` is what makes `day.updated_at` mean "the schedule on this Day
+-- moved" rather than "the Day row was edited". Everything downstream of it — the Share Link
+-- footer's `updated 11:04`, the changed-since-last-viewed marker — is only as true as this trigger,
+-- and a dropped one fails silently: every screen keeps rendering, and every stamp is quietly wrong.
+--
+-- **The negative half is the more important one, and it is here because a review found it missing
+-- from the design rather than from the tests.** `day.updated_at` is granted to `anon`, so it is
+-- what a logged-out Share Link holder reads in the footer. `travel` and `accommodation_booking`
+-- are the two tables such a holder reads zero rows of, so a trigger on either publishes the timing
+-- of touring-party edits to a forwarded link. The first version of this migration had exactly
+-- that. The assertions below pin the answer in both directions, so re-hanging the trigger on
+-- either table fails CI rather than being noticed by the next reviewer.
+--
+-- **The obvious assertion cannot be written here, and the reason is worth knowing.** `now()` is
+-- transaction time, so inside this suite's single transaction the value the trigger writes is the
+-- same value every other statement wrote — an `updated_at` comparison would pass whether the
+-- trigger fired or not, and it is how the leak above was very nearly declared unreproducible.
+-- `ctid` is the row version and changes on every UPDATE regardless of whether any column's value
+-- changed, so it answers the question actually being asked: was the Day row written at all.
+-- Forcing an old `updated_at` on the Day would work for the INSERT case only — `day_set_updated_at`
+-- is BEFORE UPDATE, so an explicit stamp survives an INSERT and cannot survive an UPDATE, which
+-- leaves no way to set it back before the delete case.
+
+do $$
+declare
+  org uuid; act uuid; tour uuid; venue uuid; accom uuid;
+  d uuid; child uuid;
+  before_ctid tid; after_ctid tid;
+  tbl text;
+  op text;
+  should_move boolean;
+  seq int := 0;
+  outcome text;
+begin
+  insert into public.organization (name) values ('Stamp Org') returning id into org;
+  insert into public.act (organization_id, name) values (org, 'Stamp Act') returning id into act;
+  insert into public.tour (organization_id, act_id, name)
+    values (org, act, 'Stamp Tour') returning id into tour;
+  insert into public.venue (organization_id, name) values (org, 'Stamp Venue') returning id into venue;
+  insert into public.accommodation (organization_id, name)
+    values (org, 'Stamp Hotel') returning id into accom;
+
+  foreach tbl in array array['event', 'travel', 'accommodation_booking'] loop
+    should_move := tbl = 'event';
+
+    foreach op in array array['insert', 'update', 'delete'] loop
+      seq := seq + 1;
+
+      -- A Day of its own per case: `day_unique_per_tour` is unique on (tour_id, date), and each
+      -- case has to start from a Day nothing has touched yet.
+      insert into public.day (organization_id, tour_id, date)
+        values (org, tour, date '2001-01-01' + seq)
+        returning id into d;
+
+      -- The child row exists before the measurement in every case but the insert, whose
+      -- measurement *is* the insert.
+      if op <> 'insert' then
+        if tbl = 'event' then
+          insert into public.event (organization_id, day_id, title)
+            values (org, d, 'Stamp probe') returning id into child;
+        elsif tbl = 'travel' then
+          insert into public.travel (organization_id, day_id, mode)
+            values (org, d, 'drive') returning id into child;
+        else
+          insert into public.accommodation_booking (organization_id, day_id, accommodation_id)
+            values (org, d, accom) returning id into child;
+        end if;
+      end if;
+
+      select t.ctid into before_ctid from public.day t where t.id = d;
+
+      if op = 'insert' then
+        if tbl = 'event' then
+          insert into public.event (organization_id, day_id, title) values (org, d, 'Stamp probe');
+        elsif tbl = 'travel' then
+          insert into public.travel (organization_id, day_id, mode) values (org, d, 'drive');
+        else
+          insert into public.accommodation_booking (organization_id, day_id, accommodation_id)
+            values (org, d, accom);
+        end if;
+      elsif op = 'update' then
+        execute format('update public.%I set notes = $1 where id = $2', tbl)
+          using 'moved', child;
+      else
+        execute format('delete from public.%I where id = $1', tbl) using child;
+      end if;
+
+      select t.ctid into after_ctid from public.day t where t.id = d;
+
+      insert into _results values (
+        format('%s %s %s the Day row', tbl, op,
+               case when should_move then 'writes' else 'leaves' end),
+        case when should_move then 'day row written' else 'day row untouched' end,
+        case when after_ctid is distinct from before_ctid then 'day row written'
+             else 'day row untouched' end
+      );
+    end loop;
+  end loop;
+
+  -- The structural half. `tgtype` bit 0 is row-level, bit 1 is BEFORE — an AFTER row trigger has
+  -- bit 0 set and bit 1 clear — and bits 2, 3 and 4 are INSERT, DELETE and UPDATE.
+  select case
+           when count(*) = 0 then 'missing'
+           when bool_and((t.tgtype & 1) = 1 and (t.tgtype & 2) = 0
+                         and (t.tgtype & 4) = 4 and (t.tgtype & 8) = 8 and (t.tgtype & 16) = 16)
+             then 'after row insert/update/delete'
+           else 'wrong timing or events'
+         end
+    into outcome
+    from pg_trigger t
+    join pg_class c on c.oid = t.tgrelid
+    join pg_proc f on f.oid = t.tgfoid
+   where c.relname = 'event' and f.proname = 'touch_day_updated_at' and not t.tgisinternal;
+
+  insert into _results values (
+    'event trigger timing', 'after row insert/update/delete', coalesce(outcome, 'missing'));
+
+  -- ...and that it is hung on nothing else, which is the schema statement of the paragraph above.
+  select count(*) into seq
+    from pg_trigger t
+    join pg_class c on c.oid = t.tgrelid
+    join pg_proc f on f.oid = t.tgfoid
+   where f.proname = 'touch_day_updated_at' and not t.tgisinternal
+     and c.relname <> 'event';
+  insert into _results values (
+    'touch_day_updated_at is on event and nothing else', '0 other tables', seq || ' other tables');
+
+  -- Both stamp writers stay `security definer`: a `create or replace` that dropped it would leave
+  -- every assertion above green and the stamp silently subject to the caller's own policies.
+  insert into _results
+  select 'private.' || proname || ' is security definer', 'yes',
+         case when prosecdef then 'yes' else 'no' end
+  from pg_proc where proname = 'touch_day_updated_at';
+
+  insert into _results
+  select 'public.mark_day_viewed is security definer', 'yes',
+         case when prosecdef then 'yes' else 'no' end
+  from pg_proc where proname = 'mark_day_viewed';
+end;
+$$;
+
+-- day_view carries the organization on both of its references, so neither end can point across
+-- tenants (M1a-09's rule, applied to M1c-09's table).
+
+do $$
+declare
+  org_a uuid := (select v from _fx where k = 'org_a');
+  org_b uuid := (select v from _fx where k = 'org_b');
+  day_a uuid := (select v from _fx where k = 'day_a');
+  cross_person uuid;
+  outcome text;
+begin
+  insert into public.person (organization_id, full_name)
+    values (org_b, 'View Outsider') returning id into cross_person;
+
+  -- A Person from B claiming to have read a Day in A, filed under A.
+  begin
+    insert into public.day_view (organization_id, person_id, day_id)
+      values (org_a, cross_person, day_a);
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('day_view person across organizations', 'refused', outcome);
+
+  -- ...and the same row filed under B, where the Day is not.
+  begin
+    insert into public.day_view (organization_id, person_id, day_id)
+      values (org_b, cross_person, day_a);
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('day_view day across organizations', 'refused', outcome);
+end;
+$$;
+
 -- Report -----------------------------------------------------------------------------------------
 
 create temporary table _report on commit drop as

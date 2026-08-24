@@ -15,6 +15,7 @@ import {
   tourCountsLabel,
 } from "@/lib/tour/day-list";
 import { setTimeOf } from "@/lib/tour/day-sheet";
+import { type DayViewStamps, changedSince, lastViewedAt } from "@/lib/tour/day-view";
 
 import { signOut } from "./auth/actions";
 import { DayRow } from "./day-row";
@@ -137,6 +138,23 @@ export default async function TourPage() {
   }
 
   /*
+   * Changed-since-last-viewed (M1c-09), and this screen is where it has to be findable.
+   *
+   * The Day Sheet is where a change is described — which rows moved, under a band that says so —
+   * but nobody opens a Day Sheet to find out whether it was worth opening. So the list carries the
+   * marker and the sheet carries the detail. That is a widening of the backlog entry's wording,
+   * which names the Day Sheet only; it is recorded there as a widening rather than left to look
+   * like the task as written.
+   *
+   * One query for the whole tour rather than one per row, and no `person_id` filter: RLS scopes
+   * `day_view` to the reader (docs/adr/0002), so what comes back is already theirs.
+   */
+  const viewed = await lastViewedAt(
+    supabase,
+    days.map((day) => day.id),
+  );
+
+  /*
    * Both ends of a Tour are nullable, and a run whose last date is not booked yet is an ordinary
    * thing rather than bad data. Each end falls back to the Days there actually are, separately —
    * a Tour with a start and no end still knows when its last Day is.
@@ -166,7 +184,7 @@ export default async function TourPage() {
           No days on this tour yet. They turn up here as soon as the routing is in.
         </p>
       ) : (
-        <DayList days={days} todayId={today?.id ?? null} setTime={setTime} />
+        <DayList days={days} todayId={today?.id ?? null} setTime={setTime} viewed={viewed} />
       )}
 
       <TourNav />
@@ -199,10 +217,13 @@ function DayList({
   days,
   todayId,
   setTime,
+  viewed,
 }: {
   days: TourDay[];
   todayId: string | null;
   setTime: string | null;
+  /** When this reader last opened each Day they have opened at all (M1c-09). */
+  viewed: DayViewStamps;
 }) {
   const groups = groupByLeg(days);
   const hasLegs = groups.some((group) => group.leg !== null);
@@ -233,6 +254,7 @@ function DayList({
                   day={day}
                   isToday={day.id === todayId}
                   setTime={day.id === todayId ? setTime : null}
+                  changed={changedSince(day.updated_at, viewed.get(day.id))}
                 />
               ))}
             </ol>

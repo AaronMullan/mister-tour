@@ -12,6 +12,7 @@ import {
   VISIBILITIES,
 } from "@/lib/supabase/types";
 import type { Visibility } from "@/lib/supabase/types";
+import { markDayViewed } from "@/lib/tour/day-view";
 
 import type { WriteState } from "./write-state";
 
@@ -69,7 +70,17 @@ async function write(
   run: (
     who: SignedInPerson,
   ) => PromiseLike<{ data: { id: string }[] | null; error: PostgrestError | null }>,
-  { revalidate }: { revalidate?: string } = {},
+  /**
+   * `stampDay` is the Day this write changed, and passing it stops the editor marking its own work
+   * as news (M1c-09). `private.touch_day_updated_at` moves `day.updated_at` on every Event write,
+   * and the Day Sheet compares that against `day_view.viewed_at` — which the editor route never
+   * touches, because it is a different route. So without this, a tour manager who retimes three
+   * rows and navigates back reads "Changed since you last read this" over three rows they just
+   * typed, and the Tour view grows a dot on the Day they were working on. The marker means "this
+   * moved while you weren't looking"; writing a row is the strongest evidence there is that you
+   * were.
+   */
+  { revalidate, stampDay }: { revalidate?: string; stampDay?: string } = {},
 ): Promise<WriteState> {
   const who = await requireSignedInPerson();
 
@@ -92,6 +103,12 @@ async function write(
   if (!data || data.length === 0) {
     console.warn("[day-editor] write matched no rows — RLS refused it silently");
     return { status: "refused", message: REFUSED };
+  }
+
+  if (stampDay) {
+    // After the write and never before it: the point is to record the state this Person has
+    // just put the Day into. Failure is logged inside and swallowed, and costs one stale marker.
+    await markDayViewed(who.supabase, stampDay);
   }
 
   if (revalidate) {
@@ -153,7 +170,7 @@ export async function setDayType(_previous: WriteState, formData: FormData): Pro
   return write(
     ({ supabase }) =>
       supabase.from("day").update({ day_type: dayType }).eq("id", dayId).select("id"),
-    { revalidate: `/day/${dayId}` },
+    { revalidate: `/day/${dayId}`, stampDay: dayId },
   );
 }
 
@@ -179,7 +196,7 @@ export async function setDayNotes(_previous: WriteState, formData: FormData): Pr
         .update({ notes: text(formData, "notes") })
         .eq("id", dayId)
         .select("id"),
-    { revalidate: `/day/${dayId}` },
+    { revalidate: `/day/${dayId}`, stampDay: dayId },
   );
 }
 
@@ -305,7 +322,7 @@ export async function saveEvent(_previous: WriteState, formData: FormData): Prom
         .insert({ ...fields, day_id: dayId, organization_id: day.organization_id })
         .select("id");
     },
-    { revalidate: `/day/${dayId}` },
+    { revalidate: `/day/${dayId}`, stampDay: dayId },
   );
 }
 
@@ -322,7 +339,7 @@ export async function deleteEvent(_previous: WriteState, formData: FormData): Pr
   return write(
     ({ supabase }) =>
       supabase.from("event").delete().eq("id", eventId).eq("day_id", dayId).select("id"),
-    { revalidate: `/day/${dayId}` },
+    { revalidate: `/day/${dayId}`, stampDay: dayId },
   );
 }
 
@@ -353,6 +370,6 @@ export async function setBookingVisibility(
         .update({ visibility })
         .eq("id", bookingId)
         .select("id"),
-    { revalidate: `/day/${dayId}` },
+    { revalidate: `/day/${dayId}`, stampDay: dayId },
   );
 }

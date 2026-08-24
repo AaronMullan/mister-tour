@@ -16,7 +16,8 @@ import { calendarDateIn } from "@/lib/tour/dates";
  * `venue` embeds by table name rather than by column: `day_venue_id_fkey` is composite as of
  * M1a-09 — `(venue_id, organization_id)` — and PostgREST names that relationship after the table.
  */
-export const TOUR_DAY_COLUMNS = "id, date, day_type, leg, city, timezone, venue(name, city)";
+export const TOUR_DAY_COLUMNS =
+  "id, date, day_type, leg, city, timezone, updated_at, venue(name, city)";
 
 export type TourDay = {
   id: string;
@@ -25,6 +26,13 @@ export type TourDay = {
   leg: string | null;
   city: string | null;
   timezone: string;
+  /**
+   * When anything drawn on this Day's sheet last moved — the Day, its schedule, its Travel or its
+   * bookings, because `20260824120000_day_view.sql` made the stamp cover all four (M1c-09). Read
+   * here rather than only on the Day Sheet so the Tour view can mark a Day that changed since this
+   * reader last opened it, which is the only place they would find out.
+   */
+  updated_at: string;
   venue: { name: string; city: string | null } | null;
 };
 
@@ -74,13 +82,38 @@ function present(value: string | null | undefined): string | null {
   return value?.trim() || null;
 }
 
+/**
+ * What it takes to *name* a Day — the fields the four helpers below actually read.
+ *
+ * `TourDay`, the Day Sheet's `SheetDay` and the day editor's `EditorDay` all satisfy this
+ * structurally, which is the point: one implementation of "what is this Day called" for every
+ * screen that has to say it, and no screen obliged to select a column it never draws.
+ *
+ * M1c-09 is what forced it out of `TourDay`. The changed marker needs `updated_at` on the Tour
+ * view, so `TourDay` grew the column — and `EditorDay`, the shape the day editor selects for the
+ * Day it is *editing*, would have had to grow it too, purely to keep satisfying a type it only
+ * ever used to put a name on the screen. `DAY_EDITOR_COLUMNS` still carries no `updated_at`
+ * because of this.
+ *
+ * The editor's rail is not the case this saves and it is worth saying so, because it looks like
+ * it: the rail calls `tourDays`, which selects `TOUR_DAY_COLUMNS`, so it does read `updated_at`
+ * and does nothing with it. That is one column on a tour's worth of rows on a screen that is
+ * already loading the whole tour, and sharing one definition of a Day between the rail and the
+ * list it mirrors is worth more than saving it.
+ */
+export type NamedDay = {
+  day_type: DayType;
+  city: string | null;
+  venue: { name: string; city: string | null } | null;
+};
+
 /** The Venue this Day names, if it names one. */
-export function venueOf(day: TourDay): string | null {
+export function venueOf(day: NamedDay): string | null {
   return present(day.venue?.name);
 }
 
 /** The place a Day names: its Venue if it has one, otherwise its city. */
-export function placeOf(day: TourDay): string | null {
+export function placeOf(day: NamedDay): string | null {
   return venueOf(day) ?? present(day.city) ?? present(day.venue?.city);
 }
 
@@ -91,7 +124,7 @@ export function placeOf(day: TourDay): string | null {
  * typed for that date and the Venue's is what the room's record says. They agree today and the
  * Day is the more specific of the two.
  */
-export function placeDetailOf(day: TourDay): string | null {
+export function placeDetailOf(day: NamedDay): string | null {
   const venue = venueOf(day);
 
   if (!venue) {
@@ -117,7 +150,7 @@ const PLACELESS_TITLE: Record<DayType, string> = {
   rehearsal: "Rehearsal",
 };
 
-export function titleOf(day: TourDay): string {
+export function titleOf(day: NamedDay): string {
   return placeOf(day) ?? PLACELESS_TITLE[day.day_type];
 }
 
@@ -155,7 +188,7 @@ const UNRESOLVED: Record<DayType, { label: string; needs: "venue" | "place" } | 
   rehearsal: { label: "Venue?", needs: "venue" },
 };
 
-export function unresolvedLabel(day: TourDay): string | null {
+export function unresolvedLabel(day: NamedDay): string | null {
   const question = UNRESOLVED[day.day_type];
 
   if (!question) {

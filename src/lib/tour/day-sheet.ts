@@ -39,15 +39,16 @@ import type { TourDay } from "@/lib/tour/day-list";
  * assumed, after the claim to the contrary survived into a merged branch.
  */
 export const DAY_SHEET_COLUMNS = `
-  id, date, day_type, leg, city, timezone, notes,
+  id, date, day_type, leg, city, timezone, notes, updated_at,
   venue(name, city, address, notes, venue_person(id, role, person(full_name, phone))),
   tour(name, tour_person(id, role, access, person(full_name, phone))),
-  event(id, title, starts_at_local, day_offset, timezone, location, notes, sort_order, kind),
+  event(id, title, starts_at_local, day_offset, timezone, location, notes, sort_order, kind,
+        updated_at),
   travel(id, mode, reference, carrier, origin, destination,
          depart_at_local, depart_timezone,
          arrive_at_local, arrive_day_offset, arrive_timezone,
-         notes, visibility),
-  accommodation_booking(id, confirmation_code, room_count, notes, visibility,
+         notes, visibility, updated_at),
+  accommodation_booking(id, confirmation_code, room_count, notes, visibility, updated_at,
                         accommodation(name, address))
 `;
 
@@ -67,6 +68,7 @@ export type SheetEvent = {
   notes: string | null;
   sort_order: number;
   kind: EventKind | null;
+  updated_at: string;
 };
 
 export type SheetTravel = {
@@ -83,6 +85,7 @@ export type SheetTravel = {
   arrive_timezone: string | null;
   notes: string | null;
   visibility: Visibility;
+  updated_at: string;
 };
 
 export type SheetBooking = {
@@ -91,6 +94,7 @@ export type SheetBooking = {
   room_count: number | null;
   notes: string | null;
   visibility: Visibility;
+  updated_at: string;
   accommodation: { name: string; address: string | null } | null;
 };
 
@@ -409,6 +413,8 @@ export type TravelLines = {
   arrivesNextDay: boolean;
   notes: string | null;
   visibility: Visibility;
+  /** Carried through so the Day Sheet can mark a leg that moved since the reader last read it. */
+  updated_at: string;
 };
 
 export function travelLines(day: SheetDay): TravelLines[] {
@@ -443,6 +449,7 @@ export function travelLines(day: SheetDay): TravelLines[] {
       arrivesNextDay: travel.arrive_day_offset === 1,
       notes: present(travel.notes),
       visibility: travel.visibility,
+      updated_at: travel.updated_at,
     };
   });
 }
@@ -463,6 +470,8 @@ export type BookingLines = {
   headline: string;
   meta: string | null;
   visibility: Visibility;
+  /** As on `TravelLines`, and for the same marker. */
+  updated_at: string;
 };
 
 /**
@@ -488,5 +497,6 @@ export function bookingLines(day: SheetDay): BookingLines[] {
       booking.notes,
     ]),
     visibility: booking.visibility,
+    updated_at: booking.updated_at,
   }));
 }

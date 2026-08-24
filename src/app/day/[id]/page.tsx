@@ -1,6 +1,7 @@
 import type { PostgrestError } from "@supabase/supabase-js";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { after } from "next/server";
 
 import { DayTypeChip } from "@/components/day-type-chip";
 import { UnresolvedChip } from "@/components/unresolved-chip";
@@ -15,6 +16,7 @@ import {
   zoneAbbreviation,
 } from "@/lib/tour/dates";
 import { placeDetailOf, titleOf, unresolvedLabel } from "@/lib/tour/day-list";
+import { changedSince, isWarmCrawl, lastViewedAt, markDayViewed } from "@/lib/tour/day-view";
 import { daySheetText } from "@/lib/tour/day-sheet-text";
 import {
   DAY_SHEET_COLUMNS,
@@ -32,7 +34,14 @@ import { ChevronLeftIcon, NoteIcon } from "../../icons";
 import { EditLink } from "./edit-link";
 import { Schedule } from "./schedule";
 import { SheetActions } from "./sheet-actions";
-import { Contact, LabelledLine, Section, SectionHeading, StaffOnlyBadge } from "./sections";
+import {
+  ChangedChip,
+  Contact,
+  LabelledLine,
+  Section,
+  SectionHeading,
+  StaffOnlyBadge,
+} from "./sections";
 
 /**
  * The Day Sheet (M1c-04) — `design/Main.dc.html`, and the thing this product is for.
@@ -108,6 +117,37 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
   const travel = travelLines(day);
   const bookings = bookingLines(day);
 
+  /*
+   * Changed-since-last-viewed (M1c-09). The read is above the stamp and the `await` is what orders
+   * them, so this render compares against the previous visit rather than against itself; `after`
+   * running later only widens that gap.
+   *
+   * Widening it is the problem, which is why `renderedAt` exists. The stamp is written after the
+   * response has gone, and a write committing in between would be recorded as seen by a reader who
+   * was never shown it — and never marked again, because the comparison is one-sided. So the
+   * instant `day.updated_at` was read is the instant that gets stamped, not the instant the write
+   * happens to run. See `markDayViewed`, and the bounds the function itself puts on it.
+   */
+  const renderedAt = new Date().toISOString();
+  const viewedAt = (await lastViewedAt(supabase, [id])).get(id) ?? null;
+  const dayChanged = changedSince(day.updated_at, viewedAt);
+
+  /*
+   * The stamp, and the two things that decide where it goes.
+   *
+   * `after` rather than an await in the render body: recording a read is not something the reader
+   * waits for, and it must not be able to fail a screen that is already correct without it. The
+   * Supabase client is built *before* the callback because a Server Component may not call
+   * `cookies()` or `headers()` inside one — `node_modules/next/dist/docs/01-app/03-api-reference/
+   * 04-functions/after.md` says so, and `createServerSupabaseClient` awaits `cookies()`.
+   *
+   * And not at all when the offline worker is the one asking, for the reason written on
+   * `isWarmCrawl` — which is the difference between this marker working and never firing at all.
+   */
+  if (!(await isWarmCrawl())) {
+    after(() => markDayViewed(supabase, id, renderedAt));
+  }
+
   const unresolved = unresolvedLabel(day);
   /*
    * Built here, on the server, from the same rows the screen below renders — so the clipboard gets
@@ -164,6 +204,8 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
         </div>
       </header>
 
+      {dayChanged && <ChangedBand />}
+
       {day.notes?.trim() && (
         <div className="bg-selected border-rule px-gutter flex items-start gap-2.5 border-b py-3">
           {/*
@@ -184,7 +226,7 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
             and the set — and turn up here as soon as they are in.
           </p>
         ) : (
-          <Schedule rows={rows} />
+          <Schedule rows={rows} viewedAt={viewedAt} />
         )}
       </section>
 
@@ -240,6 +282,7 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
               <p className="text-15 flex flex-wrap items-baseline gap-2">
                 <span>{leg.headline}</span>
                 {leg.arrivesNextDay && <span className="text-dim text-13">arrives next day</span>}
+                {changedSince(leg.updated_at, viewedAt) && <ChangedChip />}
                 {entryBadge(travel, leg.visibility)}
               </p>
               {leg.meta && <p className="text-dim text-14 font-mono">{leg.meta}</p>}
@@ -255,6 +298,7 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
             <div key={booking.id} className="flex flex-col gap-1">
               <p className="text-15 flex flex-wrap items-baseline gap-2 text-pretty">
                 <span>{booking.headline}</span>
+                {changedSince(booking.updated_at, viewedAt) && <ChangedChip />}
                 {entryBadge(bookings, booking.visibility)}
               </p>
               {booking.meta && <p className="text-dim text-14 font-mono">{booking.meta}</p>}
@@ -264,6 +308,32 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
       )}
       <SheetActions text={text} />
     </main>
+  );
+}
+
+/**
+ * "Changed since you last read this" — the whole point of M1c-09, in one line under the header.
+ *
+ * It says that and nothing more, deliberately. The rows it can point at are marked below, but this
+ * sentence must not claim they are all of them: a deleted Event leaves nothing to mark, a change to
+ * the Day's own notes or type is not a row, and a staff-only booking edited by an admin moves the
+ * stamp for a member who cannot see it. Any sentence naming what changed would be false in one of
+ * those three cases, and the third is the one nobody would think to check. The migration records
+ * that last one as a chosen cost rather than an oversight.
+ *
+ * Blue, because the palette's three roles are a closed system and none of them is a notice —
+ * exactly the call M1d-01's offline banner made, and made once so a second bar does not invent a
+ * second answer. It shares the `bg-selected` ground with the note band below it and is told apart
+ * by the blue rule and the blue ink.
+ *
+ * Hidden in print (M1c-06): "since you last read this" is a fact about one reader's browser, and a
+ * sheet on a production office wall has no reader for it to be about.
+ */
+function ChangedBand() {
+  return (
+    <p className="bg-selected border-blue px-gutter text-blue text-13 border-b py-2.5 print:hidden">
+      Changed since you last read this.
+    </p>
   );
 }
 
