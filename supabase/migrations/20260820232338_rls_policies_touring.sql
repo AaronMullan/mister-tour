@@ -14,6 +14,10 @@
 -- Grants ---------------------------------------------------------------------------------------
 -- Supabase's defaults hand `anon` and `authenticated` the full grant bag on every new table in
 -- `public`, leaving RLS as the only thing standing between a logged-out request and the data.
+-- (Still true of the deployed project, and no longer true of a local stack: Supabase CLI 2.115.0
+-- leaves the `postgres` default privileges at `anon=Dxtm`. Read out of `pg_default_acl` on both in
+-- M1d-08. It changes nothing here — production is the side that counts, and a revoke that is
+-- already a no-op locally costs nothing.)
 -- RLS is a good lock, but it should not be the only one: a policy written wrong is a data leak,
 -- whereas a missing grant is an error message. Narrow the grants so the two failures have to
 -- happen together (docs/adr/0002 — fail closed).

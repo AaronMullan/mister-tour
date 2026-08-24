@@ -276,25 +276,18 @@ server is already running`, with the holder's PID and directory, **exit 1**. Bar
   database was initialised by the old CLI and the shadow is built by the new one, so the two
   disagree about `service_role`; CI never sees it because it builds both sides with one version.
   `supabase stop --no-backup && supabase start` recreates the stack and the diff is empty again.
-  **`npm run invite` stops working**, with `permission denied for table person` and then
-  `permission denied for function create_person_invite`. The new CLI grants `service_role` only
-  `REFERENCES, TRIGGER, TRUNCATE` on public tables — no DML, no function EXECUTE. **The repo has
-  never declared those grants**: `grep -rn service_role supabase/migrations/` finds nothing that
-  grants anything, so they were always the platform's default and the default changed. Production is
-  unaffected — the hosted project still has all seven, checked — so this is local-only, and it is
-  why `M1a-02`'s "narrow the grants yourself" argument was right about `anon` and `authenticated`
-  and simply had not been extended here. Until a migration declares them, re-apply after **every**
-  `supabase db reset`, which wipes them back to three:
-
-  ```sh
-  docker exec -i supabase_db_mister-tour psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "
-  do \$\$ declare t record; begin
-    for t in select tablename from pg_tables where schemaname='public' loop
-      execute format('grant select, insert, update, delete on public.%I to service_role', t.tablename);
-    end loop; end; \$\$;
-  grant execute on all functions in schema public to service_role;"
-  ```
-
+  **`npm run invite` used to stop working here**, with `permission denied for table person` and
+  then `permission denied for function create_person_invite`. The new CLI leaves the `postgres`
+  role's default privileges in `public` as `service_role=Dxtm` — TRUNCATE, REFERENCES, TRIGGER,
+  MAINTAIN — with no DML and no function EXECUTE, where production still has `arwdDxtm` and `X`
+  (both read out of `pg_default_acl`). **The narrowing hit all three roles' defaults equally** —
+  `anon` and `authenticated` read `Dxtm` locally against `arwdDxtm` deployed, exactly as
+  `service_role` does. What survived is their grants on the tables that already exist, and only
+  because M1a-02 declares those explicitly. `service_role` was the one role holding nothing but the
+  default, so it was the only one that lost anything. **Fixed in `20260824220000_service_role_grants.sql`**, which declares it
+  for existing objects and sets the default privileges so a future table does not reintroduce it —
+  a no-op on production, which already had exactly these. `rls.sql` now asserts the grant over
+  every table and every function in `public`, so it fails CI rather than failing an invite.
   Also new: `WARN: config section [inbucket] is deprecated. Please use [local_smtp] instead.` on
   every command, against `supabase/config.toml`. Harmless today, not yet changed — the rename wants
   a stack restart to verify and local email is what `npm run invite` is read through.

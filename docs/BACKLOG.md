@@ -2182,6 +2182,35 @@ structured passport/visa/medical fields, and local-first offline editing (ADR 00
 
 ## Parked
 
+- **Default privileges that start a new object closed** —
+  `alter default privileges in schema public revoke all on tables, execute on functions from anon,
+authenticated`, so a table or function created by a later migration is shut before anybody
+  remembers to shut it. Parked rather than done because it changes the security posture for every
+  future object and deserves its own decision, not a ride-along in a grants migration
+  (`20260824220000_service_role_grants.sql`, where the question came up).
+  **It is not hypothetical, and that is why this entry exists.** The deployed project's `postgres`
+  default ACL in `public` is `anon=arwdDxtm` on tables and `anon=X` on functions, so every new
+  object starts open to a logged-out request until a migration closes it. Every migration here does
+  close it — that is convention, not structure, and the convention has already been broken once:
+  `20260822030000_venue_contact.sql` wrote `revoke all on function public.can_admin_day(uuid) from
+public`, which does not touch `anon`'s own grant, and the function stayed callable logged-out.
+  Measured against production with the publishable key and no session,
+  `POST /rest/v1/rpc/can_admin_day` answered `200 false` while `create_share_link` answered
+  `401 42501`. Harmless — `private.current_person_id()` is null for `anon`, so it answers false for
+  a real Day id and an invented one alike — and fixed in the migration above.
+  **Nothing this repo runs could have caught it**, which is the argument for making it structural.
+  A local stack's default ACL for functions is `{postgres=X/postgres}`: `anon` is not in it, so
+  `revoke … from public` is sufficient locally and insufficient deployed, and CI builds from
+  migrations onto a local stack. `rls.sql` now asserts `anon` may execute exactly one function, and
+  that assertion passes vacuously on any machine — it catches an added grant, never a forgotten
+  revoke. Only the default privileges can close that gap, because they close it before the object
+  exists.
+  **What to check before doing it.** Supabase Studio's table editor creates tables through the same
+  role and expects the defaults to make them usable, so a table added from the dashboard would come
+  out unreadable by the API until a migration granted `authenticated` — which is the fail-closed
+  direction and a change in how the dashboard behaves. Worth confirming that is acceptable rather
+  than discovering it. `service_role` must stay granted either way: it is the key `npm run invite`
+  and every script uses, and it is now declared rather than inherited.
 - **Email-in** — a forwarding address per Tour so an advance never needs the app opened. The
   highest-leverage feature in the product; deliberately after M2 because it drags in inbound
   mail infrastructure.

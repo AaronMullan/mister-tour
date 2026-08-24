@@ -63,7 +63,8 @@ create trigger venue_person_set_updated_at
 alter table public.venue_person enable row level security;
 
 -- Grants first: RLS is the lock, but Supabase's defaults leave `anon` fully granted on a new
--- table, so M1a-02 narrowed every one of them and a new table has to be narrowed with it.
+-- table — on the deployed project; a current local CLI grants less, see M1a-02 — so M1a-02
+-- narrowed every one of them and a new table has to be narrowed with it.
 revoke all on public.venue_person from anon, authenticated;
 grant select, insert, update, delete on public.venue_person to authenticated;
 

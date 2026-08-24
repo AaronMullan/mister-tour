@@ -177,7 +177,9 @@ create index day_view_day_id_idx on public.day_view (day_id);
 alter table public.day_view enable row level security;
 
 -- Supabase hands `anon` and `authenticated` the full grant bag on every new table in `public`, so
--- a new table starts wide open behind RLS alone. Narrow it the way M1a-02 did: nothing for `anon`,
+-- a new table starts wide open behind RLS alone — on the deployed project, which is the side that
+-- matters; a local stack under CLI 2.115.0 hands out less (see M1a-02's note and M1d-08).
+-- Narrow it the way M1a-02 did: nothing for `anon`,
 -- and SELECT only for `authenticated` — every write goes through `mark_day_viewed` below, so
 -- INSERT and UPDATE are not granted at all rather than granted and then policed.
 revoke all on public.day_view from anon, authenticated;

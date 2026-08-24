@@ -954,6 +954,76 @@ begin
     'anon may select public.day_view', 'no',
     case when has_table_privilege('anon', 'public.day_view', 'select') then 'yes' else 'no' end);
 
+  /*
+   * `service_role` is the one role in this schema whose grants were never written down, and that
+   * is how it went missing: a Supabase CLI upgrade narrowed the `postgres` default privileges in
+   * `public` and `npm run invite` — the only local sign-in path — started answering
+   * `permission denied for table person`. `anon` and `authenticated` were untouched by the same
+   * change because M1a-02 declares them. `20260824220000_service_role_grants.sql` declares this
+   * one; these two assertions are what stop it drifting back, and they are deliberately over
+   * **every** table and function rather than a sample, because the failure mode is one object
+   * being missed rather than the rule being wrong.
+   *
+   * Counted, not role-switched. A function EXECUTE denial raised under `set local role` segfaults
+   * this Postgres image (AGENTS.md), and `has_*_privilege` answers the same question safely.
+   */
+  /*
+   * The population is pinned into the answer, not just the failures. `count(*) filter (…)` over an
+   * empty relation is `0`, which the harness records as a pass — so an assertion reporting only
+   * "0 missing" cannot tell "every table is granted" from "no tables were looked at". A review
+   * demonstrated it by pointing the same query at a schema that does not exist. Naming the table
+   * count makes the population part of what is asserted, and naming the offenders makes a CI
+   * failure say which object rather than how many.
+   *
+   * `c.oid` rather than `('public.' || tablename)::regclass`: the cast raises `42602 invalid name
+   * syntax` on any table whose name needs quoting, and under CI's `ON_ERROR_STOP=1` that ends the
+   * step with no report at all. Everything here is snake_case, so this is cheap insurance rather
+   * than a live bug — and it makes this match the function assertion below, which already uses oid.
+   */
+  insert into _writes
+  select 'public tables granting service_role DML', '18 of 18',
+         count(*) filter (where granted)::text || ' of ' || count(*)::text
+         || coalesce(', missing: ' || string_agg(c.relname, ', ') filter (where not granted), '')
+  from (
+    select c.oid, c.relname,
+           has_table_privilege('service_role', c.oid, 'select')
+       and has_table_privilege('service_role', c.oid, 'insert')
+       and has_table_privilege('service_role', c.oid, 'update')
+       and has_table_privilege('service_role', c.oid, 'delete') as granted
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relkind = 'r'
+  ) c;
+
+  insert into _writes
+  select 'public routines granting service_role execute', '6 of 6',
+         count(*) filter (where granted)::text || ' of ' || count(*)::text
+         || coalesce(', missing: ' || string_agg(proname, ', ') filter (where not granted), '')
+  from (
+    select p.proname, has_function_privilege('service_role', p.oid, 'execute') as granted
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public'
+  ) p;
+
+  /*
+   * Which functions `anon` may execute, as a closed list rather than a spot check. Exactly one:
+   * `share_link_expires_at`, which a Share Link holder reads their own expiry through (M1c-08).
+   *
+   * **This assertion is a floor and not a proof, and saying so is the point.** It passes on a
+   * local stack whether or not the revoke is there, because the local default ACL for functions in
+   * `public` is `{postgres=X/postgres}` — `anon` never had the grant to lose. The deployed project
+   * grants `anon` execute on every new function by default, which is how
+   * `20260822030000_venue_contact.sql` left `public.can_admin_day` reachable logged-out for two
+   * days: it revoked `from public`, and `anon` holds its own grant rather than one through
+   * `PUBLIC`. So this catches somebody adding an explicit `grant execute … to anon`, and it cannot
+   * catch somebody forgetting a revoke. The structural fix is parked in docs/BACKLOG.md.
+   */
+  insert into _writes
+  select 'anon may execute exactly one public function', 'share_link_expires_at',
+         coalesce(string_agg(p.proname, ',' order by p.proname), '(none)')
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute');
+
   insert into _writes values (
     'authenticated may execute mark_day_viewed', 'yes',
     case when has_function_privilege('authenticated', 'public.mark_day_viewed(uuid, timestamptz)', 'execute')
