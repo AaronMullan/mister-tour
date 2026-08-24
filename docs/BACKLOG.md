@@ -2294,6 +2294,70 @@ structured passport/visa/medical fields, and local-first offline editing (ADR 00
 
 ## Parked
 
+- **Accommodation and Travel by hand** — an editor for a booking and a travel leg. **Decided: a
+  tour manager may type a hotel in.** Chat-first is not chat-only for these two records. Still
+  parked, but on an artboard rather than on the decision — it needs a drawing before it needs
+  code.
+  **What is true today.** Grepping `src/`, `scripts/` and `supabase/migrations/` for any write to
+  the three tables — direct DML, an `.rpc()` and a `security definer` function alike — returns one
+  hit: `setBookingVisibility` in `src/app/day/[id]/edit/actions.ts`, a `visibility` update on a
+  booking that already exists. No insert, no delete, and `accommodation` and `travel` are never
+  written at all. `src/` holds no service-role client, so there is no path around RLS either. The
+  only other writers anywhere are `supabase/tests/rls.sql` and `constraints.sql`, which are tests.
+  So the chain that ends in a hotel booking is M2-07 → M2-03 → M2-04 → M2-05 → M2-06, and until
+  M2-06 lands nothing in the product can create one. The read side is entirely built around a
+  record the app cannot yet produce: RLS and the staff/tour split (M1a-03), the Day Sheet's HOTEL
+  and TRAVEL sections
+  (M1c-04), the plain-text export's marked staff-only lines (M1c-05) and the Share Link's
+  deliberate omission of both (M1c-08). The two bookings a developer sees come from
+  `supabase/fixtures/day-sheet.sql`, which exists for exactly this reason (M1c-04); the seed has
+  none because the real routing has none (M1a-08).
+  **The intent was recorded on two screens, and they disagreed**, which is why this entry exists
+  rather than a task. The day editor says it where a booking would be — "Nothing booked for this
+  night — bookings arrive from an advance (M2)." — which is the only place in the repo asserting
+  extraction is meant to be the _only_ writer. Twenty lines away, `src/app/day/[id]/page.tsx` says
+  the Day Sheet's sections "fill in as the advance arrives, either through the day editor (M1c-07)
+  or through extraction (M2)", which records the opposite and is the one the decision below agrees
+  with. Two comments, one absence in the backlog, and an absence is not a decision.
+  **Why it went that way, rather than under "Deliberately not doing".** This is not only the M2-06
+  gap. Even with extraction working, "the hotel changed and nobody emailed about it" is an ordinary
+  Tuesday, and the answer would be to paste a sentence describing the change and approve a
+  Changeset — a Source invented to satisfy the only write path, which cuts against M2-01's "a
+  Source that can be edited is not evidence".
+  **The database is already waiting for it.** `accommodation_booking` and `travel` have carried
+  `insert`, `update` and `delete` policies since M1a-03, all `private.can_admin_day(day_id)`. Both
+  inserts, both deletes and `travel`'s update have never had a caller;
+  `accommodation_booking_update_admin` is the one exception, and it is exactly what the STAFF ONLY
+  toggle above exercises. So this is a screen, not a migration.
+  **What the artboard has to answer**, because none of it falls out of the schema.
+  _Where it lives_ — `design/DayEditor.dc.html` already draws a HOTEL card, so this may be that
+  card becoming editable rather than a screen of its own; Travel has no card there at all.
+  _Two records behind one form_ — typing "Riverbend Cottage Inn" is an Accommodation (organization
+  library, outlives the Tour) plus a booking (this Day, staff or tour). Link-or-create is the
+  visible choice ADR 0003 makes extraction surface, and a form has to make it too or it mints a
+  duplicate hotel per night.
+  _A stay is not a night_ — `accommodation_booking.day_id` is `not null` and `check_in_local` /
+  `check_out_local` are `timestamp`, so three nights can be three rows or one row spanning, and
+  the schema permits both. The Day Sheet embeds bookings by `day_id`, so one spanning row is
+  invisible on nights two and three. Whichever the form does is what the sheet then shows.
+  _Travel has no approved drawing anywhere_ — M1c-04 built the Day Sheet's TRAVEL section "in
+  HOTEL's shape rather than invented from nothing", and an editor has less to go on than that
+  while carrying the widest field set in the schema: mode, both ends, two zones and an arrival
+  day offset.
+  _Who may press it is two different answers_ — the booking and the leg are
+  `private.can_admin_day(day_id)`, Day-scoped, but `accommodation` itself is
+  `private.is_org_admin(organization_id)`, so creating or renaming a hotel is organisation-wide.
+  No migration is implied — a Tour admin is always an org admin — but one form spanning two scopes
+  is a thing the drawing has to show rather than discover.
+  **It also makes a shipped sentence stale.** "Nothing booked for this night — bookings arrive from
+  an advance (M2)." in `src/app/day/[id]/edit/page.tsx` asserts the rule this entry has just
+  decided against. Changing it belongs with the artboard task rather than here, because what it
+  should say depends on what the drawing decides.
+  `design/` holds six approved screens and none of them is either editor. Inventing one on the way
+  past is how a milestone doubles — M1c-02's argument for `npm run invite` being a script rather
+  than an admin page — which is why the artboard comes first.
+  _Surfaced by M2-03_, which had to enumerate what a Source may write and noticed that two of those
+  three tables have no writer at all and the third has only the visibility toggle.
 - **Default privileges that start a new object closed** —
   `alter default privileges in schema public revoke all on tables, execute on functions from anon,
 authenticated`, so a table or function created by a later migration is shut before anybody
