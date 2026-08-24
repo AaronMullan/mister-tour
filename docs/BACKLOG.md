@@ -873,6 +873,10 @@ travel`; `tour(tour_person(…))` alone → `42501 … tour_person`; the five gr
       `src/lib/supabase/share.ts` said a holder reads "not People — those have no `anon` policy at
       all" while the migration beside it added two, and M1a-04's own header said the same thing with
       "or any other" attached. Both now say what is true and point at what changed.
+      These two are also what the widening grep in AGENTS.md was validated against: at `ae8a964`
+      with the base pinned to `ea432bd` it returns eight files with both among them, and with a bare
+      `main` — after these fixes had landed there — seven files with neither. That is why the line
+      in AGENTS.md names a commit.
       Rejected, with the evidence: a malformed token was reported to 500 rather than render the
       dead-link screen. `createClient` does throw synchronously on a non-Latin-1 header value — that
       much reproduces — but Next 16.3.1 hands a dynamic segment to the page still percent-encoded,
@@ -1851,7 +1855,9 @@ travel`; `tour(tour_person(…))` alone → `42501 … tour_person`; the five gr
       survive its own dates.** `next` and `eslint-config-next` are both a patch behind at 16.3.1
       against 16.3.2, with no Dependabot PR open and none ever opened for that group. The first
       draft explained that away as the weekly Monday schedule not having run yet, with 16.3.2
-      "published shortly beforehand". Both halves are wrong: both packages published **2026-08-21**
+      "published shortly beforehand". Both halves are wrong (**one half is not**: the Monday
+      schedule really had not run — see the 2026-08-24 update below, which changes nothing about the
+      conclusion because the run that matters was off-schedule): both packages published **2026-08-21**
       at about 09:45Z, two and a half days earlier — and Dependabot ran in between, off schedule,
       when #30 changed `dependabot.yml`. That run opened #31 at 2026-08-23T20:57Z for the dev group
       "in the / directory", with zero PRs open and the limit of five nowhere near, and produced
@@ -1863,6 +1869,36 @@ travel`; `tour(tour_person(…))` alone → `42501 … tour_person`; the five gr
       week.** Phrase the check as "is the newest `next` offered at all", not "is 16.3.2 offered": by
       then a 16.3.3 may exist, Dependabot only ever offers the newest, and a test naming one version
       would answer ambiguously.
+      **Run 2026-08-24. The schedule half is true and it does not answer the question**, which is
+      the correction this update exists to make rather than the finding. `next@16.3.2` published
+      `2026-08-21T09:54:02Z`, a **Friday** (`npm view next time`); the schedule is
+      `weekly, day: monday`; the Monday before was the 17th, when 16.3.2 did not exist — so
+      Monday 24 Aug was the first _scheduled_ run that could ever have offered it. That much is
+      arithmetic and it checks out.
+      **It explains nothing about the run that matters.** The paragraph above rejected "it is only
+      the schedule" on the strength of the **off-schedule** run of 23 Aug, and a scheduled-window
+      argument cannot touch an unscheduled run. So the position is unchanged: Dependabot evaluated
+      this repo on the 23rd with zero PRs open and produced nothing for the `next` group, and why is
+      still unknown. As of Mon 24 Aug 18:08 UTC no `next` PR had appeared. Whether that means the
+      Monday window has _passed_ is not established and the first draft of this paragraph asserted
+      that it had: `dependabot.yml` sets no `time:`, and GitHub's current options reference says the
+      time is then assigned at random, while older Enterprise pages say 05:00 UTC — the docs
+      disagree with each other. So: no PR by 18:08, and the run may or may not still be ahead. The
+      dashboard check named above is what settles it either way.
+      Recorded because of how it was nearly written instead: the run of 2026-08-24 re-derived the
+      schedule explanation from scratch, cited #31 as proof Dependabot was healthy — #31 _is_ the
+      off-schedule run, the counter-example — and drafted it into a different section of this file
+      without reading forty lines further down the entry it was amending. An adversarial review
+      caught it. That is the "gone stale" half of the bug AGENTS.md now has a grep for, committed in
+      the very change that added the grep, which is the strongest argument for the grep on offer.
+      One factual correction while here: `@types/react*` is in the `next` group's patterns, and
+      `@types/react-dom` is 19.2.4 against 19.2.5, so `next` and `eslint-config-next` are not the
+      only members of that group behind. `react` and `react-dom` are current at 19.2.8.
+      **The generalisable bit, which is why this is not just a dated note:** a weekly schedule means
+      a package published Tue–Sun waits, so "Dependabot has not offered X" is evidence of nothing
+      until a scheduled run has passed _and_ no off-schedule run has been silent. Check the publish
+      date and the run history against the schedule before opening an investigation — and check
+      whether this entry already answered it.
 
 ---
 

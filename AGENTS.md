@@ -77,7 +77,8 @@ M1c-03 shipped a Tour picker that compared against UTC while its own day rows co
 their zones, under a comment claiming that could not matter.
 
 Triage means deciding, in writing, on each finding: fix it now, record it against a later backlog
-task, or reject it with a reason. A finding that contradicts a settled ADR is not a finding — say
+task, or reject it with a reason. Run the widening grep under "Prefer an assertion to a claim"
+before you call it done. A finding that contradicts a settled ADR is not a finding — say
 so and move on. Reproduce before you believe: reviews have been wrong about a mechanism while
 right that something smelled, and both of those need saying out loud. Everything fixed or rejected
 goes in the PR; everything deferred goes in `docs/BACKLOG.md` against the task that will own it.
@@ -104,14 +105,62 @@ one yet. PR comments are for triage. Durable facts go here if they would surpris
 another file, in a comment beside the code if they would not, and in the task's backlog entry if
 they are what a task decided.
 
-**Prefer an assertion to a claim.** The recurring bug described under "Working on this" above — a
-comment asserting a property of the code beneath it, written in the same breath and never re-derived
-— is one bug rather than a series, and the review catching it is downstream of writing it. Where a claim can be made executable, make it: `src/lib/supabase/types.ts` fails the
-typecheck when the `changeset_target` enum and the `source_id` columns disagree, and it caught a
-real omission with no human in the loop (M1c-07). The limit is worth knowing too — `rls.sql` has
-asserted that a member's `UPDATE` matches zero rows since M1a-05, and that did not stop the day
-editor nearly shipping `if (error)`, because the assertion was not where the mistake was being
-made. A check helps when it fires at the point of writing.
+**Prefer an assertion to a claim.** Where a claim can be made executable, make it:
+`src/lib/supabase/types.ts` fails the typecheck when the `changeset_target` enum and the `source_id`
+columns disagree, and it caught a real omission with no human in the loop (M1c-07). The limit is
+worth knowing too — `rls.sql` has asserted that a member's `UPDATE` matches zero rows since M1a-05,
+and that did not stop the day editor nearly shipping `if (error)`, because the assertion was not
+where the mistake was being made. A check helps when it fires at the point of writing, and only
+about the thing being written.
+
+**The comment bug is two bugs, and only one of them has ever been addressed.** This file and the
+adversarial review have been telling this repo to re-derive its claims since M1a; M1c-08 still
+produced eight of them in one session. Restating the advice is not the fix. Separating them is:
+
+- _Born false._ Written in the same breath as the code, asserting behaviour nobody ran — "Rendered
+  by the browser, so it is a client component's job", over a client component, which is
+  server-rendered for its first paint. It does not feel like a claim while you write it. It feels
+  like background knowledge, so "what would falsify this?" never fires.
+- _Gone stale._ True until something else made it false. `src/lib/supabase/share.ts` said a Share
+  Link holder reads "not People — those have no `anon` policy at all" while the migration beside it
+  gave `person` one. Nobody wrote anything wrong, and no care at the keyboard would have caught it,
+  because the keyboard was in a different file.
+
+**A behaviour sentence you write or edit says what was run.** Not the whole transcript — name the
+measurement and what it showed, the way `src/proxy.ts` already does: "Measured on a production
+build: `signOut`, whose manifest lists only `/auth/no-access` and `/`, POSTed to `/auth/sign-in`
+returned the identical `x-action-redirect` flight response it returns at the routes that do own it."
+The point is that this is checkable by _shape_: a new sentence about behaviour, with no account of
+how that was established, is malformed on sight and can be caught without re-deriving the mechanism.
+Where you cannot establish it, `UNVERIFIED:` is a complete and honest answer.
+
+**Behaviour means anything outside the sentence's own file**, not just Next.js and Postgres — which
+is a correction, because the first draft of this rule named vendors and would have passed three of
+the four instances this file cites. M1c-01's oracle comment, M1c-03's "that could not matter" and
+M1c-08's "no `anon` policy at all" are claims about _this repo's_ code and schema, and they are the
+bug. Scoped to what you touch: existing prose is not retroactively in breach, and a sweep to make it
+conform would be a worse use of a session than the next screen.
+
+**After a widening, grep for the sentences that said you had not.** The stale half is mechanical, so
+do it mechanically, at the end of triage — the review reads the diff, and a widening falsifies
+sentences that are by definition not in it:
+
+```sh
+CHANGED=$(git diff --name-only <the commit you branched from>)   # NOT `main`; see below
+grep -rln "anon" src/ supabase/ docs/ AGENTS.md | grep -vxF "$CHANGED"
+```
+
+Substitute what you widened — a role, a table, a policy name. Three things, each of which cost
+something. **Name the base commit**: `main` moves, and once your own fixes have landed there it
+filters out the files you are hunting — written with `main` this returned seven files and neither of
+the two it exists to find; pinned, eight and both. **`grep -vxF`, not a pipe-joined `-v`**: the file
+list is data, and `-x` plus `-F` are both load-bearing — one path holding a regex character
+(`src/app/(marketing)/page.tsx` is the ordinary shape) makes the pipe-joined form drop a different
+file and keep the changed one. **It filters any file the diff touched at all**, so a stale sentence
+in a file you edited one unrelated line of is missed — and `docs/BACKLOG.md` is in almost every
+commit here, so it is filtered on almost every run despite being a listed root. `public/`,
+`next.config.ts`, `.github/` and `scripts/` carry reasoning and are not roots at all; add them when
+what you changed lives there.
 
 **This file is not a changelog.** A milestone that ships does not earn a section describing it.
 What earns a place here is a _cross-file surprise_ — something you would get wrong before you
