@@ -105,3 +105,18 @@ export function PrinterIcon(props: IconProps) {
     </Icon>
   );
 }
+
+/**
+ * The padlock in the Share Link header bar, traced from `design/ShareLink.dc.html` — which draws it
+ * green, in the palette role that means confirmed and staff-only (M1b). Here it means neither of
+ * those and it is still the right colour: what the bar says is that this page is a deliberate,
+ * scoped share rather than a leak, which is the same reassurance in a different tense.
+ */
+export function LockIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="4" y="10" width="16" height="11" />
+      <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+    </Icon>
+  );
+}

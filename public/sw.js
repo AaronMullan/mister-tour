@@ -206,6 +206,21 @@ self.addEventListener("fetch", (event) => {
    */
   if (url.pathname === "/auth" || url.pathname.startsWith("/auth/")) return;
 
+  /*
+   * Never a Share Link either (M1c-08), and for a reason that is not the one above. A share sheet
+   * carries no cookie — it is `anon` plus a token in a header — so nothing about it leaks a session.
+   * What it carries is a permission that can be taken away: expiry and revocation are checked inside
+   * `private.share_link_day_id()` on every request, which is precisely why M1a-04 put the link in a
+   * table instead of signing a JWT it could never withdraw. A cached copy hands that back — an admin
+   * revokes the link and the phone that has it keeps opening the day sheet — so this is the one
+   * screen in the app where offline reading is the wrong answer. `src/proxy.ts` marks the same prefix
+   * `no-store` for the same sentence.
+   *
+   * It is also not a page this worker would ever be asked to warm: the crawl follows the Tour view's
+   * own links (`warm` below), and a promoter has no Tour view and no account to have one.
+   */
+  if (url.pathname === "/s" || url.pathname.startsWith("/s/")) return;
+
   if (url.pathname.startsWith("/_next/static/") || STATIC_PATHS.includes(url.pathname)) {
     event.respondWith(fromCacheFirst(event));
     return;

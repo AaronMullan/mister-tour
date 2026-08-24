@@ -28,14 +28,24 @@ import { AUTH_COOKIE_OPTIONS, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/l
  */
 
 /**
- * Everything under `/auth` is reachable signed out: the sign-in page, the callback the emailed
- * link lands on, and the page an account that is not yet on a Tour is sent to. One prefix rather
- * than a list, so a new auth screen does not have to remember to register itself.
+ * The two public surfaces, and everything under them is reachable signed out.
  *
- * The Share Link view (M1c-08) is the other public surface. It is logged-out by construction — a
- * promoter holding a link has no account — so its route joins this when it lands.
+ * `/auth` is the sign-in page, the callback the emailed link lands on, and the page an account that
+ * is not yet on a Tour is sent to. A prefix rather than a list, so a new auth screen does not have
+ * to remember to register itself.
+ *
+ * `/s` is the Share Link view (M1c-08), and it is logged-out by construction: a promoter holding a
+ * link has no account and never will. What they may read is decided by the policies against the
+ * token in the header (M1a-04), so there is nothing for this function to add — and a great deal for
+ * it to break, because without this entry a share URL redirects to a sign-in form nobody sent them
+ * to and the feature simply does not exist.
+ *
+ * Both get the `no-store` treatment at the bottom of this file. For `/auth` that is because those
+ * responses carry `Set-Cookie`; for `/s` it is because expiry and revocation are checked on every
+ * request, which is the whole of M1a-04's argument for a row in a table over a signed JWT — a stored
+ * copy is a link that cannot be withdrawn.
  */
-const PUBLIC_PREFIX = "/auth";
+const PUBLIC_PREFIXES = ["/auth", "/s"] as const;
 
 const SIGN_IN_PATH = "/auth/sign-in";
 
@@ -100,7 +110,9 @@ export async function proxy(request: NextRequest) {
   const signedIn = !error && Boolean(data?.claims);
 
   const { pathname } = request.nextUrl;
-  const isPublic = pathname === PUBLIC_PREFIX || pathname.startsWith(`${PUBLIC_PREFIX}/`);
+  const isPublic = PUBLIC_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
 
   /*
    * A sign-in link that arrived at the wrong path, forwarded to the callback rather than thrown
@@ -180,6 +192,15 @@ export async function proxy(request: NextRequest) {
    * out of the callback. Setting it here covers them, because a proxy response's headers are
    * merged onto the response the route produces. Same reason as above: a cacheable response
    * carrying a `Set-Cookie` is one stored copy away from handing a session to a stranger.
+   *
+   * `/s/*` is in this set too and for a different reason, which is why the two share a constant
+   * rather than a rationale (M1c-08). A Share Link carries no cookie at all — it is `anon` plus a
+   * token in a header. What it does carry is expiry and revocation, checked inside
+   * `private.share_link_day_id()` on every single request, which is the entire reason M1a-04 chose
+   * a row in a table over a signed JWT it could not withdraw. A cached share sheet gives that back:
+   * an admin revokes the link, and a CDN or a browser keeps answering with the day sheet. So the
+   * one screen in this app that an outsider reads is also the one that must never be stored.
+   * `public/sw.js` skips the same prefix, for the same sentence.
    */
   if (isPublic) {
     response.headers.set(
@@ -218,10 +239,35 @@ function isFormServerFunctionCall(request: NextRequest) {
   );
 }
 
-/** The two shapes a sign-in link can carry — see the callback for which is which. */
+/**
+ * The two shapes a sign-in link can carry — see the callback for which is which — and `code` is
+ * only one of them at the site root (M1c-08, from M1c-02's review).
+ *
+ * `token_hash` is unambiguous: it is what `supabase/templates/magic-link.html` sends, no other part
+ * of this app or the web uses that name, and a request carrying one anywhere is a sign-in link that
+ * missed. `code` is not. It is the PKCE fallback, it is the most generic parameter name in the
+ * world, and honoured everywhere it silently hijacked any request that happened to carry one into a
+ * sign-in attempt — a promoter code, a discount code, a Share Link that had been built that way.
+ * Latent rather than live, because nothing in the app used `code` until this task went looking.
+ *
+ * The narrowing is exact, not a guess about which routes are safe. This branch exists for one
+ * documented failure: Supabase does not reject a `redirect_to` missing from the project's allow-list,
+ * it substitutes **the bare Site URL** — so the emailed link becomes `https://site/?code=…` and
+ * lands on the root, with the path it asked for gone entirely. The root is therefore the only place
+ * a stray `code` can be a sign-in link, and everywhere else it is somebody else's parameter.
+ *
+ * Checked rather than reasoned about: the `/auth/v1/verify` curl under "Deploying" in AGENTS.md
+ * shows the substitution happening, and it answers with the Site URL itself — no path, no query of
+ * its own.
+ */
 function hasSignInToken(request: NextRequest) {
   const params = request.nextUrl.searchParams;
-  return params.has("token_hash") || params.has("code");
+
+  if (params.has("token_hash")) {
+    return true;
+  }
+
+  return request.nextUrl.pathname === "/" && params.has("code");
 }
 
 /**

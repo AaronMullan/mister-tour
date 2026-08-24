@@ -142,6 +142,17 @@ sentences get skimmed along with the rest.
   and PGRST201 asks for a constraint name instead. `source` and `person` are the only such pair
   (M2-01): `person!source_created_by_fkey(full_name)` is who dropped a Source,
   `person!person_source_id_fkey(...)` is the People it created.
+- **`anon` is granted column by column, not table by table, and an ungranted column fails the whole
+  request.** M1c-08 narrowed the seven tables a Share Link can reach to explicit column lists in
+  `20260823120000_share_link_surface.sql`, so `day.notes`, `venue.notes`, `person.email` and
+  `person.auth_user_id` are unreadable rather than merely undrawn. The surprise is where it bites:
+  add a field to `SHARE_SHEET_COLUMNS` in `src/lib/tour/share-link.ts` and PostgREST answers
+  `42501 permission denied for table day` — HTTP 401, no rows, nothing about the column you added —
+  because Postgres refuses the statement rather than nulling the field. Grant it in a migration
+  first. `rls.sql` asserts both directions with `has_column_privilege` — the columns that must stay
+  shut and every column the share sheet's own select names — so both a widened grant and a dropped
+  one fail CI even though every row count stays right. That is a list, not a rule: a column on one
+  of those tables that appears in neither list is asserted by nothing, so add it to one.
 - `psql` is not installed, so `npm run db:test` and its two halves do not run here; CI runs them.
   For an ad-hoc query use
   `docker exec -i supabase_db_mister-tour psql -U postgres -d postgres -c '…'`. To run a **file**,
@@ -305,7 +316,8 @@ because the invite token rides as a path segment) and `supabase/migrations/*_per
   The rule about who may invite still lives in the database, so the admin screen that turns up
   later calls the same function. Put the next one in the same place for the same reason.
 
-**Every Server Function in the app is invocable, signed out, through any `/auth/*` route.** Next
+**Every Server Function in the app is invocable, signed out, through any public route** — `/auth/*`,
+and `/s/*` since M1c-08 added the Share Link view to `PUBLIC_PREFIXES`. Next
 resolves an action id from a global map and forwards the POST to a worker that owns it, so the route
 it is posted to is not a constraint — and `/auth/*` is public by construction, so `src/proxy.ts`
 never sees those calls and no matcher change would let it. Authorization goes inside the function

@@ -307,6 +307,62 @@ export function wallTimeLabel(value: string): string {
   return match ? `${match[1]}:${match[2]}` : value;
 }
 
+const clockFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function clockFormatter(timeZone: string) {
+  const cached = clockFormatters.get(timeZone);
+
+  if (cached) {
+    return cached;
+  }
+
+  const options: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", hour12: false };
+
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat(LOCALE, { ...options, timeZone });
+  } catch {
+    formatter = new Intl.DateTimeFormat(LOCALE, { ...options, timeZone: "UTC" });
+  }
+
+  clockFormatters.set(timeZone, formatter);
+  return formatter;
+}
+
+/**
+ * `11:04` — the clock time an instant reads at, in a named zone.
+ *
+ * For the Share Link sheet's `updated 11:04` (M1c-08), and it is in the **Day's** zone rather than
+ * the reader's on purpose. Every other time on that sheet is local wall time at the place it
+ * happens (docs/adr/0001), so a stamp resolved against the reader's own clock would be the one
+ * number on the page measured from somewhere else — and the reader is a promoter who may be
+ * anywhere. Two times on one sheet meaning two different things is the exact confusion the storage
+ * decision was made to avoid.
+ *
+ * Server-rendered, so there is no reader's zone available here anyway; making that a virtue rather
+ * than a constraint is why this takes the zone as an argument.
+ *
+ * A zone `Intl` will not take falls back to UTC the way `calendarDateIn` does rather than answering
+ * null the way `zoneAbbreviation` does, and the difference is what the number is for. This is a
+ * freshness stamp printed beside a zone abbreviation that has already either rendered or been
+ * dropped — an hour out on a "last updated" is a smaller lie than no stamp at all, which reads as
+ * a sheet nobody has touched.
+ */
+export function clockTimeIn(timeZone: string, instant: Date): string {
+  const parts = clockFormatter(timeZone).formatToParts(instant);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((candidate) => candidate.type === type)?.value ?? "";
+
+  /*
+   * `hour12: false` yields `24` for midnight in some engines — the same inheritance `zoneOffsetMs`
+   * below documents, where it happens to be the wanted answer. Here it is not: `updated 24:04` is
+   * not a time. Normalised to `00`.
+   */
+  const hour = part("hour") === "24" ? "00" : part("hour");
+
+  return `${hour}:${part("minute")}`;
+}
+
 /**
  * A wall time on a Day, resolved against its zone into the instant it actually happens.
  *

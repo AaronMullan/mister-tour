@@ -1,7 +1,6 @@
 "use server";
 
-import { headers } from "next/headers";
-
+import { requestOrigin } from "@/lib/site-origin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 /**
@@ -84,43 +83,4 @@ export async function sendMagicLink(
   }
 
   return { status: "sent", email };
-}
-
-/**
- * The origin the emailed link should come back to.
- *
- * `SITE_URL` wins when it is set, and setting it is the correct thing to do anywhere the app is
- * deployed. Everything below it derives the origin from request headers, and request headers are
- * the attacker's to write: Next.js only checks that `Origin` agrees with `Host`, and both arrive
- * on the same request, so a direct POST carrying `Host: evil.com` and `Origin: https://evil.com`
- * gets this function to hand Supabase `https://evil.com/auth/callback` as the destination for a
- * link addressed to anybody the caller names. That is account takeover if the link is ever built.
- *
- * Today it is not, because Supabase refuses a `redirect_to` that is not on the project's allow
- * list and falls back to the Site URL — verified against the local project, host-confusion
- * variants included. But that is one dashboard setting standing between a header and someone
- * else's tour, in a repo that does not own the setting, and the ordinary Vercel preview pattern
- * `https://*.vercel.app/**` on that list would open it to anyone who can deploy. So the app
- * stops trusting the header wherever it has been told something better.
- *
- * The header path stays as the fallback because it is what makes `next dev` and an unconfigured
- * preview work at all. `.env.example` says to set `SITE_URL` in any deployed environment, and
- * M1d-03 owns making that true in production.
- */
-async function requestOrigin() {
-  const configured = process.env.SITE_URL;
-  if (configured) {
-    return configured.replace(/\/$/, "");
-  }
-
-  const requestHeaders = await headers();
-
-  const origin = requestHeaders.get("origin");
-  if (origin) {
-    return origin;
-  }
-
-  const host = requestHeaders.get("host");
-  const protocol = requestHeaders.get("x-forwarded-proto") ?? "https";
-  return `${protocol}://${host}`;
 }

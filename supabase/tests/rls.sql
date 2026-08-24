@@ -251,21 +251,30 @@ insert into _expected (population, subject, expected) values
 
   -- share_link: one Day, its Events, its Venue, and the Tour and Act names for the header.
   -- The zeroes on accommodation_booking and travel are ADR 0002's whole reason for existing.
-  ('share_link', 'organization', 0), ('share_link', 'person', 0), ('share_link', 'venue', 1),
+  ('share_link', 'organization', 0), ('share_link', 'venue', 1),
   ('share_link', 'accommodation', 0), ('share_link', 'act', 1), ('share_link', 'tour', 1),
   ('share_link', 'day', 1), ('share_link', 'event', 2), ('share_link', 'accommodation_booking', 0),
-  ('share_link', 'travel', 0), ('share_link', 'tour_person', 0), ('share_link', 'share_link', 0),
+  ('share_link', 'travel', 0), ('share_link', 'share_link', 0),
   ('share_link', 'person_invite', 0),
+  -- One apiece, and these two were zero until M1c-08. `design/ShareLink.dc.html` prints
+  -- `TOUR MGR · Rae Okafor · +1 503 555 0198` under the venue address, so a holder reads the Tour's
+  -- **admins** and the humans they point at — one admin on the fixture Tour, so one row each. The
+  -- member row is what the `1` is really asserting: `crew` is on this Tour with `access = 'member'`
+  -- and `tour_person` holds two rows for it, so a policy scoped to the Tour and not to `admin` would
+  -- read 2 here and hand a promoter the whole crew list with their mobile numbers.
+  ('share_link', 'tour_person', 1), ('share_link', 'person', 1),
   -- Zero because `anon` has no privilege on any of the three, so the refusal happens before a
   -- policy is consulted (M2-01). The harness records that as note = 'no grant', but the note is
   -- printed and never compared — a later `grant select ... to anon` would flip it to 'read' and
   -- leave the count at 0, so the suite would stay green over exactly the change that matters.
   -- The write block asserts the grant itself; these three only pin the row count.
   ('share_link', 'source', 0), ('share_link', 'changeset', 0), ('share_link', 'changeset_item', 0),
-  -- Zero, and this assertion is why the Share Link policy was dropped rather than shipped. `anon`
-  -- has no grant on `person`, so a link holder given `venue_person` would have read the link row
-  -- and not the human on it, so the contact would silently vanish. What a logged-out
-  -- outsider sees is M1c-08's question and its artboard's (M1c-07).
+  -- Zero, and as of M1c-08 that is an answer rather than a question deferred. M1c-07 left it open
+  -- because `anon` had no grant on `person`, so a holder given `venue_person` would have read the
+  -- link row and not the human on it. Granting `person` fixed that half — the two rows above — and
+  -- `venue_person` stayed shut anyway, because `design/ShareLink.dc.html` draws no PRODUCTION line.
+  -- The contact it draws is the **Tour's** manager, not the room's. So a promoter still cannot read
+  -- who runs the venue, and this zero is now the artboard's decision rather than a side effect.
   ('share_link', 'venue_person', 0);
 
 -- Expired, revoked and tokenless all see nothing anywhere.
@@ -816,7 +825,99 @@ begin
   insert into _writes
   select 'anon may select public.' || t, 'no',
          case when has_table_privilege('anon', 'public.' || t, 'select') then 'yes' else 'no' end
-  from unnest(array['source', 'changeset', 'changeset_item']) t;
+  from unnest(array['source', 'changeset', 'changeset_item', 'venue_person']) t;
+
+  /*
+   * THE COLUMN LIST, ASSERTED (M1c-08). The seven tables `anon` can reach are granted column by
+   * column rather than whole — `20260823120000_share_link_surface.sql` says why at length — and a
+   * row count cannot see the difference. `day.notes` is on a row the holder is *allowed*, so the
+   * policy admits it and the only thing withholding the tour manager's working note is which columns
+   * were granted. Widen one by accident and every count above stays exactly right.
+   *
+   * Which is the shape of assertion this repo keeps learning it needs: `rls.sql` has asserted a
+   * member's refused UPDATE since M1a-05 and that did not stop the day editor nearly shipping
+   * `if (error)`, because the assertion was not where the mistake was being made. This one is.
+   *
+   * Both directions, because only asserting the noes would go green on a migration that granted
+   * nothing at all and broke the screen instead.
+   */
+  insert into _writes
+  select 'anon may select ' || tbl || '.' || col, 'no',
+         case when has_column_privilege('anon', ('public.' || tbl)::regclass, col, 'select')
+              then 'yes' else 'no' end
+  from (values
+    -- The tour manager's own working note, and the room's accumulated advance knowledge.
+    ('day', 'notes'), ('venue', 'notes'),
+    -- Free text about a human, and the account that is them. `email` is the address an admin was
+    -- written to; `auth_user_id` is the link docs/adr/0005 exists to protect.
+    ('person', 'email'), ('person', 'notes'), ('person', 'auth_user_id'),
+    -- Provenance: which forwarded email a row was extracted from is the tour's business (M2-01).
+    ('day', 'source_id'), ('event', 'source_id'), ('venue', 'source_id'),
+    -- The shape of the whole routing, from a link to one Day of it.
+    ('tour', 'starts_on'), ('tour', 'ends_on'),
+    -- Commercially somebody else's, and drawn by no artboard.
+    ('venue', 'capacity'),
+    -- `act` and `tour_person` had no shut column at all until a review pointed out what that
+    -- meant: the five other tables are protected from a blanket `grant select on … to anon` only
+    -- because each has one, so those two would have gone green over exactly that.
+    ('act', 'created_at'), ('act', 'updated_at'),
+    ('tour_person', 'created_at'), ('tour_person', 'updated_at'),
+    -- Whole tables, restated as columns, so the same mechanism covers them. A table-level `no`
+    -- lives in the block above; this catches a *column* grant on one of them.
+    ('travel', 'reference'), ('accommodation_booking', 'confirmation_code'),
+    ('share_link', 'token_hash'), ('venue_person', 'role')
+  ) as withheld(tbl, col);
+
+  insert into _writes
+  select 'anon may select ' || tbl || '.' || col, 'yes',
+         case when has_column_privilege('anon', ('public.' || tbl)::regclass, col, 'select')
+              then 'yes' else 'no' end
+  --
+  -- **EVERY column `SHARE_SHEET_COLUMNS` names, plus every key PostgREST needs to resolve its
+  -- embeds** — not a sample. A review counted the first version of this list at 24 of the ~44 the
+  -- select actually needs, which is the wrong half of a fail-closed design to leave unasserted:
+  -- drop `event.location` in a later migration and every row count here stays green while the
+  -- promoter's sheet is a 42501. The list below is derived from that select, so the two move
+  -- together or CI says so.
+  from (values
+    ('day', 'id'), ('day', 'date'), ('day', 'day_type'), ('day', 'leg'), ('day', 'city'),
+    ('day', 'timezone'), ('day', 'updated_at'),
+    ('venue', 'id'), ('venue', 'name'), ('venue', 'city'), ('venue', 'address'),
+    ('venue', 'updated_at'),
+    ('event', 'id'), ('event', 'title'), ('event', 'starts_at_local'), ('event', 'day_offset'),
+    ('event', 'timezone'), ('event', 'location'), ('event', 'sort_order'), ('event', 'kind'),
+    ('event', 'updated_at'),
+    -- `event.notes` is granted where `day.notes` is not, and the difference is the artboard: the
+    -- detail under a schedule row *is* the schedule. See the migration for what that ships along
+    -- with it, which is more than the one example that comment used to give.
+    ('event', 'notes'),
+    ('tour', 'id'), ('tour', 'name'), ('act', 'id'), ('act', 'name'),
+    ('tour_person', 'id'), ('tour_person', 'role'), ('tour_person', 'access'),
+    ('person', 'id'), ('person', 'full_name'), ('person', 'phone'),
+    -- Drawn nowhere and load-bearing everywhere: the composite half of every foreign key M1a-09
+    -- rewrote, plus the join columns the embeds walk. Ungranted, the whole sheet is a 42501, which
+    -- is how `day.organization_id` was found missing in the first place.
+    ('day', 'organization_id'), ('day', 'tour_id'), ('day', 'venue_id'),
+    ('venue', 'organization_id'),
+    ('event', 'organization_id'), ('event', 'day_id'),
+    ('tour', 'organization_id'), ('tour', 'act_id'),
+    ('act', 'organization_id'),
+    ('tour_person', 'organization_id'), ('tour_person', 'tour_id'), ('tour_person', 'person_id'),
+    ('person', 'organization_id')
+  ) as granted(tbl, col);
+
+  /*
+   * And the expiry the header prints, which is the only thing a holder may learn about their own
+   * link row — `anon` has no select on `share_link` and must never have one, because the lookup
+   * lives inside a `security definer` function precisely so a token cannot enumerate tokens.
+   */
+  insert into _writes values (
+    'anon may execute the expiry', 'yes',
+    case when has_function_privilege('anon', 'public.share_link_expires_at()', 'execute')
+         then 'yes' else 'no' end);
+  insert into _writes values (
+    'anon may select public.share_link', 'no',
+    case when has_table_privilege('anon', 'public.share_link', 'select') then 'yes' else 'no' end);
 
   perform set_config('request.jwt.claims', '', true);
   perform set_config('request.headers', '', true);

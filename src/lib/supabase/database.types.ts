@@ -1046,6 +1046,7 @@ export type Database = {
           share_token: string
         }[]
       }
+      share_link_expires_at: { Args: never; Returns: string }
     }
     Enums: {
       changeset_item_status: "proposed" | "approved" | "rejected"

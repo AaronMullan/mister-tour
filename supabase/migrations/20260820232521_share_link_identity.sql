@@ -23,11 +23,23 @@
 -- Day belongs to — enough to render one Day Sheet with a header on it.
 --
 -- WHAT A HOLDER CANNOT READ, and this is the point of ADR 0002: Accommodation bookings, Travel,
--- People, tour membership, other Days, other Tours, the organization, or the share_link table
--- itself. None of those get an `anon` policy in this migration or any other, and under RLS a
--- table with no policy for a role returns no rows. The named failure mode — a promoter seeing
--- which hotel the band is sleeping in — is not prevented by a condition that could be written
--- wrong; it is prevented by there being nothing to write.
+-- other Days, other Tours, the organization, or the share_link table itself. None of those get an
+-- `anon` policy in this migration or any other, and under RLS a table with no policy for a role
+-- returns no rows. The named failure mode — a promoter seeing which hotel the band is sleeping in —
+-- is not prevented by a condition that could be written wrong; it is prevented by there being
+-- nothing to write.
+--
+-- SUPERSEDED IN PART BY M1c-08, and noted here rather than left to be discovered by somebody
+-- trusting this paragraph. The two sentences above used to include "People, tour membership" in
+-- that list and to say "or any other" about it, and `20260823120000_share_link_surface.sql` made
+-- both false: `design/ShareLink.dc.html` prints the Tour manager's name and phone number under the
+-- venue address, so `person` and `tour_person` now carry `anon` policies scoped to the link's Tour
+-- and narrowed to `access = 'admin'`. A holder reads the Tour's admins and nobody else — not the
+-- crew, not the venue's own people, and not any column of a Person beyond `full_name` and `phone`,
+-- because that migration also replaced every table grant here with a column grant.
+--
+-- The shape of the argument survives intact, which is why this is an amendment rather than a
+-- retraction: what a holder cannot read is still enforced by there being nothing to write.
 
 -- Reading the presented token ------------------------------------------------------------------
 -- Not `security definer`: it reads the request, not the database. The coalesce dance is because

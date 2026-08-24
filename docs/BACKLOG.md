@@ -646,6 +646,12 @@ underneath it.
       granting `anon` select on `person`, which is not a line to add speculatively for the
       least-trusted population in the system when the payload is a working mobile number. It is also
       M1c-08's call, and its artboard's. Recorded there.
+      **M1c-08 answered it: still no Share Link policy, and now because the artboard says so.** It
+      granted `anon` the columns it needed on `person` — so the half-drawn line stopped being the
+      obstacle — and left `venue_person` shut anyway, because `design/ShareLink.dc.html` draws no
+      PRODUCTION line at all. The contact it draws is the **Tour's** manager. So a logged-out
+      promoter still cannot read who runs the room, and `rls.sql`'s zero for `venue_person` under
+      `share_link` is a decision rather than a consequence.
       `venue_person` is also a **changeset target**, which the typecheck caught rather than M2-06 at
       apply time — M2-01 checks the enum and the seven `source_id` columns against each other, and
       adding the column without the value would have been a record extraction can write and the
@@ -743,31 +749,161 @@ underneath it.
       previously visited page rather than only the path named, and the Next 16 docs say in as many
       words that this is temporary. This screen relies on it — a saved row appears without a reload
       because of it. When that narrows, the editor goes stale after every save.
-- [ ] **M1c-08** Share Link — admin creates and revokes; logged-out view renders one Day.
-      Check `hasSignInToken` in `src/proxy.ts` before adding a route, from M1c-02's review. It
-      forwards any non-`/auth` request carrying a `code` query parameter to the auth callback,
-      query intact — and `code` is a generic enough name that a Share Link or a promoter code
-      would be silently hijacked into a sign-in attempt, becoming a 405 if it was a POST. It could
-      not be tightened at the time without giving up the documented fallback it exists for: a
-      `redirect_to` missing from Supabase's allow-list is replaced by the bare Site URL, and the
-      stock PKCE template's `?code=` is exactly what lands. The `token_hash` half is already
-      unambiguous. Latent today — nothing uses `code`.
-      Also from M1c-07: **a Share Link holder sees no venue contact, and this task owns deciding
-      whether they should.** `venue_person` ships with no share-link policy and no grant to `anon`,
-      because `anon` has no grant on `person` either — so a link holder given the link row would
-      read nothing at all where the contact should be, because the sheet drops an unresolved link
-      rather than drawing an empty one. Granting `anon` select on `person` is what it
-      would take, and that is a real widening for the least-trusted population in the system, with a
-      working mobile number as the payload. `design/ShareLink.dc.html` is this task's artboard and
-      the only thing that can say what a logged-out outsider is meant to see.
-      What it inherits is one notch worse than "sees no contact", and was measured: `venue_person`
-      is embedded in `DAY_SHEET_COLUMNS`, which the Share Link view will want to reuse, and `anon`
-      has no grant on that table — so the **whole request** fails with
-      `42501 permission denied for table venue_person`, not just the embed. The same select without
-      it returns `[]`. So this task either grants `anon` select on `venue_person` and `person` and
-      accepts the row-level widening recorded against M1c-07, or reads the sheet through a select of
-      its own.
+- [x] **M1c-08** Share Link — admin creates and revokes; logged-out view renders one Day.
+      `/s/[token]`, from `design/ShareLink.dc.html`, plus a SHARE LINK block in the day editor.
+      **The either/or this entry was written around turned out to be already settled, and by the
+      schema rather than by a decision.** It asked whether the Share Link view reuses
+      `DAY_SHEET_COLUMNS` or reads through a select of its own. It cannot reuse it: `venue_person`
+      is not the only ungranted table in that select, and the first refusal hides the next.
+      Measured one at a time against the local stack with a minted link before anything was
+      written — full select → `42501 … venue_person`; drop the two person embeds → `42501 …
+travel`; `tour(tour_person(…))` alone → `42501 … tour_person`; the five granted tables →
+      `200` and the whole Big Sur day. Granting `anon` on `travel` and `accommodation_booking` is
+      the one thing M1a-04 exists to refuse, so a select of its own was forced and only the
+      contact was ever really open.
+      **The artboard's contact is the Tour's manager, not the venue's**, which is the other half
+      the entry had wrong. `design/ShareLink.dc.html` prints `TOUR MGR · Rae Okafor · +1 503 555
+0198` under the address and draws no PRODUCTION line at all, unlike `design/Main.dc.html`.
+      So the widening M1c-07 deferred here is not the one the approved screen asks for:
+      **`venue_person` stays shut**, with no `anon` grant and no policy, and `rls.sql`'s zero for
+      it is now a decision rather than a side effect. What the artboard does need is `tour_person`
+      and `person`, which is the wider door of the two.
+      **Column-level grants are what made that defensible, and the first draft of the migration
+      said they were impossible.** RLS has no column filter — true, and the reason the reasoning
+      stopped there for a while. Postgres _grants_ are column-aware and PostgREST honours them,
+      which was checked over the real path rather than argued: granted columns plus the venue embed
+      → `200`; `select=notes` → `42501`; `select=*` → `42501`; `person?select=full_name,phone`
+      → the two admins of the link's Tour and nobody else; `person?select=email` → `42501`; the
+      same requests with no token → `[]`. Note the direction of failure — an ungranted column takes
+      down the **whole request** rather than coming back null, so a screen asking for something it
+      may not have is a loud error and never a quietly empty line.
+      **So the five whole-table `anon` grants from M1a-04 became column lists in the same
+      migration**, which is how the _other_ thing this task found got closed rather than merely
+      recorded. `day` and `venue` were granted whole, so a link holder could already read
+      `day.notes` — "No cell signal on Highway 1 past Ragged Point" — and `venue.notes` — "Gets
+      cold fast after sundown; bring layers to the merch table". No artboard drew either, and not
+      drawing them was never withholding them: the publishable key is public by design (ADR 0002
+      puts the boundary in the policies, not in key secrecy) and a holder knows their own token.
+      `event.notes` **is** granted, and the difference is the artboard rather than a judgement
+      about tone — `80 minutes · hard curfew 22:30` under the orange SET row is that column.
+      The standing cost, stated rather than discovered: every future column on those seven tables
+      is invisible to a Share Link until somebody adds it to the migration. Fail-closed on the
+      least-trusted population, and the failure lands as a 42501 in front of a developer.
+      **`rls.sql` grew the assertion the row counts could not make.** Every count in that suite
+      stays green over a widened column grant, because `day.notes` sits on a row the policy already
+      admits — the only thing withholding it is the grant. So there are now `has_column_privilege`
+      assertions in both directions: eleven columns that must stay shut (including
+      `person.auth_user_id`, which ADR 0005 exists to protect) and nineteen that must stay open,
+      because asserting only the noes goes green on a migration that grants nothing and breaks the
+      screen instead. `share_link`'s `tour_person` and `person` counts moved from 0 to 1, and the
+      `1` is really asserting the _member_ row: `crew` is on the fixture Tour and `tour_person`
+      holds two rows for it, so a policy scoped to the Tour and not to `admin` would read 2 and
+      hand a promoter the whole crew list with their mobile numbers.
+      **`hasSignInToken` is narrowed, which was the other thing this entry asked for.** `code` is
+      honoured only at the site root now; `token_hash` stays unambiguous everywhere. The narrowing
+      is exact rather than a guess about safe routes: the branch exists for one documented failure,
+      a `redirect_to` missing from Supabase's allow-list being replaced by **the bare Site URL**, so
+      the root is the only place a stray `code` can be a sign-in link. All four cases measured
+      against a production build — `/?code=` → the callback, `/day/x?code=` → sign-in rather than
+      hijacked, `token_hash` → the callback from both, and `/s/<token>?code=` → 200 and untouched.
+      **Two things the artboard needs that nothing exposed.** "expires 4 Sep" is
+      `share_link.expires_at`, and `anon` has no read on `share_link` and must never get one —
+      that is what stops a holder enumerating tokens — so it arrives as
+      `public.share_link_expires_at()`, `security definer`, in `public` for the same reason
+      `create_share_link` is. "updated 11:04" is the **latest** of the Day's and its Events'
+      `updated_at`, not the Day's alone: editing an Event does not touch `day.updated_at`, so the
+      Day by itself would say "updated 09:00" over a schedule somebody rewrote at 16:00, which is
+      worse than no stamp because it is a claim. In the Day's zone, like every other time on the
+      sheet (docs/adr/0001).
+      **Expired, revoked, mistyped and never-real are one screen, deliberately.** All four are zero
+      rows, because expiry and revocation live inside the same lookup as the hash. Telling a holder
+      _which_ would confirm to anybody rattling the door that a token was once real. A 200 rather
+      than `notFound()`, unlike `/day/[id]` — that route serves people with an account, and this one
+      serves somebody who was sent a URL, for whom the useful answer is "ask for a fresh link".
+      Nothing is cached: `src/proxy.ts` marks `/s/*` `no-store` and `public/sw.js` skips it, both
+      because a stored copy is a link that cannot be withdrawn, which is the whole of M1a-04's
+      argument for a row in a table over a signed JWT. Verified end to end — withdraw in the editor,
+      and the very next request for that URL is the dead-link screen.
+      **The admin half is in the day editor and no artboard draws it**, so where it lives is this
+      task's call: creating and revoking are writes, every write already sits behind that route's
+      `canAdminDay` gate, the Day Sheet is a read screen M1c-04 kept dead controls off, and the
+      editor owns the refused/failed plumbing a write needs. The minted URL is shown once, as
+      selectable text rather than behind a copy button — `create_share_link` returns the plaintext
+      exactly once and the row keeps only a SHA-256, and `navigator.clipboard` is `undefined` on the
+      `http://192.168.x.x` a phone reaches this app on over venue wifi (M1c-05), which is the worst
+      possible place for that failure. Revoke is keyed on `day_id` **and** `revoked_at is null` as
+      well as `id`, so re-pressing it matches nothing and says so rather than silently moving the
+      withdrawal timestamp forward, and it counts the returned rows because a refused `UPDATE` is a
+      `204` with no error attached (M1c-07).
+      Smaller things. `scheduleRows` takes a structural `ScheduleContext` now rather than a
+      `SheetDay`, so the Share Link sheet draws the identical schedule through the same sort — one
+      artboard's worth of rows for the population least able to complain about them being wrong.
+      `requestOrigin` moved out of the sign-in action into `src/lib/site-origin.ts`; the two callers
+      are exposed to a forged `Host` differently and that is written down there. `SHARE_LINK_DAYS`
+      lives in `share-state.ts` rather than beside the action because a `"use server"` file whose
+      exports are not all async functions has _no_ exports — the trap `write-state.ts` already
+      records, walked into anyway, and Turbopack names the import rather than the constant.
+      **Reviewed adversarially by a fresh-context agent before merge, which is the process
+      (AGENTS.md).** Fourteen findings and one rejection; twelve fixed here, one deferred to M1c-09,
+      one accepted as a decision that needed stating rather than changing. Worth naming four.
+      **A hydration mismatch under a comment asserting it could not happen** — the recurring defect
+      here, and it survived being written and re-read. The editor's link list formatted its expiry
+      with `toLocaleDateString` under the words "Rendered by the browser, so it is a client
+      component's job"; a client component is server-rendered for its first paint, so that ran on
+      the server too, where Vercel's clock is UTC. `save-state.tsx` documents the identical hazard
+      one directory away. It also **disagreed by a day with the holder's own sheet**, which formatted
+      the same instant in UTC — two files each justifying a different zone and neither mentioning the
+      other. Both now go through one `expiryLabel`, in the Day's zone, on the server. Falsified by
+      serving the same page under `TZ=UTC`, `TZ=America/Los_Angeles` and `TZ=Pacific/Kiritimati`:
+      `expires 3 Sep` all three times.
+      **The "must stay open" assertions covered 24 of the ~44 columns the select needs**, which is
+      the wrong half of a fail-closed design to leave unasserted — drop `event.location` in a later
+      migration and every row count stays green while the sheet is a 42501. And `act` and
+      `tour_person` had no asserted-shut column at all, so `grant select on public.act to anon` would
+      also have passed. Both lists are complete now, and the assertions were falsified in both
+      directions rather than assumed to work: revoking one granted column and granting one shut
+      column each fail the suite and exit non-zero.
+      **`share_link_expires_at()` was a second copy of the liveness rule.** The other three
+      `private.share_link_*_id()` helpers derive from `share_link_day_id()`; this one repeated the
+      four-part predicate verbatim, so revocation would have had two definitions. The predicate moved
+      into `private.share_link_id()` and `share_link_day_id()` was redefined on top of it —
+      `create or replace`, so every M1a-04 policy is untouched. Its `comment on function` moved with
+      it, because a database comment goes stale as silently as one in a file.
+      **Two comments outside this diff had become false and were amended, not left.**
+      `src/lib/supabase/share.ts` said a holder reads "not People — those have no `anon` policy at
+      all" while the migration beside it added two, and M1a-04's own header said the same thing with
+      "or any other" attached. Both now say what is true and point at what changed.
+      Rejected, with the evidence: a malformed token was reported to 500 rather than render the
+      dead-link screen. `createClient` does throw synchronously on a non-Latin-1 header value — that
+      much reproduces — but Next 16.3.1 hands a dynamic segment to the page still percent-encoded,
+      so the value is always ASCII. `/s/%0Aabc`, `/s/日本語` and `/s/abc%20def` all answer `200` with
+      the dead-link screen against a production build. Right that it smelled; wrong about the
+      mechanism, and the input validation it proposed would have been dead code.
+      Accepted as a decision rather than a fix: **`event.notes` ships more than the flattering
+      example.** The migration justified granting it with `80 minutes · hard curfew 22:30`, and the
+      same fixture Day also sends a promoter `Hand carry from the pull-in — no dock` — a sentence out
+      of the `venue.notes` withheld nine lines above — and `Hwy 1 north · no fuel after Cambria`, a
+      routing note on a Day whose `travel` table is shut. Still granted: what makes a note reachable
+      is that somebody put it on a schedule row, and the schedule is what this link exists to send.
+      The migration now says so, so the person writing the note knows where it goes.
+      **Known and left alone: an admin with no phone renders as a name with no number.** The seeded
+      tour admin has no `phone`, so a promoter's sheet says `TOUR MANAGER  Rae Okafor` with
+      nothing to ring. Dropping contacts without a number would make an admin who has not filled in
+      their phone vanish from every share with no signal, which is worse; the name is still worth
+      having at a box office. The signed-in sheet behaves identically.
 - [ ] **M1c-09** Changed-since-last-viewed highlighting on the Day Sheet.
+      **Deferred here from M1c-08: `day.updated_at` does not move when an Event is written or
+      deleted**, and this task needs it to. `private.set_updated_at` is `BEFORE UPDATE` on `day` and
+      on `event` and on nothing else — checked in `pg_trigger`, not assumed — so the Share Link
+      footer's `updated 11:04` is a maximum over the rows that are _present_ and cannot see a
+      deletion at all. Pull the support slot and the stamp stays where it was; delete the
+      most-recently-touched Event and it moves **backwards**. `updatedStampOf` says this in as many
+      words rather than claiming otherwise, which is where it stood when M1c-08 shipped.
+      The fix is an `AFTER INSERT OR UPDATE OR DELETE` trigger on `event` touching `day.updated_at`,
+      and it belongs here rather than there because "has this Day changed since you last looked" is
+      the question this task is built around — building it twice is how the two answers start
+      disagreeing. Whether `travel` and `accommodation_booking` should touch it too is this task's
+      call, and the Share Link sheet does not read either.
 
 ## M1d — Ship
 

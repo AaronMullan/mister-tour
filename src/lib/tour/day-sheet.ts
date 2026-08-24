@@ -226,7 +226,16 @@ export function inScheduleOrder<T extends SortableEvent>(
   });
 }
 
-export function scheduleRows(day: SheetDay): ScheduleRow[] {
+/**
+ * The minimum a schedule needs to be drawn: a calendar date, a zone to read the times against, and
+ * the Events. Structural rather than `SheetDay` because the Share Link sheet has its own select and
+ * its own row type (M1c-08) and draws the identical schedule — one artboard's worth of rows, sorted
+ * by the one function that sorts them, rather than a second implementation for the population least
+ * able to complain about it being wrong.
+ */
+export type ScheduleContext = { date: string; timezone: string; event: SheetEvent[] };
+
+export function scheduleRows(day: ScheduleContext): ScheduleRow[] {
   const ordered = inScheduleOrder(day.event, day);
 
   return ordered.map((event) => ({
@@ -246,7 +255,7 @@ export function scheduleRows(day: SheetDay): ScheduleRow[] {
  * because a column of "PDT" against a header that already says PDT is noise on the one screen that
  * has to be readable at a glance in the dark.
  */
-function eventZoneLabel(day: SheetDay, event: SheetEvent): string | null {
+function eventZoneLabel(day: DayZone, event: SheetEvent): string | null {
   return zoneLabel(day, event.timezone);
 }
 
@@ -257,7 +266,9 @@ function eventZoneLabel(day: SheetDay, event: SheetEvent): string | null {
  * for an unusable zone rather than guessing, and `America/Nowhere` printed literally is at least
  * a true statement about the record, and visibly a typo.
  */
-function zoneLabel(day: SheetDay, timeZone: string | null): string | null {
+type DayZone = { date: string; timezone: string };
+
+function zoneLabel(day: DayZone, timeZone: string | null): string | null {
   const zone = present(timeZone);
 
   if (!zone || zone === day.timezone) {

@@ -5,6 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { DAY_EDITOR_COLUMNS, type EditorDay, canAdminDay, tourDays } from "@/lib/tour/day-editor";
+import { shareLinksFor } from "@/lib/tour/share-admin";
 import { dayAndMonthLabel, fullDateLabel, parseCalendarDate, weekdayLabel } from "@/lib/tour/dates";
 import { placeDetailOf, titleOf } from "@/lib/tour/day-list";
 import { inScheduleOrder } from "@/lib/tour/day-sheet";
@@ -14,6 +15,7 @@ import { DayRailList } from "./day-rail-list";
 import { DayTypePicker } from "./day-type-picker";
 import { DayNotes } from "./day-notes";
 import { ScheduleEditor } from "./schedule-editor";
+import { ShareLinks } from "./share-links";
 import { VisibilityToggle } from "./visibility-toggle";
 
 /**
@@ -95,7 +97,16 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
     redirect(`/day/${id}`);
   }
 
-  const [days, date] = [await tourDays(supabase, day.tour?.id ?? ""), parseCalendarDate(day.date)];
+  const [days, shareLinks] = await Promise.all([
+    tourDays(supabase, day.tour?.id ?? ""),
+    /*
+     * `new Date()` is read here, once, and passed down — rather than inside `shareLinksFor`, so the
+     * whole render agrees about what "expired" means. A helper calling `Date.now()` for itself is
+     * how one list row disagrees with another on a slow render, and it is untestable besides.
+     */
+    shareLinksFor(supabase, { id, timezone: day.timezone ?? "UTC" }, new Date()),
+  ]);
+  const date = parseCalendarDate(day.date);
   /*
    * Oldest first, then id — not "whatever the embed returned". The card writes the STAFF ONLY
    * toggle, and an unordered pick means two loads of the same URL can hang that toggle on
@@ -169,6 +180,15 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
 
         <div className="border-rule-soft border-t px-7 py-5">
           <DayNotes dayId={id} notes={day.notes} />
+        </div>
+
+        {/*
+          The Share Link block, last because it is the only thing on this screen that leaves the
+          building. Everything above changes what the tour knows; this decides who outside it gets
+          to look. `src/lib/tour/share-admin.ts` records why it is on this route and not the sheet.
+        */}
+        <div className="border-rule-soft border-t px-7 py-5">
+          <ShareLinks dayId={id} links={shareLinks} />
         </div>
       </div>
     </div>
