@@ -68,8 +68,10 @@ comment on type public.changeset_target is
 
 -- Source ---------------------------------------------------------------------------------------
 -- The raw thing a human dropped in, kept verbatim. A Source belongs to a Tour rather than to the
--- organization, because the extraction call that reads it is grounded in one Tour's Days, Venues,
--- Accommodations and People (M2-03) — there is no such thing as a Source with no Tour in scope.
+-- organization, because the extraction call that reads it is grounded in one Tour — its Days and
+-- everything hanging off them — and there is no such thing as a Source with no Tour in scope. The
+-- Venues, Accommodations and People in that context are organization-wide and outlive any one Tour,
+-- which is why the Tour is what scopes a Source and not the other way round (M2-03).
 
 create table public.source (
   id               uuid primary key default gen_random_uuid(),

@@ -269,6 +269,16 @@ export function chooseCurrentTour<T extends Dated>(
 }
 
 /**
+ * The minimum it takes to ask which Day is today: a calendar date and the zone to read it against.
+ *
+ * Structural rather than `TourDay`, the same contract `NamedDay` signs and for the same reason —
+ * the grounding context builder (M2-03) answers this question about Days it selected for a prompt
+ * rather than for a screen, and would otherwise carry `updated_at` and a Venue embed it never
+ * reads just to ask it.
+ */
+export type DatedDay = { id: string; date: string; timezone: string };
+
+/**
  * Which Day is today, out of the ones on this Tour — or null when the tour is not running.
  *
  * Lifted out of the Tour view as of M1c-04, because the page needs the answer before it renders:
@@ -285,7 +295,7 @@ export function chooseCurrentTour<T extends Dated>(
  * is the one being lived. A tie-break on a rare routing, not a claim about which is more truly
  * today.
  */
-export function todayDayId(days: TourDay[], now: Date): string | null {
+export function todayDayId(days: DatedDay[], now: Date): string | null {
   return days.findLast((day) => calendarDateIn(day.timezone, now) === day.date)?.id ?? null;
 }
 

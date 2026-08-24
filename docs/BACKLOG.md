@@ -2159,8 +2159,120 @@ testing it against an empty database flatters it badly (ADR 0003).
       column list makes every future column silently unreadable — a worse trade than an opaque
       uuid with no readable row behind it).
 - [ ] **M2-02** Private storage bucket for Sources, signed access, admin-only, per-Source delete.
-- [ ] **M2-03** Grounding context builder — the Tour's Days, Venues, Accommodations and People,
-      shaped for the prompt.
+- [x] **M2-03** Grounding context builder — the Tour's Days, Venues, Accommodations and People,
+      shaped for the prompt. `src/lib/tour/grounding.ts`.
+      **All eight `changeset_target` tables, not the four this line and ADR 0003 name.** A model
+      that cannot see `event/4` cannot propose changing it, so "the set time moved to 21:30" comes
+      back as a second Event beside the first — and a set time off by an hour is the exact error
+      ADR 0003 was written about. The four in the ADR sentence are the entity-resolution surface
+      (which room, which hotel, which person); the other four are what a Source most often
+      _corrects_. `SECTION_ORDER` is `satisfies readonly ChangesetTarget[]` and a type-level
+      assertion checks the other direction, so a ninth target fails `npm run typecheck` in that
+      file until somebody has decided how it reads. Probed by deleting `person` from the list: it
+      fails with TS2344, rather than being a claim that it would.
+      **Records are named by handles — `day/3`, `venue/1` — and not by uuid.** This is downstream
+      of M2-01 refusing a foreign key on `changeset_item.target_id`, which it had to: `target`
+      decides the table, so no one constraint can point at eight of them. The consequence is that a
+      uuid the model got _nearly_ right is accepted by the database and applies as "0 rows" at
+      M2-06 — a silent no-op arriving weeks later on the record that mattered. A handle either
+      names something in the index or it does not, and `resolve(handle, target)` says which before
+      a `changeset_item` row is written. The prefix is the target value on purpose, so an item
+      claiming `target: "venue"` with `target_id: day/2` is refused by the same call.
+      **Venues and Accommodations are the organisation's whole library, not this Tour's slice** —
+      which is not a widening the builder chose. `venue_select_org_member` and
+      `accommodation_select_org_member` are org-scoped because, in the words of the migration that
+      wrote them, "the point of keeping them is that the next tour benefits from the last one's
+      notes". An advance naming a room the band played in 2024 has to resolve to that Venue rather
+      than mint a second one. **People are narrower and the first version of this entry said
+      otherwise** — see the triage below.
+      **An empty section is written out rather than omitted**, which matters more here than it
+      looks. Three of the eight are empty on the seeded tour — no Travel, no Accommodation, no
+      bookings, because M1a-08 refused to invent any (ADR 0003) — and a missing heading tells the
+      model this app has no concept of a hotel booking, so the first advance to arrive gets
+      extracted into a Day note instead of the booking it describes.
+      Deliberately absent. The six columns `changeset_item_proposes_no_reserved_columns` refuses
+      (`id`, `organization_id`, `source_id`, `created_at`, `updated_at`, `auth_user_id`) — a model
+      shown a column it may not write will eventually write it, and provenance is M2-06's to
+      record. Also `person.phone` and `person.notes`, which is a judgement rather than a
+      constraint: an email is the string that arrives in a forwarded header and a phone number
+      almost never disambiguates two people, and a proposal restating a number already on file
+      renders as an empty before/after in M2-05 rather than as a wrong write. So the crew's mobile
+      numbers stay out of a request to a model provider and nothing downstream is worse off.
+      **`groundingRows` throws where the read screens degrade**, and the difference is the point.
+      `lastViewedAt` swallows an error because the page under it is readable without markers; a
+      context missing its Venues does not produce a worse extraction, it produces a confident one.
+      An ungrounded call is worse than no call.
+      _Measured_, on the local stack with `supabase/fixtures/day-sheet.sql` loaded, read as a
+      signed-in Tour admin through RLS (magic-link verify, then `claim_person_invite`, then the
+      four queries as `authenticated`): 35 handles — 8 days, 10 events, 3 travel, 2 bookings, 5
+      venues, 1 venue contact, 2 accommodations, 4 people — in 5,562 characters, about 1,390
+      tokens. Built twice from the same rows it is byte-identical, which is why every sort ends in
+      the row's `id` and compares code points rather than calling `localeCompare` — a handle that
+      depends on the runtime's locale is one CI and a laptop can disagree about.
+      **Nothing bounds the size and that is deferred, not solved.** `day.notes` and `venue.notes`
+      are unbounded text and a 60-date tour is roughly eight times the above. Left whole because a
+      truncated context is a context that silently stops mentioning records, which is the failure
+      the empty-section decision above exists to avoid; if it bites, bounding it is M2-04's, and it
+      has `counts` to log and decide from.
+      Handed to M2-04: `groundingContext(rows, now).text` is the data block and nothing else — the
+      instructions, CONTEXT.md's vocabulary and the output schema are the prompt's, deliberately
+      not restated here, because the same sentence in two prompts drifts. `now` is passed in and is
+      the instant the context was _built_, not the date on the email; how much to trust a relative
+      date in a Source is the prompt's call. Handed to M2-05: `index.handleOf` renders a proposal
+      back to a human. Handed to M2-10: `groundingContext` is pure over rows, so an eval builds one
+      from a fixture with no database at all — which is how the empty-tour and no-Day-is-today
+      branches were checked.
+      `todayDayId` in `day-list.ts` was loosened from `TourDay[]` to a structural `DatedDay`, the
+      same contract `NamedDay` signs: this builder selects Days for a prompt rather than for a
+      screen and would otherwise carry `updated_at` and a Venue embed it never reads.
+      _Review triage (PR #41)._ Thirteen findings, twelve acted on, one recorded — the full list is
+      in the PR. Four change what a later task must not assume.
+      **Two columns are `timestamp`, not `time`, and were rendered as raw ISO.**
+      `accommodation_booking.check_in_local` and `check_out_local` arrive as
+      `"2026-09-02T15:00:00"`, and `wallTimeLabel` matches `^HH:MM` and returns anything else
+      unchanged by design — so the context printed an ISO instant two blocks under a legend saying
+      times here are never instants, beside a `context_built_at` that genuinely is UTC and looks
+      identical. **Neither fixture booking sets either column**, which is why the measurement above
+      never showed it. `localDateTime` renders `2026-09-02 15:00` now, date included, because a
+      check-out is routinely on a different date from the Day the booking hangs off.
+      **Every field name is now the column name** — `day_type` not `type`, `starts_at_local` not
+      `time`, `confirmation_code` not `conf`, twelve in all. `changeset_item.proposed` is column
+      values for `target` (M2-01) and a model reuses the vocabulary it was shown, so short names
+      were quietly asking M2-04 to translate them back. The two exceptions are named in the legend:
+      `weekday` is derived from `date`, and `role_on_tour` is deliberately _not_ a column, because
+      who is on a Tour is `tour_person` and that is the one thing M2-01 kept a Source away from.
+      The first version also emitted `tour_access`, which is gone.
+      **People are not the organisation's library.** `person` has no org-scoped select:
+      `person_select_colleague` is `id = current_person_id() or shares_tour_with_person(id)`, plus
+      `person_select_venue_contact`. Measured rather than reasoned — a Person inserted into the
+      seeded organisation who is on no Tour and is nobody's venue contact does not come back from
+      that select read as `authenticated` with the seeded admin's claims. **Handed to M2-05**: an
+      admin who has added a Person but not yet put them on a Tour will see a duplicate proposed,
+      because to this context they do not exist. Widening it needs a policy, which is ADR 0002's
+      call and not this builder's.
+      **Handed to M2-04, and it is the load-bearing one.** `groundingRows` takes any
+      `SupabaseClient<Database>` and checks nothing. Handed the secret-key client — the one
+      `scripts/invite.mts` already builds — the same four queries bypass RLS entirely and put every
+      Venue, every Person with their email and every staff-only booking into a request to a model
+      provider, with nothing on fire. M2-04 holds the session and must pass it. The comment that
+      said the queries "go through `createServerSupabaseClient`" was a hope about a caller, not a
+      property of the file.
+      Also fixed. `ends_at_local` was hard-coded to `day_offset` 0, so a 00:30 van call ending at
+      01:15 read as ending 23h15m before it started; there is one offset column and it covers both
+      ends, so it is emitted once per record. A reference whose row did not come back now renders
+      `unreadable` rather than vanishing — which mattered because
+      `accommodation_booking.accommodation_id` is `not null`, so a booking printed with no
+      Accommodation was a state the database cannot hold. The three library reads carry
+      `count: "exact"` and say how many rows they did not return, because `max_rows` is 1000 in
+      `supabase/config.toml` and a silent cap is the failure the empty-section decision exists to
+      prevent. And the "sorted by name" keys joined a name to a uuid with no separator, so a space
+      being below every hex character put `Chris` _after_ `Chris Turner`.
+      Recorded rather than fixed. **"Code points rather than `localeCompare`" is true of seven
+      sections, not eight.** `event` does not sort through `byText` at all — it delegates to
+      `inScheduleOrder`, whose final tie-break is `a.id.localeCompare(b.id)`. One function deciding
+      what order a night runs in, for this and for three screens, is worth more than a literally
+      true sentence, and the tie-break fires only between two Events at the same instant with the
+      same `sort_order`. M2-10 owns it if reproducibility ever bites.
 - [ ] **M2-04** Extraction call via AI Gateway — one call, union of proposed operations,
       referencing existing records by id.
 - [ ] **M2-05** Changeset review UI — per-item approve/reject, entity resolution choice,

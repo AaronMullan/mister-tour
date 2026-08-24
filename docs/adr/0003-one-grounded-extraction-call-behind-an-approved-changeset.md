@@ -2,9 +2,9 @@
 
 A single Source — a forwarded advance, a screenshot of an itinerary — routinely describes a flight,
 a hotel and a schedule change that all reference each other and reference records that already
-exist. We extract with one model call that receives the Tour's existing Days, Venues, Accommodations
-and People as context and emits proposed operations referencing those records by id, and we present
-the result as a Changeset the human approves item by item before anything is written.
+exist. We extract with one model call that receives the Tour's existing records as context and
+emits proposed operations referencing those records by id, and we present the result as a Changeset
+the human approves item by item before anything is written.
 
 ## Considered Options
 
@@ -18,7 +18,17 @@ we have a measured error rate rather than a guess at one.
 ## Consequences
 
 Extraction quality depends on the grounding context, so the read side must be populated before the
-pipeline is worth evaluating — testing against an empty database flatters it badly. Entity resolution
+pipeline is worth evaluating — testing against an empty database flatters it badly. "The Tour's
+existing records" means every table extraction may write, which as of M2-03 is all eight
+`changeset_target` tables and not only the Days, Venues, Accommodations and People that make a name
+resolvable — a record the model cannot see is a record it can only duplicate, so withholding the
+schedule turns "the set time moved to 21:30" into a second set beside the first, which is this
+decision's own example of a quiet error. The Venues and Accommodations are the organization's whole
+library rather than this Tour's slice, because those records outlive a Tour by design and ADR 0002's
+policies already scope them that way; the People are narrower, because nothing scopes a Person to an
+organization — a reader sees the colleagues they share a Tour with and the contacts at Venues they
+can see, so somebody added but not yet put on a Tour is invisible to extraction and will be proposed
+again. Entity resolution
 surfaces as a visible choice ("link to existing Accommodation" versus "create new") rather than a
 silent guess, and creating a Day the Source implies is itself a Changeset line. Every written record
 retains a reference to its Source, so any field can be traced back to the email or image behind it;
