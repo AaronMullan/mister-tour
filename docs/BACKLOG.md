@@ -3562,36 +3562,127 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       model correctly proposed `update`s carrying only changed fields, and `kind` never appeared.
       Only a Day with no Events produces the `create` path that production is on. Aim this at 9/4.
 
-- [ ] **M2-15** Extraction returns unparseable output on about one call in five. Decide whether
+- [x] **M2-15** Extraction returns unparseable output on about one call in five. Decide whether
       that is a retry, a repair, or a prompt fix.
-      **Measured, and found by M2-12's production verification rather than by the eval.** A plain
-      full running order for Sonoma 9/4 produced `NoObjectGeneratedError` on **4 of 18 calls, ~22%**,
-      across two batches of nine on `anthropic/claude-opus-4.8`. The error body says exactly what
-      goes wrong and it is not vague: the model **double-encodes**, returning
-      `{"items": "{\"items\": [ … ]}"}` — a JSON _string_ where the array belongs. The content inside
-      that string is correct and complete every time. It is an envelope bug, not a comprehension one.
-      **What the user sees is M2-07's `not-read` state**, and the pasted text is _not_ lost — an
-      earlier draft of this entry said it was, contradicting its own next clause and the code.
-      `src/app/chat/actions.ts:139` returns `text: raw`, and `paste-state.ts` carries `text` back on
-      every failure precisely so the box refills; the `source` row survives too. **The real cost is
-      narrower and still worth fixing**: a paid call that proposes nothing, no explanation on screen
-      of why, and a duplicate `source` row for the same text on every retry — which matters because
-      M2-07 made `createTextSource` the one writer to that table specifically so ingestion could be
-      counted.
-      **This is the behaviour M2-10 recorded and could not reproduce.** That entry put
-      `person-already-on-file` at 3 schema violations in 8 calls — about 38% — and said honestly that
-      the figure described a source text that no longer exists and that the current set had not
-      reproduced it. It reproduces here, on a new and entirely ordinary source, which makes it a
-      property of the prompt rather than of one email.
-      **Deliberately a separate task from M2-14, and the split is the point.** M2-14 is wrong content
-      and its fix is a prompt edit. This is unparseable output, and its fix may be a retry on
-      `NoObjectGeneratedError`, a repair pass that unwraps a double-encoded envelope, or a schema
-      change — three different strategies. AGENTS.md's rule from PR #47 is that a fix which changes
-      the approach is a new task; putting these together is how one round becomes four.
-      **Note what the harness already gets right, because it is load-bearing here.** M2-10 made
-      `NoObjectGeneratedError` count as a run that failed rather than as a call that never answered,
-      told apart by the SDK's own classes off `error.cause`. Without that this rate would report as a
-      clean sweep, which is exactly what it did before that fix.
+      **A repair: `repairDoubleEncodedProposals` in `src/lib/tour/extract.ts`.** One layer of double
+      encoding unwrapped inside the `catch` that was already there, handed to the same
+      `PROPOSALS.safeParse` the SDK ran, and reported as a fifth `model_call` status so the rate
+      stays countable. A retry spends a second call to re-answer a question already answered
+      correctly, doubles the wait on a screen somebody is watching, and rolls the same dice again. A
+      prompt change cannot reach zero, costs the cached prefix M2-12 measured, and asks the model to
+      stop doing something it is not doing deliberately. This costs nothing, runs in microseconds and
+      is exact.
+      **Reproduced, and the raw text is exactly what this entry predicted.**
+      `{"items":"{\"items\":[\n  {\"target\":\"person\", …"`, `finishReason: "stop"`, 2,316 output
+      tokens, 6,050 characters, unwrapping to **27 proposals that validate against `PROPOSALS`
+      untouched**. Envelope, not comprehension, confirmed on the artifact rather than from the error
+      message.
+      **What did not survive is the rate, and the top line of this entry should never have been a
+      percentage.** Four sources against the same Tour, same prompt, same model, counted by
+      `model_call.status`:
+
+  | source                                 | output tokens | violations  |
+  | -------------------------------------- | ------------- | ----------- |
+  | M2-12's, now deleted                   | ~450          | **4 of 18** |
+  | a plain running order, 10–12 proposals | ~860          | **0 of 18** |
+  | a full advance, 23–27 proposals        | ~2,400        | **1 of 18** |
+  | a two-city advance, 38–41 proposals    | ~3,700        | **4 of 10** |
+
+  Nought to forty per cent, and **not monotonic in size** — the smallest answers of the four
+  failed at 22%. The first draft of this paragraph said volume was the driver, which fits the
+  middle two rows and the last one and flatly contradicts the first. It is not established what
+  the driver is. It also does not need to be, and that is an argument _for_ the repair rather
+  than a gap in it: a prompt fix would have to be graded against a rate that moves by a factor of
+  seven between payloads, which is not a measurement anyone can afford to take. The repair is
+  indifferent to the rate.
+  **The 4-of-10 batch is the one worth reading**, because it is where the money is: those are
+  38-item Changesets, the largest and most useful extractions this app produces, and before this
+  change four of ten of them reached the reader as M2-07's `not-read` state having been paid for
+  in full. All four now write their Changeset — 38, 39, 38 and 41 items, refusals in the same
+  range as the six clean runs beside them, and 3,091 to 3,786 output tokens recorded against each
+  because `NoObjectGeneratedError` carries its own usage.
+  **The meter cannot tell you what a past failure looked like, which is why this had to be
+  re-reproduced from scratch.** M2-12's four `schema_violation` rows are still on the local stack
+  and still say what they cost, but `source_id` is null — the Source was swept — and no column
+  ever held the response. M2-11's "a call that has happened cannot be re-measured" holds for
+  money and does not hold for shape. Not worth a column: storing model output would put an
+  unreviewed paste in a table nothing filters. Worth knowing before planning a session around
+  diagnosing an old row.
+  **You cannot provoke it on demand, so the check is built round a capture.** Two calls whose
+  Source text ended in an explicit instruction to serialise the envelope to a string and return
+  that both came back with a correct envelope — the schema wins over the paste, which is
+  reassuring about the paste box and unhelpful here. The verbatim failing response is checked in
+  at `scripts/fixtures/m2-15-double-encoded-response.txt` and `npm run probe:repair` asserts
+  against it in CI beside `probe:dates`: fourteen cases, no database, no network, no model call.
+  **Eleven are refusals**, because the risk in this function is not that today's unwrap is wrong —
+  it is that somebody later swaps the validation for a cast and an extraction starts proposing
+  whatever the model emitted. Falsified the way `probe-dates.mts` says to: replacing
+  `PROPOSALS.safeParse` with `unwrapped as Proposals` turns four cases red — the bare inner array,
+  an unknown `target`, a `proposed` naming `organization_id`, and an extra key on the inner
+  envelope.
+  **Four, not eleven, and the file said eleven until PR #55's review counted them.** The other
+  seven refusals return null on the shape test before any validation is reached, so they survive
+  the cast — they guard a different regression and are worth having, but "every negative case fails
+  the moment the validation stops being real" was a claim about this file written without running
+  the thing it describes. The two files carrying it are the two whose whole purpose is
+  non-vacuity, which is the joke. Both now name the four.
+  **Not provider routing, which was the first hypothesis and is worth recording as dead.**
+  `providerMetadata.gateway.routing` was read on every call of one batch: the gateway routed
+  between `anthropic` and `claudeaws` inside a single run of eight and both returned clean
+  envelopes. What the failing call was routed to is unknown and stayed unknown — **the error
+  carries `response`, `text`, `usage` and `finishReason` and does not carry `providerMetadata`**,
+  so the field M2-10 leans on to diagnose a 429 is not available on this one.
+  **The fifth status is the point of the task, not bookkeeping.** M2-15 exists because
+  `schema_violation` rows were countable; a repair reporting `ok` deletes the only evidence that
+  the model is still doing this, and the next person to ask "how often, and has it got worse?"
+  pays for the answer again. `select status, count(*) from public.model_call group by 1` is the
+  instrument. A status rather than a boolean beside `ok`, so the values stay mutually exclusive
+  and no row says `error` and `repaired` at once; and `model_call_changeset_only_when_ok` had to
+  be widened to admit it, since a repaired call does produce a Changeset. `constraints.sql`
+  asserts both directions of that CHECK.
+  **Two things about the migration that will cost somebody an hour**, both now in AGENTS.md.
+  Adding an enum value and using it in a CHECK cannot be one file — measured, `supabase migration
+up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, naming the CHECK.
+  And PostgREST accepts the new value with no schema reload, checked by inserting a `repaired`
+  row through the session client rather than assumed, because `recordModelCall` swallows its own
+  failures by construction (M2-11) and a rejection there would have surfaced as a meter that
+  quietly stopped counting.
+  **Both were pushed to production ahead of the merge, deliberately.** The migration is
+  backward-compatible with the code already deployed, where the reverse order is not: `main` ships
+  on merge, so app code that writes `repaired` against the four-value enum would have lost exactly
+  the rows this task added them for. Verified on production rather than assumed — five labels with
+  `repaired` second, the widened CHECK, both versions in `schema_migrations`, and the one existing
+  `model_call` row untouched. PostgREST there was already serving all five, read out of its OpenAPI
+  document, so the no-reload finding holds on the deployed stack and not only locally.
+  **What this does not fix, and it is the half of the original cost that survives.** An
+  unrepairable failure still shows M2-07's `not-read` state with no explanation of why, and still
+  leaves a duplicate `source` row for the same text on every retry. Both were listed here as the
+  real cost and both are still true; this removes the case that was producing them most often,
+  not the handling. If either earns a task it is a screen change and belongs with M2-07's
+  successors, not here.
+  **What the harness already got right stayed load-bearing.** M2-10 made
+  `NoObjectGeneratedError` count as a run that failed rather than as a call that never answered.
+  Without that this would report as a clean sweep — which is exactly what it did before that fix,
+  and is how it stayed invisible until a production paste found it.
+  _Review triage (PR #55)._ Twelve findings, eleven acted on, one rejected. **No runtime
+  correctness bug**, and the review verified the safety argument rather than taking it: it ran the
+  falsification itself, and probed the repair with triple encoding, trailing garbage, `__proto__`
+  smuggling and `items: "null"`, all refused.
+  **One behaviour change came out of it.** The repair did not check the outer envelope for extra
+  keys, so `{"items":"{\"items\":[]}","junk":1}` repaired where the SDK had rejected the identical
+  response. The value was still schema-valid so nothing unsafe could reach an approver, but the
+  probe had a case for a second key on the _inner_ envelope and none on the outer, which is the
+  asymmetry that let it through. Now exactly one key, with a case for it.
+  **The rest were claims, and three of them were mine about my own checks** — the vacuity count
+  above, `ONE_ITEM` never being asserted to validate at all (so both load-bearing refusals could
+  have gone quietly vacuous), and a doc comment naming `person/1` over an object with no such
+  value. **A fourth was operational and is the one that would have cost a real afternoon**: no
+  `if not exists` on the enum add, which with the two-file split leaves a widened enum and an
+  unwidened CHECK reachable on a retried push — every repair then showing a Changeset while its
+  meter row is silently refused. Fixed in the migration.
+  **The rejected one.** The fixture was said to be 6,053 characters plus a trailing newline against
+  this entry's 6,050. Measured: 6,050 characters, 6,054 bytes, no trailing newline — the gap is
+  UTF-8 versus UTF-16 on the em-dashes, not a discrepancy. The figure stands.
 
 ---
 

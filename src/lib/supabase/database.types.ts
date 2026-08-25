@@ -1215,7 +1215,12 @@ export type Database = {
       day_type: "show" | "travel" | "off" | "press" | "rehearsal"
       event_kind: "set" | "van_call"
       model_call_purpose: "extraction"
-      model_call_status: "ok" | "schema_violation" | "truncated" | "error"
+      model_call_status:
+        | "ok"
+        | "repaired"
+        | "schema_violation"
+        | "truncated"
+        | "error"
       source_kind: "text" | "image" | "pdf"
       tour_access: "admin" | "member"
       travel_mode: "flight" | "drive" | "bus" | "train" | "ferry" | "other"
@@ -1363,7 +1368,13 @@ export const Constants = {
       day_type: ["show", "travel", "off", "press", "rehearsal"],
       event_kind: ["set", "van_call"],
       model_call_purpose: ["extraction"],
-      model_call_status: ["ok", "schema_violation", "truncated", "error"],
+      model_call_status: [
+        "ok",
+        "repaired",
+        "schema_violation",
+        "truncated",
+        "error",
+      ],
       source_kind: ["text", "image", "pdf"],
       tour_access: ["admin", "member"],
       travel_mode: ["flight", "drive", "bus", "train", "ferry", "other"],

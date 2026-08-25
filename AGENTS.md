@@ -221,8 +221,15 @@ sentences get skimmed along with the rest.
   fence all drift the same way, so "write it as a list instead" reproduces the bug. And the threshold
   is exactly **six**: 2, 3, 4 and 5 spaces converge, 6, 7 and 8 diverge.
   **So the fix is to indent the block two spaces** rather than lining it up with the entry's prose at
-  six. `docs/BACKLOG.md` triggers none of this today — every entry is one lazy-wrapped paragraph with
-  no second block — which is why this has never been seen despite the file being almost all `- [ ]`.
+  six. `docs/BACKLOG.md` triggered none of this when this was written — every entry was one
+  lazy-wrapped paragraph with no second block — which is why it went unseen despite the file being
+  almost all `- [ ]`.
+  **M2-15 put the first one in, and two spaces on the block alone is not enough.** Everything after
+  the blank line is a second block, and that includes the prose you go back to: a table at two
+  followed by a paragraph at six diverged exactly as before, the paragraph gaining four spaces a run
+  while the table sat still. **So once an entry has a blank line in it, the whole tail below that
+  line goes at two spaces** — table and prose alike — and then `format:check` is clean and stays
+  clean. Measured on Prettier 3.9.6 both ways.
 - PostgREST embeds are named after the **table**, not the column: `venue(name, city)` resolves and
   `venue:venue_id(...)` returns PGRST200, because M1a-09 made those foreign keys composite.
   The exception is a pair of tables referencing **each other**, where the table name is ambiguous
@@ -259,6 +266,25 @@ sentences get skimmed along with the rest.
   arrives granted. `anon` and `authenticated` do not — production's defaults hand both of them
   everything on a new table, so the `revoke all … from anon, authenticated` in your migration is
   load-bearing and its absence passes every check that runs locally.
+- **A migration cannot add an enum value and then use it**, and the failure names neither the file
+  nor the fix. `alter type … add value 'repaired'` followed by a CHECK naming `'repaired'` in the
+  same file is refused whole with `55P04 unsafe use of new value "repaired" of enum type
+model_call_status`, because the Supabase CLI runs a file in one transaction and Postgres forbids
+  _using_ a value added in that transaction. Adding it is fine; naming it in an expression is not.
+  Two files are two transactions, which is what M2-15 did — `20260825210000_model_call_repaired.sql`
+  and `…210001_model_call_repaired_check.sql`. **PostgREST needs no reload for the new value**, which
+  is the half worth knowing because the check is cheap and the symptom would not be: measured by
+  inserting a `repaired` row through a session client straight after the migration locally, and
+  confirmed on production without writing anything, by reading the enum back out of PostgREST's own
+  OpenAPI document. That matters because `recordModelCall` swallows its own failures by
+  construction (M2-11), so a rejection there is a meter that quietly stops counting rather than an
+  extraction that fails.
+  **The OpenAPI root is the read-only way to ask what PostgREST currently believes**, and the one
+  thing to know is that it takes the **secret** key — `GET /rest/v1/` with a publishable key answers
+  `{"message":"Secret API key required"}`, which reads as a broken URL rather than as a wrong
+  credential. `definitions.<table>.properties.<column>.enum` is the list it is serving. Same shape
+  as the `/auth/v1/verify` curl under "Deploying": a deployment question answered in one request
+  instead of by reading a dashboard back.
 - `psql` is not installed, so `npm run db:test` and its two halves do not run here; CI runs them.
   For an ad-hoc query use
   `docker exec -i supabase_db_mister-tour psql -U postgres -d postgres -c '…'`. To run a **file**,

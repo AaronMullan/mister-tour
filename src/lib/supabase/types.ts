@@ -58,10 +58,12 @@ export const CHANGESET_OPERATIONS = Constants.public.Enums.changeset_operation;
 /**
  * What a model was asked to do, and how the request ended (M2-11).
  *
- * The four statuses are one per branch `extractChangeset` can actually reach, so they read against
+ * The five statuses are one per branch `extractChangeset` can actually reach, so they read against
  * that function rather than as generic outcomes — `truncated` is the AI SDK's
  * `NoOutputGeneratedError` and `schema_violation` is `NoObjectGeneratedError`, which are different
- * classes with different cost profiles.
+ * classes with different cost profiles. `repaired` is the fifth and was four until M2-15: a
+ * `NoObjectGeneratedError` whose payload came back out of a double-encoded envelope, so the call
+ * both violated the schema and produced a Changeset.
  */
 export type ModelCallPurpose = Enums<"model_call_purpose">;
 export const MODEL_CALL_PURPOSES = Constants.public.Enums.model_call_purpose;

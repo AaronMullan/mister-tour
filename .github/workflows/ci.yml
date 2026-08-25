@@ -42,11 +42,18 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
-      # The only assertion in this repo that runs a lib function and fails on the answer — the
-      # other checks of this kind are type-level (`src/lib/supabase/types.ts`) and the sibling
-      # probes print rather than exit non-zero. It is here because the distinction it guards was
-      # got wrong six times, each time invisibly, because nothing ran it. Needs no database and no network, so it costs a second and gates every PR.
+      # The two assertions in this repo that run a lib function, fail on the answer, and can run
+      # here — the other checks of this kind are type-level (`src/lib/supabase/types.ts`), and
+      # `probe:eval` does exit non-zero but costs about fifty cents a pass and needs a gateway
+      # credential CI deliberately has not got. Neither of these needs a database, a network or a
+      # model call, so together they cost a second and gate every PR.
+      #
+      # `probe:dates` is here because the distinction it guards was got wrong six times, each time
+      # invisibly, because nothing ran it. `probe:repair` (M2-15) guards the one place model output
+      # is unwrapped by hand before it becomes rows a human approves: its negative cases pass only
+      # while that unwrapping still ends in a real schema validation.
       - run: npm run probe:dates
+      - run: npm run probe:repair
 
   # The gate that matters. Brings up a throwaway Postgres, replays every migration from zero, and
   # runs the RLS suite against the result — so this checks the migrations as well as the policies.

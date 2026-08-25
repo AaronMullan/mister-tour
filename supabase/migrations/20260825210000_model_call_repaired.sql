@@ -1,0 +1,31 @@
+-- A fifth model-call status, for the one schema violation that is recoverable (M2-15).
+--
+-- `20260824230000_model_call.sql` declared four statuses and called them "the four outcomes
+-- `extractChangeset` can actually reach, one per branch". That is still the right way to read this
+-- enum and there are now five branches, because M2-15 measured a schema violation whose content is
+-- correct and whose envelope is not: the model answers `{"items": "{\"items\": [ … ]}"}` — a JSON
+-- *string* where the array belongs — and that string parses into a payload that validates against
+-- the same schema the outer object failed. `repairDoubleEncodedProposals` in
+-- `src/lib/tour/extract.ts` unwraps exactly that and nothing else, so the call produces a Changeset
+-- after all.
+--
+--   repaired  the model answered, the answer did not fit the schema, and unwrapping one layer of
+--             double encoding produced one that did. A paid call whose result a human does see.
+--
+-- **It is a status rather than a boolean beside `ok`, on purpose.** The five values stay mutually
+-- exclusive and a row cannot say `error` and `repaired` at once, which a second column would allow
+-- and would then need a CHECK of its own to forbid.
+--
+-- **And it is a status rather than nothing at all because the rate is the point.** M2-15 exists
+-- because `schema_violation` rows were countable; a repair that reported `ok` would delete the only
+-- evidence that the model is still doing this, and the next person to ask "how often?" would have
+-- to re-measure it at a few cents a call. `select status, count(*) from public.model_call group by
+-- 1` is the whole instrument.
+-- `if not exists` because the split into two files makes a partial application reachable, and
+-- PR #55's review found the hazard: on a target that already has the value — added through the
+-- Supabase MCP tools, or a `db push` retried after a timeout — this statement would fail `42710`,
+-- the second file would never run, and the database would be left with the widened enum and the
+-- unwidened CHECK. Every repair would then show its reader a Changeset while the `model_call`
+-- insert was refused, and `recordModelCall` swallows that by construction (M2-11). A meter that
+-- quietly stops counting is the one outcome this task exists to prevent.
+alter type public.model_call_status add value if not exists 'repaired' after 'ok';

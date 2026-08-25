@@ -39,7 +39,9 @@ comment on type public.model_call_purpose is
   'over every row written before it.';
 
 -- The four values are the four outcomes `extractChangeset` can actually reach, one per branch, and
--- they are worth reading against that function rather than as generic statuses:
+-- they are worth reading against that function rather than as generic statuses. **There are five as
+-- of M2-15**, which added `repaired` in `20260825210000_model_call_repaired.sql` and describes it
+-- there; this list is left at four because it is what this migration created:
 --
 --   ok                the model answered and the answer matched the schema.
 --   schema_violation  `NoObjectGeneratedError` — it answered and the answer did not fit.
@@ -156,6 +158,12 @@ create table public.model_call (
   -- A Changeset is something a call produced, so it cannot be there when the call did not succeed.
   -- The converse is not asserted and must not be: `status = 'ok'` with no Changeset is the ordinary
   -- record of the write having failed after the model answered.
+  --
+  -- **The predicate below is no longer the live one.** M2-15 widened it to
+  -- `status in ('ok', 'repaired')` in `20260825210001_model_call_repaired_check.sql`, because a
+  -- repaired call produces a Changeset too. The name was kept deliberately, so a reader grepping
+  -- for it lands here first — which is why this says so rather than leaving the check to read as
+  -- current. The sentence above is unchanged and still right about what it asserts.
   constraint model_call_changeset_only_when_ok
     check (changeset_id is null or status = 'ok')
 );

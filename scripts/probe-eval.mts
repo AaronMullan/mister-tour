@@ -208,6 +208,14 @@ type RunOutcome = {
    * would have reported a clean sweep. A schema violation is the model failing at the job — it is a
    * measurement, it counts as a run, and it fails the case, because a proposal nobody can parse is
    * one an approver never sees. Only unreachability is retried.
+   *
+   * **One class of schema violation stopped arriving here in M2-15**, and the sentence above is why
+   * it is worth saying rather than leaving to be noticed. A model that double-encodes its envelope —
+   * `{"items": "{\"items\": [ … ]}"}`, whose content is correct — is unwrapped inside
+   * `extractChangeset`, so the run succeeds, the case is graded on the proposals and this bucket
+   * never sees it. That is not this file going soft: the proposals reaching the approver is exactly
+   * what "a proposal nobody can parse" was measuring the absence of. The rate itself is still
+   * countable, on `model_call.status = 'repaired'`, which is where it moved to.
    */
   unusable: string | null;
 };

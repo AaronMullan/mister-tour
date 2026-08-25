@@ -343,6 +343,21 @@ begin
   end;
   insert into _results values ('Model call names a Changeset it did not produce', 'refused', outcome);
 
+  -- The other side of the same CHECK, widened by M2-15. A `repaired` call violated the schema and
+  -- produced a Changeset anyway, so it has to be admitted here — and `recordModelCall` swallows its
+  -- own failures by construction (M2-11), so a constraint that refused this would take the meter
+  -- down silently rather than failing an extraction. The row above and this one are the two halves:
+  -- one asserts the CHECK still bites, this one asserts it stopped biting the case it should not.
+  begin
+    insert into public.model_call (organization_id, changeset_id, purpose, status, model)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 'extraction', 'repaired',
+              'test/model');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Repaired model call names the Changeset it produced', 'accepted',
+                               outcome);
+
   -- The provenance columns, one Tour-scoped and one organization-scoped. A Venue survives across
   -- Tours, so it is the one most likely to end up pointing at a Source it should not.
   begin

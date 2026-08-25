@@ -370,6 +370,82 @@ const PROPOSALS = z.strictObject({
 export type Proposals = z.infer<typeof PROPOSALS>;
 export type Proposal = Proposals["items"][number];
 
+/**
+ * Undo one layer of double encoding, or say the answer was unusable (M2-15).
+ *
+ * **The defect this exists for, measured rather than described.** On a long advance the model
+ * sometimes answers `{"items": "{\"items\": [ … ]}"}` — a JSON *string* where the array belongs.
+ * The outer object parses and fails validation, so the SDK raises `NoObjectGeneratedError` and
+ * carries the raw text on it; the string inside parses into the envelope the schema wanted, with
+ * every proposal present and correct. It is an envelope bug, not a comprehension one.
+ *
+ * **Why this rather than a retry or a prompt change**, which were the three candidates M2-15 was
+ * opened to choose between. A retry spends a second call to re-answer a question already answered
+ * correctly, doubles the wait on a screen somebody is watching, and still fails at the same rate on
+ * the second roll. A prompt change cannot reach zero, costs the cached prefix M2-12 measured, and
+ * is asking the model not to do something it is not doing deliberately. This costs nothing, runs in
+ * microseconds and is exact. What it does not do is make the model stop — the `repaired` status on
+ * `model_call` is there so the rate stays countable if somebody later wants the prompt fix as well.
+ *
+ * **Every value it returns is one `PROPOSALS` would have admitted**, which is the whole argument
+ * for it being safe, and it is a property of the code rather than a promise: the unwrapped value
+ * goes through the same `PROPOSALS.safeParse` the SDK ran, and a failure returns null and leaves
+ * the caller on the path it was already on. Nothing here coerces, fills in or reshapes. Note what
+ * that sentence is and is not about — the *response* is by definition one the schema rejected, or
+ * this function would never have been called; what is guaranteed is the value handed back. The one
+ * thing that would break it is somebody replacing the parse with a cast, which is what four of
+ * `npm run probe:repair`'s cases exist to catch.
+ *
+ * **Only the one shape.** `items` has to be a string; a violation that is anything else — a missing
+ * field, a target that is not in the union, a truncated document — is the model getting the job
+ * wrong and is reported as it was before. Measured on 8 calls of a 24-item advance: one violation,
+ * of exactly this shape, unwrapping to 27 items that validate. A bare array inside the string is
+ * not handled because it has never been seen; it would fail validation and be reported, which is
+ * the correct answer for a shape nobody has looked at. **The denominator that matters is 18, not
+ * 8**: the same source ran ten more times through `extractChangeset` with no violation, so 1 in 18
+ * is the figure and the run of eight is a subset of it. The backlog entry has all four sources and
+ * the reason a single percentage is the wrong shape for this.
+ *
+ * Pure over a string, so `scripts/probe-repair.mts` asserts it in CI with no model call and no
+ * database — the same property `resolveProposals` has and M2-10's eval set exploits.
+ */
+export function repairDoubleEncodedProposals(text: string | undefined): Proposals | null {
+  if (text == null) return null;
+
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(text);
+  } catch {
+    return null;
+  }
+
+  if (typeof envelope !== "object" || envelope === null || Array.isArray(envelope)) return null;
+
+  /*
+   * Exactly one key, because `PROPOSALS` is a `strictObject` and the response is being judged, not
+   * just its payload. Raised by PR #55's review, which measured the omission:
+   * `{"items":"{\"items\":[]}","junk":1}` repaired, where the SDK had rejected the identical
+   * response outright. The value handed back was still schema-valid, so nothing unsafe ever reached
+   * an approver — but "one layer of encoding, nothing else" was not what the code said, and the
+   * probe had a case for a second key on the inner envelope and none on this one.
+   */
+  const keys = Object.keys(envelope as Record<string, unknown>);
+  if (keys.length !== 1 || keys[0] !== "items") return null;
+
+  const encoded = (envelope as Record<string, unknown>).items;
+  if (typeof encoded !== "string") return null;
+
+  let unwrapped: unknown;
+  try {
+    unwrapped = JSON.parse(encoded);
+  } catch {
+    return null;
+  }
+
+  const validated = PROPOSALS.safeParse(unwrapped);
+  return validated.success ? validated.data : null;
+}
+
 /* The instructions -------------------------------------------------------------------------------- */
 
 /**
@@ -794,6 +870,14 @@ export async function extractChangeset(
   let proposals: Proposals;
   let usage: LanguageModelUsage | undefined;
 
+  /*
+   * How the call ended, once it has ended well enough to write a Changeset. `ok` unless the model
+   * double-encoded its envelope and `repairDoubleEncodedProposals` got the payload back out, which
+   * is a paid call the approver sees the result of and is not the same fact as a clean one
+   * (M2-15). Read by the `finally` at the bottom, which used to hardcode `"ok"`.
+   */
+  let answered: ModelCallStatus = "ok";
+
   // Around the gateway request and nothing else, so this stays comparable between a call that
   // answered in four seconds and one that did after a retry. It is not around `groundingRows`,
   // which is four Postgres queries and somebody else's problem.
@@ -880,33 +964,52 @@ export async function extractChangeset(
     const truncated = NoOutputGeneratedError.isInstance(thrown);
 
     /*
-     * A failed call is a paid call, and these are the rows most worth having (M2-11): a proposal
-     * that ran past `maxOutputTokens` was billed for every one of them and produced no Changeset to
-     * hang the figure off. `NoObjectGeneratedError` carries its own usage and it is preferred over
-     * the local, which is undefined on that path because the promise itself rejected.
+     * The one recoverable violation, unwrapped before anything is reported (M2-15). Everything
+     * below this block is the failure path and stays exactly as it was — a repair that does not
+     * apply returns null and falls straight through it.
+     *
+     * `answeredUsage` is the ternary the `recordModelCall` below used to spell out inline, hoisted
+     * because both paths now want it and for the reason that comment gives: on a schema violation
+     * the promise rejected, so nothing was ever assigned to `usage` and the tokens are on the
+     * error. Reading the local instead would report a call this file knows the cost of as free.
      */
-    await recordModelCall(supabase, source, {
-      status: schemaViolation ? "schema_violation" : truncated ? "truncated" : "error",
-      usage: schemaViolation ? (thrown.usage ?? usage) : usage,
-      latencyMs: Date.now() - startedAt,
-      changesetId: null,
-    });
+    const answeredUsage = schemaViolation ? (thrown.usage ?? usage) : usage;
+    const repaired = schemaViolation ? repairDoubleEncodedProposals(thrown.text) : null;
 
-    if (schemaViolation) {
-      throw new Error(`[extract] model returned nothing matching the schema: ${thrown.cause}`, {
-        cause: thrown,
+    if (repaired) {
+      proposals = repaired;
+      usage = answeredUsage;
+      answered = "repaired";
+    } else {
+      /*
+       * A failed call is a paid call, and these are the rows most worth having (M2-11): a proposal
+       * that ran past `maxOutputTokens` was billed for every one of them and produced no Changeset to
+       * hang the figure off. `NoObjectGeneratedError` carries its own usage and it is preferred over
+       * the local, which is undefined on that path because the promise itself rejected.
+       */
+      await recordModelCall(supabase, source, {
+        status: schemaViolation ? "schema_violation" : truncated ? "truncated" : "error",
+        usage: answeredUsage,
+        latencyMs: Date.now() - startedAt,
+        changesetId: null,
       });
-    }
 
-    if (truncated) {
-      throw new Error(
-        "[extract] model stopped before it finished answering — most likely the proposal ran " +
-          `past maxOutputTokens (${16000})`,
-        { cause: thrown },
-      );
-    }
+      if (schemaViolation) {
+        throw new Error(`[extract] model returned nothing matching the schema: ${thrown.cause}`, {
+          cause: thrown,
+        });
+      }
 
-    throw thrown;
+      if (truncated) {
+        throw new Error(
+          "[extract] model stopped before it finished answering — most likely the proposal ran " +
+            `past maxOutputTokens (${16000})`,
+          { cause: thrown },
+        );
+      }
+
+      throw thrown;
+    }
   }
 
   const latencyMs = Date.now() - startedAt;
@@ -938,7 +1041,7 @@ export async function extractChangeset(
      * Changeset write into a report about the meter.
      */
     await recordModelCall(supabase, source, {
-      status: "ok",
+      status: answered,
       usage,
       latencyMs,
       changesetId,
