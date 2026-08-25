@@ -32,9 +32,15 @@ import { inScheduleOrder } from "@/lib/tour/day-sheet";
  * "go through `createServerSupabaseClient`", which is a hope about a caller and not a property of
  * this file. Handed the secret-key client — the one `scripts/invite.mts` already builds — the same
  * four queries bypass RLS entirely and put every Venue, every Person with their email and every
- * staff-only booking into a request to a model provider, with nothing on fire. M2-04 is the only
- * caller and holds the session; that obligation is recorded in its backlog entry rather than left
- * here as a sentence hoping to be read.
+ * staff-only booking into a request to a model provider, with nothing on fire.
+ *
+ * **That obligation is now discharged one layer up rather than left here as a sentence hoping to be
+ * read** (M2-04). `extractChangeset` calls `requireSessionClient` before it reads anything, which
+ * asks `getClaims` who the client is and throws on one that answers nothing — and a secret-key
+ * client answers nothing, because it has no session. Every caller of `groundingRows` reaches it
+ * through that check or through `scripts/probe-session.ts`, which builds a real session for the
+ * same reason. What has not changed is this function: it still takes any client and still checks
+ * none of this, so a fourth caller is a fourth place to get it right.
  *
  * **All eight `changeset_target` tables, not the four the ADR sentence names.** A model that
  * cannot see `event/4` cannot propose changing it, so "the set time moved to 21:30" would come

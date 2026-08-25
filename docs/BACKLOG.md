@@ -2273,8 +2273,147 @@ testing it against an empty database flatters it badly (ADR 0003).
       what order a night runs in, for this and for three screens, is worth more than a literally
       true sentence, and the tie-break fires only between two Events at the same instant with the
       same `sort_order`. M2-10 owns it if reproducibility ever bites.
-- [ ] **M2-04** Extraction call via AI Gateway — one call, union of proposed operations,
-      referencing existing records by id.
+- [x] **M2-04** Extraction call via AI Gateway — one call, union of proposed operations,
+      referencing existing records by id. `src/lib/tour/extract.ts`.
+      `anthropic/claude-opus-5` through Vercel AI Gateway, which is the model and the routing in one
+      string: the gateway is the AI SDK's default global provider, so no provider package is
+      imported and changing model is one line. **AI SDK 7, and `generateObject` is deprecated rather
+      than gone** — structured output is `generateText` + `Output.object({ schema })`, read from the
+      docs bundled at `node_modules/ai/docs/` rather than from a training prior. The first version of
+      this line said the function no longer exists, which is false: `require("ai").generateObject` is
+      a function in 7.0.78 and the bundled migration guide says deprecated. Caught by the review, and
+      it is the born-false shape exactly — written in the same breath as code that had just been made
+      to work, about a package the sentence never checked.
+      **The load-bearing handoff from M2-03 is now an assertion rather than a comment.**
+      `groundingRows` takes any client and checks nothing, so the secret-key one would put every
+      Venue, every Person's email and every staff-only booking into a request to a model provider
+      with nothing on fire. `requireSessionClient` asks `getClaims` before a row is read; a
+      secret-key client has no session, answers no `sub`, and throws. That is the same verification
+      `requireSignedInPerson` and `src/proxy.ts` do, doing a narrower job here.
+      **A Source may propose column values, and which columns is a schema.** Eight branches
+      discriminated on `target`, each a `strictObject` of that table's writable columns. The six
+      `changeset_item_proposes_no_reserved_columns` refuses are absent from every branch, so a model
+      naming `auth_user_id` is a schema violation at parse time rather than a constraint violation at
+      insert time — the same rule, stated where it fires. `_EveryTargetIsProposable` checks the other
+      direction; probed by deleting `person` from the union, which fails with TS2344.
+      **`tour_id` is absent too and is NOT in that CHECK.** A Day belongs to the Source's Tour and
+      M2-06 sets it; a model that could propose one could propose a Day onto another Tour in the same
+      organization, which an approver reads as a uuid meaning nothing. Closed by the strict schema
+      rather than by widening M2-01's constraint, because this file is the only writer of
+      `changeset_item`. **Handed to M2-06**: if a second writer ever exists, the CHECK is where this
+      belongs.
+      **The forward-reference convention M2-01 left to M2-04 and M2-06 is `item/<sort_order>`.** The
+      grounding legend says never to write a handle for a record you are proposing to create, which
+      is right; a single advance still books a hotel for a Day it also adds, so the reference lives in
+      a namespace no `changeset_target` occupies. **The model counts its own list from 1 and M2-06
+      only ever sees `sort_order`**, and those diverge the moment an item is refused — so the value is
+      rewritten on the way in, never stored as the model wrote it. Caught by the probe, not by
+      reading: ten items in, seven refused, and the third survivor carried `item/2` while the row it
+      meant had landed at `sort_order` 1.
+      **A refused item is returned, never dropped.** Nineteen good proposals should not be lost to a
+      twentieth naming a Venue that was never in the context, but an item that silently disappears is
+      a proposal the human never sees — the same failure as a context that quietly stops mentioning
+      records. `resolveProposals` returns `{ items, rejected }` and the caller must surface both.
+      **Handed to M2-05**: `rejected` carries a reason written for a human and has nowhere to live in
+      the schema; until M2-05 renders it, `npm run probe:extract` prints it.
+      _Measured_, twice and for different things.
+      `npm run probe:resolve` costs nothing and drives ten hand-written proposals through a real
+      grounding index: three written, seven refused — a forward reference to an item not yet
+      proposed, `day/2` given as a Venue, a reference column pointing at the wrong target, a create
+      missing `title`, a create naming an existing row, an update proposing no fields, and a handle
+      that was never in the index. Each refused by name.
+      `npm run probe:extract` is one real call. A revised advance for the Big Sur show — moving the
+      set, restating a booking that has not changed, naming a Person already on file and one who is
+      not, and turning an off Day into a press Day — returned **9 items, 0 refused, 7.4s, 7,955
+      input + 589 output tokens, $0.055** at $5/$25 per MTok, on the post-triage prompt. Verified in
+      the database rather than off the return value: nine `changeset_item` rows,
+      `status = 'proposed'`, `sort_order` 0–8. The set moved as an **update to the existing Event**
+      rather than a second Event beside it, which is ADR 0003's own example of a quiet error not
+      happening; Dana, already on file, was not proposed again; and the unchanged booking got only
+      its two NULL columns filled rather than a duplicate.
+      **The input is mostly schema, which is worth knowing before bounding anything.** The grounding
+      context is ~1,700 tokens and the instructions ~950, so roughly 5,000 of those 7,955 are the
+      eight-branch JSON schema — a fixed cost per call that does not grow with the tour. M2-03 left
+      bounding the context to this task on the strength of `counts`; on these numbers it is not
+      what is worth bounding first. Deferred again, and now with a measurement under it.
+      **Prompt observations, recorded rather than tuned, because tuning on one sample is the vibes
+      M2-10 exists to replace.** The Source said "load out straight after" and the model proposed
+      `22:05` — 20:45 plus the stated 80 minutes. That is arithmetic over stated facts, not
+      invention, but it is a time the email does not contain and the instructions say not to write
+      one. It appeared on **both** runs, so it is stable enough to be an eval case.
+      **The second observation did not survive its own re-run, which is the more useful finding.**
+      Two phoners "from the hotel" became `location: "Hotel"` on the first call — the word CONTEXT.md
+      tells everyone to avoid, leaking from the glossary into data — and `location: "Riverbend Cottage
+Inn"` on the second, correctly resolved. Nothing between the two runs was aimed at it. So a single
+      call is not evidence about prompt behaviour at all, which is the argument for M2-10 stated
+      better than the task's own line states it, and is why neither of these was fixed by editing
+      the prompt. **Handed to M2-10**: both are eval cases, and the harness needs to run a case more
+      than once before it reports anything.
+      Deliberately absent. **No confidence and no per-item summary**, because M2-01 has neither
+      column and both were reasoned about there. **No image or PDF path** — a Source whose `kind` is
+      not `text` is refused by name, pointing at M2-02 for the bucket and M2-08/M2-09 for vision,
+      rather than failing generically. **No caller**: M2-07 is what drops a Source, so nothing in the
+      product reaches this yet and production behaviour is unchanged.
+      **The probe harness is checked in, and it is the trick a pure lib module needs.**
+      `scripts/at-alias.mjs` resolves `@/` and adds the extensions Node's ESM resolver refuses, so
+      `npm run probe:*` runs the checked-in module unmodified — a probe against a rewritten copy
+      measures the copy. `scripts/probe-session.ts` mints a magic link with the secret key and
+      verifies it on a publishable-key client, which is the only way to get an `authenticated`
+      session outside a request, since `createServerSupabaseClient` is `server-only` and reads
+      `cookies()`. Two things it cost to learn: `moduleResolution: "bundler"` will not resolve an
+      extensionless import to a `.mts` file, which is why the shared helper is a `.ts`; and
+      `vercel env pull` overwrites `.env.local` with the deployed project's Supabase values, which
+      is now in AGENTS.md beside the two other ways gateway credentials fail.
+      _Review triage (PR #43)._ Ten findings, ten acted on, none rejected — the full list is in the
+      PR. Four change what a later task must not assume, and three of those were in code that had
+      already been run end to end and looked right.
+      **A forward reference was not checked against the target it must name.** The existing-record
+      path goes through `index.resolve(value, target)` and checks it; the `item/<n>` path checked
+      only that the item existed. Reproduced against a stub index before believing it: two items,
+      the first creating a `venue`, the second an `accommodation_booking` carrying
+      `day_id: "item/1"` — zero refusals, a Venue reference written into a Day column. Two comments
+      in the same file asserted the opposite, which is what makes this the born-false shape rather
+      than an oversight. `writtenAt` now carries the target beside the `sort_order`.
+      **`person.email` was proposable on an update, which redirects the next invite.**
+      `scripts/invite.mts` falls back to `person.email` when the command line gives no address, and
+      `create_person_invite` coalesces to the same column — so one approved plausible line against
+      an unclaimed Person sends their next invite elsewhere, and clicking it claims that Person and
+      their `tour_person` access. That is the ADR 0005 binding made by a forwarded email, the thing
+      `changeset_item_proposes_no_reserved_columns` exists to prevent for `auth_user_id`. **M2-01's
+      own constraint comment names `email` as "the same class" and the CHECK does not list it.**
+      Closed here as `CREATE_ONLY_COLUMNS`: allowed on a create, where the Person is on no Tour and
+      claiming them grants nothing, refused on an update. **Handed to M2-06 and to whoever writes
+      the admin screen**: the database still permits it, so a second writer of `changeset_item`
+      needs the same rule or the CHECK needs widening.
+      **A `not null default` is worse than a `not null`, and `REQUIRED_ON_CREATE` had only the
+      second kind.** `day.day_type` defaults to `'show'` and `day.timezone` to `'UTC'`, so a Day
+      created from a Source that says neither is written silently rather than refused — and
+      `src/lib/tour/dates.ts` is explicit that the per-Day zone is what "today" resolves against, so
+      a silently-UTC Day is a Day Sheet that flips date in California. Both are now required on a
+      create and the instructions tell the model to infer the zone or leave it out and be refused.
+      Also fixed. `result.output` is a getter that throws `NoOutputGeneratedError` — a different
+      class from the `NoObjectGeneratedError` the handler matched — when the last step finished on
+      anything but `stop`, and it was read outside the guarded block, so the one reachable case
+      returned a bare SDK error. `maxOutputTokens` is set (the SDK defaults none, which is what made
+      that reachable) and an optional `abortSignal` is threaded through for M2-07's Server Action.
+      `requireSessionClient` now separates "could not verify" from "no session", because
+      `src/app/layout.tsx` treats a `getClaims` error as a third state for a measured reason
+      (M1d-07) and a JWKS blip must not abort an extraction blaming the caller. A failed item insert
+      marks the Changeset `discarded` rather than leaving an empty one that M2-05's "newest
+      proposed" query would select over a good retry — `changeset` grants no delete on purpose, so
+      that is the only move available, and **a `security definer` function writing both in one
+      transaction is the real fix and belongs with M2-06**, which needs one anyway. And the probes
+      refuse a non-local Supabase URL unless `PROBE_ALLOW_REMOTE=1`, because the credential note
+      added in this same PR sends people to `vercel env pull`, after which `npm run probe:extract`
+      would delete and write against production.
+      Two claims the review confirmed rather than broke, worth recording because they are the ones
+      the task turns on. `requireSessionClient` does work: traced through auth-js 2.112.3,
+      `getClaims` with no argument falls through to `getSession`, which answers `{session: null}` on
+      a client that was never signed in, so `sub` is absent and it throws before `groundingRows`
+      reads anything. **Be exact about what that proves, though** — a session is present, not that
+      the client cannot bypass RLS; those coincide only because supabase-js prefers the session
+      token over the constructed key in `Authorization`. And every column name in all eight branches
+      matches the real `Insert` types, with all four enums matching value for value.
 - [ ] **M2-05** Changeset review UI — per-item approve/reject, entity resolution choice,
       before/after on edits.
 - [ ] **M2-06** Apply approved items transactionally, writing provenance.

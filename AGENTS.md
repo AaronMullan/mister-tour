@@ -43,6 +43,7 @@ carry on, or propose changing the ADR explicitly.
 | Issue tracker    | None, deliberately. `docs/BACKLOG.md` is it.                                                                                              |
 | Vercel           | `aaronmullans-projects/mister-tour` · production `https://mistertour.app` · GitHub-connected, so `main` ships and every PR gets a preview |
 | Production email | Resend, sending as `noreply@mistertour.app` (M1d-03)                                                                                      |
+| Extraction model | `anthropic/claude-opus-5` through Vercel AI Gateway (M2-04) — the one thing here that costs money per request                             |
 
 Migrations live in `supabase/migrations/` and are applied through the Supabase MCP tools.
 `supabase/seed.sql` holds the real tour and is applied on every `supabase db reset`.
@@ -439,6 +440,18 @@ in somebody's inbox — the sign-in half is good for an hour, the invite for a w
   alone will not pick them up — `supabase stop && supabase start` will.
 - Production's email templates and redirect allow-list live in the Supabase dashboard, not in this
   repo (M1d-03). Getting the allow-list wrong fails soft and confusingly; that entry says how.
+- **`vercel env pull` overwrites `.env.local` with the deployed project's values**, which undoes the
+  bullet two above this one in one command — the pulled file points `NEXT_PUBLIC_SUPABASE_URL` at
+  production, and then the sign-in form emails a real address. Pull to a path (`vercel env pull
+/tmp/x.env --environment=development`) and copy the one line you came for.
+- **Extraction credentials, and the three ways they fail** (M2-04). The AI SDK resolves
+  `AI_GATEWAY_API_KEY` first and falls back to `VERCEL_OIDC_TOKEN`, which is what `vercel env pull`
+  writes. **That token lasts 12 hours**, so a gateway `401` on a machine that worked yesterday is an
+  expired token and not a bad key — decode `exp` rather than guessing. A **`403
+customer_verification_required`** is neither: it means the Vercel team has no card on file, and no
+  request is served until one is, free credits included. Checkable without spending anything:
+  `curl -s -o /dev/null -w '%{http_code}' https://ai-gateway.vercel.sh/v1/models -H "Authorization:
+Bearer $VERCEL_OIDC_TOKEN"` answers 200, 401 or 403 and tells the three apart.
 
 ## Deploying
 

@@ -1,0 +1,872 @@
+import { NoObjectGeneratedError, NoOutputGeneratedError, Output, generateText } from "ai";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
+
+import type { Database } from "@/lib/supabase/database.types";
+import type { ChangesetTarget } from "@/lib/supabase/types";
+import type { GroundingIndex } from "@/lib/tour/grounding";
+import { groundingContext, groundingRows } from "@/lib/tour/grounding";
+
+/**
+ * One grounded model call, from a Source to a Changeset nobody has approved yet (M2-04,
+ * docs/adr/0003).
+ *
+ * ADR 0003 buys exactly one call: a forwarded advance routinely describes a flight, a hotel and a
+ * schedule change that reference each other and reference records that already exist, and
+ * classifying-then-extracting per entity type severs precisely those cross-references. So this
+ * file makes one request carrying the whole Tour as context (`src/lib/tour/grounding.ts`) and
+ * writes what comes back as `changeset` + `changeset_item` rows with `status = 'proposed'`.
+ * Nothing here writes a Day, an Event or a booking; that is M2-06, after a human has approved
+ * items one at a time in M2-05.
+ *
+ * **The division of labour with the grounding builder is deliberate and worth not blurring.**
+ * `groundingContext(rows, now).text` is the data block and nothing else. The instructions,
+ * CONTEXT.md's vocabulary and the output schema are this file's, because the same sentence written
+ * into two prompts drifts apart and the drift is invisible. The one place the two touch on purpose
+ * is `item/<n>` — see `INSTRUCTIONS` — where this file has to reconcile itself with a rule the
+ * legend states.
+ *
+ * **Which client, and this time it is checked rather than hoped.** M2-03 handed on that
+ * `groundingRows` takes any `SupabaseClient<Database>` and checks nothing, so handed the secret-key
+ * client the same four queries bypass RLS and put every Venue, every Person with their email and
+ * every staff-only booking into a request to a model provider with nothing on fire. That obligation
+ * lands here, and a comment saying "pass the session client" is the kind of claim this repo keeps
+ * catching. `requireSessionClient` below asks the client who it is before anything is read; a
+ * secret-key client has no session, answers no claims, and throws.
+ *
+ * **What a call costs, so nobody has to guess.** `anthropic/claude-opus-5` through Vercel AI
+ * Gateway, $5/MTok in and $25/MTok out at the time of writing. Measured against the seeded tour
+ * with the day-sheet fixture: see the M2-04 entry in `docs/BACKLOG.md` for the numbers rather than
+ * an estimate. **Most of the input is not the tour**, which is the part that surprises: of ~7,950
+ * input tokens, the grounding context is ~1,700 and these instructions ~950, so roughly 5,000 are
+ * the eight-branch JSON schema below — a fixed cost per call that does not grow with the tour. The
+ * context does grow, so a 60-date run is roughly eight times its share and still cents, and `usage`
+ * comes back on the result so a caller can log it rather than estimate.
+ *
+ * **No `server-only`, matching `grounding.ts`.** Both are pure enough to run under plain `node`
+ * against the real database, which is how the measurement in the backlog entry was taken and how
+ * M2-10's eval set will replay a dozen real emails. The thing that keeps this off a browser is
+ * that it needs gateway credentials and a session cookie, neither of which exists there.
+ */
+
+/* The call ---------------------------------------------------------------------------------------- */
+
+/**
+ * `anthropic/claude-opus-5` through Vercel AI Gateway, which is the model id and the routing in one
+ * string — the gateway is the AI SDK's default global provider, so no provider package is imported
+ * and swapping models is a one-line change here rather than an import graph.
+ *
+ * Credentials resolve in the SDK, not here: `AI_GATEWAY_API_KEY` if it is set, otherwise the
+ * `VERCEL_OIDC_TOKEN` that `vercel env pull` writes and a Vercel deployment mints for itself. The
+ * OIDC token expires every 12 hours, which is fine in a deployment and is the thing that will
+ * confuse somebody locally — a 401 from the gateway on a machine that worked yesterday is an
+ * expired token, not a bad key.
+ */
+export const EXTRACTION_MODEL = "anthropic/claude-opus-5";
+
+/* What a Source may propose ----------------------------------------------------------------------- */
+
+/**
+ * The columns a Source may write, per target, as a schema rather than as a paragraph.
+ *
+ * Every field here is optional, including the ones the database requires: an update proposes only
+ * what changes, and `REQUIRED_ON_CREATE` below is what holds a create to the columns the table will
+ * not accept without. Splitting the union into create and update variants would double eight
+ * branches into sixteen for one property, and the model reads the operation off `operation`.
+ *
+ * **What is absent is the point of writing it this way.** The six columns
+ * `changeset_item_proposes_no_reserved_columns` refuses — `id`, `organization_id`, `source_id`,
+ * `created_at`, `updated_at`, `auth_user_id` — are absent from every branch, and each branch is a
+ * `strictObject`, so a model that names one produces a schema violation here rather than a
+ * constraint violation at insert time. That constraint exists because `person.auth_user_id` is the
+ * column ADR 0005 says only an invite may write, and an approved Changeset item is a path from text
+ * somebody else wrote to a relinked account (M2-01). This is the same rule stated where it can fire.
+ *
+ * **`tour_id` is absent too, and it is NOT in that constraint.** A Day belongs to a Tour, the Tour
+ * is the Source's, and M2-06 sets it from `source.tour_id`. A model that could propose one could
+ * propose a Day onto a different Tour in the same organization, which an approver would see as a
+ * uuid meaning nothing. The strict schema closes that here; the database would not. Recorded
+ * against M2-06 in `docs/BACKLOG.md` rather than fixed by widening M2-01's CHECK, because this file
+ * is the only writer of `changeset_item` and a second one is not a thing yet.
+ */
+const DAY_TYPE = z.enum(["show", "travel", "off", "press", "rehearsal"]);
+const EVENT_KIND = z.enum(["set", "van_call"]);
+const TRAVEL_MODE = z.enum(["flight", "drive", "bus", "train", "ferry", "other"]);
+const VISIBILITY = z.enum(["tour", "staff"]);
+
+/** `HH:MM`, a wall time at the place the record happens — never an instant (docs/adr/0001). */
+const WALL_TIME = z.string().describe("Local wall time as HH:MM, never UTC and never an instant");
+/** `YYYY-MM-DD`, a calendar date. */
+const CALENDAR_DATE = z.string().describe("Calendar date as YYYY-MM-DD");
+/** After-midnight flag: the record happens the next morning and still belongs to this Day. */
+const DAY_OFFSET = z
+  .union([z.literal(0), z.literal(1)])
+  .describe("1 when the record is after midnight and still belongs to the Day above it");
+/** A handle naming a record that already exists, or `item/<n>` naming one this Changeset creates. */
+const REFERENCE = z
+  .string()
+  .describe(
+    "A handle from the context (`day/3`), or `item/<n>` for a record this Changeset creates",
+  );
+
+const COLUMNS = {
+  day: z.strictObject({
+    date: CALENDAR_DATE.optional(),
+    day_type: DAY_TYPE.optional(),
+    city: z.string().optional(),
+    country: z.string().optional(),
+    timezone: z.string().optional(),
+    leg: z.string().optional(),
+    notes: z.string().optional(),
+    venue_id: REFERENCE.optional(),
+  }),
+  event: z.strictObject({
+    day_id: REFERENCE.optional(),
+    title: z.string().optional(),
+    kind: EVENT_KIND.optional(),
+    starts_at_local: WALL_TIME.optional(),
+    ends_at_local: WALL_TIME.optional(),
+    day_offset: DAY_OFFSET.optional(),
+    timezone: z.string().optional(),
+    location: z.string().optional(),
+    sort_order: z.number().int().optional(),
+    notes: z.string().optional(),
+  }),
+  travel: z.strictObject({
+    day_id: REFERENCE.optional(),
+    mode: TRAVEL_MODE.optional(),
+    origin: z.string().optional(),
+    destination: z.string().optional(),
+    depart_at_local: WALL_TIME.optional(),
+    depart_timezone: z.string().optional(),
+    arrive_at_local: WALL_TIME.optional(),
+    arrive_timezone: z.string().optional(),
+    arrive_day_offset: DAY_OFFSET.optional(),
+    carrier: z.string().optional(),
+    reference: z.string().optional(),
+    visibility: VISIBILITY.optional(),
+    notes: z.string().optional(),
+  }),
+  accommodation_booking: z.strictObject({
+    day_id: REFERENCE.optional(),
+    accommodation_id: REFERENCE.optional(),
+    // `timestamp`, not `time`: a check-out is routinely on a different date from the Day the
+    // booking hangs off, which is why M2-03's first draft rendered these wrong (its triage).
+    check_in_local: z
+      .string()
+      .optional()
+      .describe("Local date and time as YYYY-MM-DDTHH:MM, never UTC"),
+    check_out_local: z
+      .string()
+      .optional()
+      .describe("Local date and time as YYYY-MM-DDTHH:MM, never UTC"),
+    room_count: z.number().int().optional(),
+    confirmation_code: z.string().optional(),
+    visibility: VISIBILITY.optional(),
+    notes: z.string().optional(),
+  }),
+  venue: z.strictObject({
+    name: z.string().optional(),
+    city: z.string().optional(),
+    country: z.string().optional(),
+    address: z.string().optional(),
+    timezone: z.string().optional(),
+    capacity: z.number().int().optional(),
+    notes: z.string().optional(),
+  }),
+  venue_person: z.strictObject({
+    venue_id: REFERENCE.optional(),
+    person_id: REFERENCE.optional(),
+    role: z.string().optional(),
+    notes: z.string().optional(),
+  }),
+  accommodation: z.strictObject({
+    name: z.string().optional(),
+    city: z.string().optional(),
+    country: z.string().optional(),
+    address: z.string().optional(),
+    timezone: z.string().optional(),
+    notes: z.string().optional(),
+  }),
+  person: z.strictObject({
+    full_name: z.string().optional(),
+    email: z.string().optional(),
+    phone: z.string().optional(),
+    notes: z.string().optional(),
+  }),
+} as const satisfies Record<ChangesetTarget, z.ZodType>;
+
+/** A column name on one of the eight targets, so a stale key here fails the typecheck. */
+type ColumnOf<T extends ChangesetTarget> = keyof (typeof COLUMNS)[T]["shape"] & string;
+
+/**
+ * The columns whose value is a reference to another record, and the target each one must name.
+ *
+ * This is what makes a handle safer than a uuid, which is M2-03's decision and this file's to
+ * honour: `changeset_item.target_id` has no foreign key — `target` decides the table, so no one
+ * constraint can point at eight of them — and a uuid the model got *nearly* right is accepted by
+ * the database and applies as "0 rows" at M2-06, weeks later, on the record that mattered. Every
+ * value below is checked against the target it must name before a row is written, whether it names
+ * a record that already exists or one this same Changeset creates — see `resolveProposals`, which
+ * did only the first of those until PR #43's review.
+ *
+ * Keyed by `ColumnOf`, so a column renamed in `COLUMNS` and not here fails `npm run typecheck`
+ * rather than quietly stopping being resolved — which would send the literal `venue/1` to M2-06 as
+ * a uuid.
+ */
+const REFERENCE_COLUMNS = {
+  day: { venue_id: "venue" },
+  event: { day_id: "day" },
+  travel: { day_id: "day" },
+  accommodation_booking: { day_id: "day", accommodation_id: "accommodation" },
+  venue: {},
+  venue_person: { venue_id: "venue", person_id: "person" },
+  accommodation: {},
+  person: {},
+} as const satisfies { [T in ChangesetTarget]: Partial<Record<ColumnOf<T>, ChangesetTarget>> };
+
+/**
+ * What a create must carry, because the table will not take the row without it — or will take it
+ * and quietly write the wrong thing, which is the worse half and the one that was missed.
+ *
+ * `organization_id`, `source_id` and `day.tour_id` are all `not null` too and are all absent here:
+ * they are the system's to write at apply time, not the model's to propose (see `COLUMNS`). Checked
+ * at proposal time rather than left to M2-06 so that "the model forgot the title" is a refusal a
+ * human sees now, next to the email it came from, instead of a failed apply a fortnight later.
+ *
+ * **`day.day_type` and `day.timezone` are here despite being `not null default`**, which is the
+ * distinction worth keeping. A missing `title` fails loudly at M2-06; a missing zone does not fail
+ * at all — `day.timezone` defaults to `'UTC'` and `day.day_type` to `'show'`, so an approver sees
+ * nothing missing and the Day is written on the wrong zone. `src/lib/tour/dates.ts` is explicit
+ * that the per-Day zone is what "today" resolves against, which makes a silently-UTC Day a Day Sheet
+ * that flips date for everybody reading it in California. The instructions tell the model to state
+ * both; where a Source genuinely does not say, a refusal a human can act on beats a default nobody
+ * chose. Found by PR #43's review.
+ */
+const REQUIRED_ON_CREATE = {
+  day: ["date", "day_type", "timezone"],
+  event: ["day_id", "title"],
+  travel: ["day_id"],
+  accommodation_booking: ["day_id", "accommodation_id"],
+  venue: ["name"],
+  venue_person: ["venue_id", "person_id"],
+  accommodation: ["name"],
+  person: ["full_name"],
+} as const satisfies { [T in ChangesetTarget]: readonly ColumnOf<T>[] };
+
+/**
+ * Columns a Source may propose on a create and may never propose on an update.
+ *
+ * One entry, and it closes a path M2-01's own constraint comment names without covering.
+ * `person.email` "decides where the next invite is sent", and it does: `scripts/invite.mts` falls
+ * back to `person.email` when no address is given on the command line, and
+ * `create_person_invite` coalesces to the same column. So one approved plausible line — "Priya's
+ * address is now …" — against an unclaimed Person redirects their next invite, and clicking it
+ * claims that Person and whatever `tour_person` access they carry. That is the ADR 0005 binding
+ * made by a forwarded email, which is precisely what
+ * `changeset_item_proposes_no_reserved_columns` was written to prevent for `auth_user_id`.
+ *
+ * **A create is a different risk and stays allowed**, deliberately rather than by omission. An
+ * email is the string that arrives in a forwarded header and is what disambiguates two people at
+ * one venue (M2-03), and a Person created from a Source is on no Tour — claiming them grants
+ * nothing until an admin adds them, which is a separate human decision. The danger is rewriting an
+ * address on a record that already exists, so that is the half refused.
+ */
+const CREATE_ONLY_COLUMNS = {
+  person: ["email"],
+} as const satisfies Partial<{ [T in ChangesetTarget]: readonly ColumnOf<T>[] }>;
+
+const OPERATION = z.enum(["create", "update"]);
+
+/** One branch of the union: an operation against one target, carrying only that table's columns. */
+function proposalFor<T extends ChangesetTarget>(target: T, proposed: (typeof COLUMNS)[T]) {
+  return z.strictObject({
+    target: z.literal(target),
+    operation: OPERATION,
+    target_id: z
+      .string()
+      .nullable()
+      .describe("The handle of the record being updated; null when operation is `create`"),
+    proposed,
+  });
+}
+
+/**
+ * One proposed operation, discriminated on `target` so each branch carries only its own columns.
+ *
+ * Written out rather than mapped over `COLUMNS`, because `Object.entries` widens the key to
+ * `string` and the union stops discriminating — the eight literals are what make `proposed` narrow
+ * with `target` for every reader of a `Proposal`. `_EveryTargetIsProposable` below is the other
+ * direction, the same assertion `SECTION_ORDER` signs in the grounding builder: a ninth
+ * `changeset_target` fails `npm run typecheck` in this file until somebody has decided which
+ * columns a Source may write on it, rather than silently becoming a target no Source can propose.
+ */
+const ITEM = z.discriminatedUnion("target", [
+  proposalFor("day", COLUMNS.day),
+  proposalFor("event", COLUMNS.event),
+  proposalFor("travel", COLUMNS.travel),
+  proposalFor("accommodation_booking", COLUMNS.accommodation_booking),
+  proposalFor("venue", COLUMNS.venue),
+  proposalFor("venue_person", COLUMNS.venue_person),
+  proposalFor("accommodation", COLUMNS.accommodation),
+  proposalFor("person", COLUMNS.person),
+]);
+
+type Assert<T extends true> = T;
+export type _EveryTargetIsProposable = Assert<
+  ChangesetTarget extends z.infer<typeof ITEM>["target"] ? true : false
+>;
+
+const PROPOSALS = z.strictObject({
+  items: z
+    .array(ITEM)
+    .describe("Every change this Source describes, in the order they should be applied"),
+});
+
+export type Proposals = z.infer<typeof PROPOSALS>;
+export type Proposal = Proposals["items"][number];
+
+/* The instructions -------------------------------------------------------------------------------- */
+
+/**
+ * Everything the data block deliberately does not say.
+ *
+ * **The `item/<n>` rule reconciles this file with the legend rather than contradicting it.** The
+ * grounding context tells the model "never write a handle for a record you are proposing to
+ * create", which is right and is what stops an invented `day/9` from resolving to nothing. But a
+ * single advance routinely books a hotel for a Day the same advance adds, so a forward reference
+ * has to exist. M2-01 left the convention to M2-04 and M2-06 to settle and this is it: `item/<n>`,
+ * 1-based over the returned list, in a namespace no `changeset_target` occupies, so
+ * `<target>/<number>` stays unambiguous. `sort_order` is the apply order and `applied_id` is what
+ * the forward reference resolves against at apply time.
+ *
+ * **Vocabulary is CONTEXT.md's, stated once here.** The glossary's `_Avoid_` lines are deliberate,
+ * and a model that has read "hotel" in an email will write Hotel unless told the word is
+ * Accommodation. The field names are already the column names in the data block (M2-03's triage),
+ * so nothing has to be translated back.
+ */
+const INSTRUCTIONS = [
+  "You read one Source — a forwarded email, a tour advance, an itinerary — and propose the changes",
+  "it describes to a tour database that already exists. You propose; a human approves each line",
+  "before anything is written. Nothing you return is applied on its own.",
+  "",
+  "# what you are looking at",
+  "",
+  "Below is every record already on this Tour, plus the Venues and Accommodations this",
+  "organisation knows from earlier Tours, followed by the Source itself.",
+  "",
+  "# the words for things",
+  "",
+  "A Day is one working date. An Event is something at a clock time on a Day — load-in, doors, the",
+  "set, the van call. A Venue is a place the Act performs and outlives the Tour; an Accommodation",
+  "is a place the party sleeps and also outlives the Tour, while a booking of one belongs to a Day.",
+  "Travel is a movement of people and belongs to one Day. A Person is a human, held once whether or",
+  "not they ever sign in. Say Accommodation and not Hotel, Person and not User, Day and not Date.",
+  "",
+  "# what to propose",
+  "",
+  "Propose only what the Source actually says. An advance that confirms a load-in time you already",
+  "have is not a change; return nothing for it. Never fill a field with a plausible value the",
+  "Source does not contain — a wrong confirmation code or a set time an hour out reads exactly like",
+  "a right one and is discovered at the venue.",
+  "",
+  "Prefer updating a record over creating a second one. A room, a hotel or a person named in the",
+  "Source is very often already above under a slightly different name; resolve it to that handle.",
+  "Create a new record only when nothing above is the same thing. If a Source moves a set time,",
+  "that is an update to the existing Event, not a second Event beside it.",
+  "",
+  '`operation: "update"` needs `target_id` set to the handle of the record being changed, and',
+  '`proposed` carrying only the fields that change. `operation: "create"` needs `target_id` null',
+  "and `proposed` carrying everything the Source gives you.",
+  "",
+  "# referring to records",
+  "",
+  "Refer to a record that already exists by its handle, exactly as written above: `day/3`,",
+  "`venue/1`. The rule above stands — never invent a handle for something you are creating. To",
+  "refer instead to a record proposed earlier in your own list, write `item/<n>`, counting your",
+  "items from 1. A hotel booked for a Day this same Source adds is",
+  '`{"target": "accommodation_booking", "proposed": {"day_id": "item/1"}}` where item 1 creates the',
+  "Day. Order your items so anything referred to comes first.",
+  "",
+  "# dates and times",
+  "",
+  "Every time you write is a local wall time at the place it happens. Never convert to UTC and",
+  "never attach a zone offset. Something after midnight that still belongs to the evening before",
+  "carries `day_offset: 1` and the Day it belongs to.",
+  "",
+  "`context_built_at` above is when this context was assembled — it is not the date on the Source.",
+  'An email forwarded on Friday and read on Monday means something different by "tomorrow", and you',
+  "cannot tell which. Resolve a relative date against a date the Source itself states where there is",
+  "one; where there is not, and the Tour's dates do not make it unambiguous, leave the field out",
+  "rather than guessing at it.",
+  "",
+  "# what you may not do",
+  "",
+  "You cannot put somebody on a Tour, or change what anybody may see. Access is granted by an",
+  "invite and by nothing else, and no target below writes it. Propose the Person; who they work for",
+  "is a human's decision made elsewhere.",
+  "",
+  "You cannot change the email address on a Person who already exists. Give an address when you",
+  "create a Person; on one that is already above, propose anything else about them and leave the",
+  "address alone. It is where their next sign-in link is sent.",
+  "",
+  "# a new Day needs three things",
+  "",
+  "A Day you create must carry `date`, `day_type` and `timezone`, and the last two are the ones",
+  "worth care: both have defaults that will be applied silently if you leave them out, so a Day with",
+  "no zone is written as UTC and reads as the wrong date to everybody on the tour. Infer the zone",
+  "from the city or the country where the Source makes that unambiguous. Where it does not, leave",
+  "the field out and let the proposal be refused — a human adding one Day by hand costs less than a",
+  "Day Sheet that is quietly a day off.",
+].join("\n");
+
+/** The instructions, exposed whole so M2-10's eval set can diff a prompt change rather than guess. */
+export function extractionInstructions(): string {
+  return INSTRUCTIONS;
+}
+
+/* Turning what came back into rows ----------------------------------------------------------------- */
+
+/** An item the model proposed that will not be written, and the reason a human should be shown. */
+export type RejectedProposal = {
+  /** 1-based, matching the `item/<n>` the model would have used. */
+  index: number;
+  target: ChangesetTarget;
+  operation: "create" | "update";
+  reason: string;
+};
+
+/** A `changeset_item` row, ready to insert once the Changeset it belongs to exists. */
+type ResolvedItem = {
+  sort_order: number;
+  operation: "create" | "update";
+  target: ChangesetTarget;
+  target_id: string | null;
+  proposed: Record<string, unknown>;
+};
+
+export type ResolvedProposals = {
+  items: ResolvedItem[];
+  rejected: RejectedProposal[];
+};
+
+/**
+ * Resolve every handle to a uuid and refuse the items that do not survive it.
+ *
+ * Pure over the proposals and the index, so an eval can check resolution against a fixture with no
+ * database and no model call at all (M2-10) — the same property that makes `groundingContext`
+ * testable.
+ *
+ * **A refused item is returned, never dropped**, and the distinction is the whole reason this
+ * returns a pair. Nineteen good proposals should not be lost to a twentieth naming a Venue that
+ * was never in the context; but an item that silently disappears is a proposal the human never
+ * sees, which is the same failure as a context that quietly stops mentioning records. The caller
+ * has to surface `rejected` — M2-05 renders them, and until it exists the probe prints them.
+ */
+export function resolveProposals(proposals: Proposals, index: GroundingIndex): ResolvedProposals {
+  const items: ResolvedItem[] = [];
+  const rejected: RejectedProposal[] = [];
+
+  /*
+   * Where `item/<n>` may point, and what it becomes.
+   *
+   * The model counts its own list from 1 and knows nothing about refusals; M2-06 sees only the rows
+   * that were written and addresses them by `sort_order`. Those two numberings diverge the moment
+   * an item is refused, so a reference is **rewritten** on the way in rather than stored as the
+   * model wrote it — `item/<sort_order>` in the database, always. Measured rather than reasoned:
+   * the probe proposes ten items of which seven are refused, and before this the third survivor
+   * carried `item/2` while the row it meant had landed at `sort_order` 1.
+   *
+   * Keyed by the model's position, so a forward reference to an item that comes later — or to one
+   * that was itself refused — finds nothing and refuses in turn.
+   *
+   * **The target is carried alongside the position, and the first version did not carry it.** The
+   * existing-record path resolves through `index.resolve(value, expected)`, which checks the
+   * target; the forward path checked only that the item existed, so a booking's `day_id` could
+   * name an item creating a Venue and be written. Reproduced against a stub index before fixing:
+   * two items, the first creating a `venue`, the second an `accommodation_booking` with
+   * `day_id: "item/1"` — zero refusals, and a Venue reference in a Day column. The composite
+   * foreign key would have caught it at M2-06, which is a failed apply weeks later on the record
+   * that mattered, and is the exact outcome handles exist to prevent.
+   */
+  const writtenAt = new Map<number, { sortOrder: number; target: ChangesetTarget }>();
+
+  proposals.items.forEach((item, position) => {
+    const at = position + 1;
+    const refuse = (reason: string) =>
+      rejected.push({ index: at, target: item.target, operation: item.operation, reason });
+
+    if (item.operation === "update" && !item.target_id) {
+      refuse("an update names no record to update");
+      return;
+    }
+
+    if (item.operation === "create" && item.target_id) {
+      refuse(`a create names an existing record (${item.target_id})`);
+      return;
+    }
+
+    let targetId: string | null = null;
+
+    if (item.target_id) {
+      // Insisting on the target closes the half of this that a handle alone would not: an item
+      // claiming `target: "venue"` with `target_id: day/2` is refused by the same call (M2-03).
+      targetId = index.resolve(item.target_id, item.target);
+
+      if (!targetId) {
+        refuse(`\`${item.target_id}\` is not a ${item.target} in the context`);
+        return;
+      }
+    }
+
+    const references: Partial<Record<string, ChangesetTarget>> = REFERENCE_COLUMNS[item.target];
+    const proposed: Record<string, unknown> = { ...item.proposed };
+    let broken: string | null = null;
+
+    for (const [column, expected] of Object.entries(references)) {
+      const value = proposed[column];
+
+      if (value === undefined || expected === undefined) {
+        continue;
+      }
+
+      if (typeof value !== "string") {
+        broken = `\`${column}\` is not a handle`;
+        break;
+      }
+
+      const forward = value.match(/^item\/(\d+)$/);
+
+      if (forward) {
+        const names = writtenAt.get(Number(forward[1]));
+
+        if (names === undefined) {
+          broken = `\`${column}\` is \`${value}\`, which is not an item proposed before this one`;
+          break;
+        }
+
+        if (names.target !== expected) {
+          broken = `\`${column}\` is \`${value}\`, which creates a ${names.target}, not a ${expected}`;
+          break;
+        }
+
+        // Rewritten, not resolved: the row it names has no id until it applies, which is the whole
+        // reason `sort_order` is a total order (M2-01). M2-06 resolves `item/<sort_order>` against
+        // that item's `applied_id` as it goes.
+        proposed[column] = `item/${names.sortOrder}`;
+        continue;
+      }
+
+      const resolved = index.resolve(value, expected);
+
+      if (!resolved) {
+        broken = `\`${column}\` is \`${value}\`, which is not a ${expected} in the context`;
+        break;
+      }
+
+      proposed[column] = resolved;
+    }
+
+    if (broken) {
+      refuse(broken);
+      return;
+    }
+
+    if (item.operation === "create") {
+      const required: readonly string[] = REQUIRED_ON_CREATE[item.target];
+      const missing = required.filter((column) => proposed[column] === undefined);
+
+      if (missing.length > 0) {
+        refuse(`a new ${item.target} is missing ${missing.join(", ")}`);
+        return;
+      }
+    } else {
+      const createOnly: readonly string[] =
+        CREATE_ONLY_COLUMNS[item.target as keyof typeof CREATE_ONLY_COLUMNS] ?? [];
+      const forbidden = createOnly.filter((column) => proposed[column] !== undefined);
+
+      if (forbidden.length > 0) {
+        refuse(
+          `an update may not rewrite ${forbidden.join(", ")} on an existing ${item.target} — ` +
+            "that is where the next invite is sent (docs/adr/0005)",
+        );
+        return;
+      }
+    }
+
+    if (Object.keys(proposed).length === 0) {
+      // An update proposing nothing renders as an empty before/after in M2-05 and applies as a
+      // no-op in M2-06. It is not a change; saying so is more use than a blank row.
+      refuse("proposes no fields");
+      return;
+    }
+
+    writtenAt.set(at, { sortOrder: items.length, target: item.target });
+    items.push({
+      sort_order: items.length,
+      operation: item.operation,
+      target: item.target,
+      target_id: targetId,
+      proposed,
+    });
+  });
+
+  return { items, rejected };
+}
+
+/* Doing it ------------------------------------------------------------------------------------------ */
+
+export type Extraction = {
+  changesetId: string;
+  sourceId: string;
+  items: ResolvedItem[];
+  rejected: RejectedProposal[];
+  /** Rows the model was shown, per target — the log line beside the call (M2-03). */
+  shown: Record<ChangesetTarget, number>;
+  usage: {
+    inputTokens: number | undefined;
+    outputTokens: number | undefined;
+    totalTokens: number | undefined;
+  };
+  model: string;
+};
+
+type SourceRow = {
+  id: string;
+  kind: Database["public"]["Enums"]["source_kind"];
+  content: string | null;
+  tour_id: string;
+  organization_id: string;
+};
+
+/**
+ * The client this must be handed, asked rather than assumed.
+ *
+ * `getClaims` verifies the JWT against the project's signing key rather than trusting a cookie,
+ * matching `requireSignedInPerson` and `src/proxy.ts`. What it buys here is narrower and is the
+ * point: a client built with the secret key has no session at all, so it answers no `sub` and this
+ * throws before `groundingRows` reads a row. That is M2-03's handoff made executable — the whole
+ * Tour, every Person's email and every staff-only booking would otherwise leave the building on a
+ * caller's mistake, and a mistake with nothing on fire is the kind that ships.
+ *
+ * Traced rather than assumed, in auth-js 2.112.3: `getClaims` with no argument falls through to
+ * `getSession`, which answers `{session: null}` for a client that was never signed in, and
+ * `getClaims` then returns `{data: null, error: null}`.
+ *
+ * **Be exact about what that proves**, because the stronger reading is the tempting one. It proves
+ * a session is present, not that the client cannot bypass RLS. Those coincide only because
+ * supabase-js sends the session's access token in `Authorization` in preference to the key it was
+ * constructed with — so a client holding both would still reach Postgres as `authenticated`. There
+ * is no such caller today and this is the check that keeps it that way.
+ *
+ * **A failed check is not the same answer as a missing session**, and folding them together is a
+ * mistake this repo has already measured. `src/app/layout.tsx` treats a `getClaims` error as a
+ * third state on purpose (M1d-07), and `scripts/jwks-blip.mts` exists to reproduce the blip that
+ * makes it happen — so a JWKS hiccup on a perfectly good session must not abort an extraction
+ * blaming the caller for passing the wrong client. Raised by PR #43's review.
+ */
+async function requireSessionClient(supabase: SupabaseClient<Database>): Promise<void> {
+  const { data, error } = await supabase.auth.getClaims();
+
+  if (error) {
+    throw new Error(
+      `[extract] could not verify the session, so could not tell whether this client is the ` +
+        `signed-in reader's: ${error.message}`,
+      { cause: error },
+    );
+  }
+
+  if (typeof data?.claims?.sub !== "string") {
+    throw new Error(
+      "[extract] refusing to extract without a session: this must be handed the signed-in " +
+        "reader's client, never the secret-key one, or the whole Tour goes to a model provider " +
+        "regardless of RLS",
+    );
+  }
+}
+
+/**
+ * Extract one Source into a proposed Changeset, and write it.
+ *
+ * Everything here throws rather than degrading, for the reason `groundingRows` does: a half-built
+ * context does not produce a worse extraction, it produces a confident one. The exception is a
+ * single unusable item, which is refused and reported while its nineteen siblings are written —
+ * see `resolveProposals`.
+ *
+ * `now` is passed in, as every date decision in this app is (`src/lib/tour/dates.ts`), and is the
+ * instant the context is built rather than the date on the Source.
+ */
+export async function extractChangeset(
+  supabase: SupabaseClient<Database>,
+  { sourceId, now, signal }: { sourceId: string; now: Date; signal?: AbortSignal },
+): Promise<Extraction> {
+  await requireSessionClient(supabase);
+
+  const { data, error } = await supabase
+    .from("source")
+    .select("id, kind, content, tour_id, organization_id")
+    .eq("id", sourceId)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(`[extract] could not read source ${sourceId}: ${error.code} ${error.message}`);
+  }
+
+  if (!data) {
+    // A Source is admin-only (M2-01), so this is "no such Source, or not yours" and deliberately
+    // does not say which — the same answer `/auth/sign-in` gives an address nobody invited.
+    throw new Error(`[extract] no readable source ${sourceId}`);
+  }
+
+  const source = data as SourceRow;
+
+  if (source.kind !== "text" || !source.content) {
+    // The bucket, the signed read and the vision call are M2-02, M2-08 and M2-09. Refusing by name
+    // is more use than a generic failure to whoever hits this first.
+    throw new Error(
+      `[extract] source ${sourceId} is a ${source.kind}, which needs M2-02 storage and ` +
+        `${source.kind === "image" ? "M2-08" : "M2-09"} vision extraction`,
+    );
+  }
+
+  const rows = await groundingRows(supabase, source.tour_id);
+  const context = groundingContext(rows, now);
+
+  let proposals: Proposals;
+  let usage: { inputTokens?: number; outputTokens?: number; totalTokens?: number };
+
+  try {
+    const result = await generateText({
+      model: EXTRACTION_MODEL,
+      system: INSTRUCTIONS,
+      prompt: [context.text, "# the source", "", source.content].join("\n\n"),
+      /*
+       * The SDK defaults neither of these, and both defaults are wrong here. A long advance
+       * against a long tour can run past the model's own stopping point, which is what makes
+       * `finishReason: "length"` reachable — see the `output` note below. `abortSignal` is
+       * optional and unused today; M2-07 calls this from a Server Action, where a hung gateway
+       * request otherwise never returns. Raised by PR #43's review.
+       */
+      maxOutputTokens: 16000,
+      abortSignal: signal,
+      output: Output.object({
+        name: "changeset",
+        description: "The changes this Source proposes to the Tour above",
+        schema: PROPOSALS,
+      }),
+    });
+
+    /*
+     * `output` is a getter and it throws, which is why it is read in here rather than at the call
+     * site. `generateText` resolves an output only when the last step finished with `stop`
+     * (`ai/dist/index.js`, `if (lastStep.finishReason === "stop")`); on `length` or `tool-calls`
+     * the accessor raises `NoOutputGeneratedError` — a *different* class from the
+     * `NoObjectGeneratedError` below, raised after the promise has already resolved. The first
+     * version read it outside this block and would have handed the caller a bare SDK error with
+     * none of the context these messages exist to give.
+     */
+    proposals = result.output;
+    usage = result.usage;
+  } catch (thrown) {
+    if (NoObjectGeneratedError.isInstance(thrown)) {
+      throw new Error(`[extract] model returned nothing matching the schema: ${thrown.cause}`, {
+        cause: thrown,
+      });
+    }
+
+    if (NoOutputGeneratedError.isInstance(thrown)) {
+      throw new Error(
+        "[extract] model stopped before it finished answering — most likely the proposal ran " +
+          `past maxOutputTokens (${16000})`,
+        { cause: thrown },
+      );
+    }
+
+    throw thrown;
+  }
+
+  // Deliberately outside the block above: a failure writing the rows is an outage and must not be
+  // reported as the model having answered badly.
+  return writeChangeset(supabase, source, context.counts, usage, proposals, context);
+}
+
+/** Write the Changeset and its items, and say what did not make it. */
+async function writeChangeset(
+  supabase: SupabaseClient<Database>,
+  source: SourceRow,
+  shown: Record<ChangesetTarget, number>,
+  usage: { inputTokens?: number; outputTokens?: number; totalTokens?: number },
+  proposals: Proposals,
+  context: { index: GroundingIndex },
+): Promise<Extraction> {
+  const { items, rejected } = resolveProposals(proposals, context.index);
+
+  const changeset = await supabase
+    .from("changeset")
+    .insert({ organization_id: source.organization_id, source_id: source.id })
+    .select("id")
+    .single();
+
+  if (changeset.error) {
+    throw new Error(
+      `[extract] could not write changeset: ${changeset.error.code} ${changeset.error.message}`,
+    );
+  }
+
+  if (items.length > 0) {
+    const written = await supabase.from("changeset_item").insert(
+      items.map((item) => ({
+        organization_id: source.organization_id,
+        changeset_id: changeset.data.id,
+        sort_order: item.sort_order,
+        operation: item.operation,
+        target: item.target,
+        target_id: item.target_id,
+        proposed:
+          item.proposed as Database["public"]["Tables"]["changeset_item"]["Insert"]["proposed"],
+      })),
+    );
+
+    if (written.error) {
+      /*
+       * The Changeset is already written and there is no transaction across these two statements,
+       * so a failure here leaves an empty one behind — and `changeset` grants no delete, on
+       * purpose: discarding sets `status`, exactly as a revoked invite stays on the record (M2-01).
+       * That matters more than it looks, because M2-01 also records M2-05's live-Changeset query as
+       * "`status = 'proposed'` and the newest `created_at`" — so an empty row left proposed wins
+       * over the good one a retry writes, and the review screen shows nothing with nothing wrong
+       * with it. Marking it discarded is the one move the grants allow and it says the true thing.
+       *
+       * Best-effort by construction: if this update fails too, the original error is still what
+       * the caller needs to see. Raised by PR #43's review; a single `security definer` function
+       * writing both in one transaction is the real fix and belongs with M2-06, which needs one
+       * anyway.
+       */
+      const discarded = await supabase
+        .from("changeset")
+        .update({ status: "discarded" })
+        .eq("id", changeset.data.id);
+
+      throw new Error(
+        `[extract] could not write changeset items: ${written.error.code} ${written.error.message}` +
+          (discarded.error
+            ? ` (and changeset ${changeset.data.id} could not be discarded: ${discarded.error.code})`
+            : ""),
+      );
+    }
+  }
+
+  return {
+    changesetId: changeset.data.id,
+    sourceId: source.id,
+    items,
+    rejected,
+    shown,
+    usage: {
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      totalTokens: usage.totalTokens,
+    },
+    model: EXTRACTION_MODEL,
+  };
+}
