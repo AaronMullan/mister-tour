@@ -105,8 +105,9 @@ create table public.model_call (
   -- each direction — so a single `input_tokens` figure cannot be converted into money at all once
   -- caching is on, and it cannot be split apart afterwards. It also makes the caching question
   -- itself measurable: `cache_read_tokens` staying at zero across a burst of extractions is what
-  -- would show that the prompt prefix is not being reused (recorded against M2-10, which owns the
-  -- prompt change that would fix it).
+  -- would show that the prompt prefix is not being reused (recorded against M2-10, which measured it
+  -- at zero across 52 calls and handed the change on; M2-12 made it, and this column is what says so
+  -- on every run).
   --
   -- ALL NULLABLE, including on a successful call, and that is not laziness. Every field of
   -- `LanguageModelUsage` is `number | undefined` in that same file, because what a provider reports

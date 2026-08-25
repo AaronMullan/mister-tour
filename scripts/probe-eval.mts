@@ -7,8 +7,9 @@
  *   npm run probe:eval -- set-time-moves hotel-word-leak
  *
  * **This costs money, which is why it is a probe and not part of `npm run db:test` or of CI.** Eight
- * cases at three runs is twenty-four calls: **measured at 185,697 input + 3,386 output tokens, or
- * $1.01** at $5/$25 per MTok, rather than estimated. CI has no gateway credential by design
+ * cases at three runs is twenty-four calls. Measured at 185,697 input and 3,386 output tokens —
+ * **$1.01 before M2-12 and about $0.53 after it**, because a pass keeps one cache entry warm from
+ * end to end and reads it on every call. A cold single call is nearer four cents than two. CI has no gateway credential by design
  * (production authenticates by OIDC and the API key is the laptop's — AGENTS.md), and a check that
  * spends on every pull request is a check somebody turns off.
  *
@@ -522,6 +523,35 @@ async function main(): Promise<void> {
       `${unusable} run(s) answered with output that did not match the schema — counted as runs, ` +
         `and as failures of the case, because a proposal nobody can parse is one nobody sees`,
     );
+  }
+
+  /*
+   * **The cache is asserted here rather than printed, because a printed number is a claim.**
+   *
+   * `providerOptions` is typed `Record<string, JSONObject>` all the way down — there is no
+   * `@ai-sdk/anthropic` installed to narrow against, deliberately, because the gateway is the
+   * provider. So misspelling `anthropic` or `cacheControl` in `extract.ts` compiles, lints, builds,
+   * and silently reverts every call to uncached, doubling the bill with nothing red anywhere. So can
+   * a prompt edit that moves content across the breakpoint, or a model that is not an Anthropic one.
+   *
+   * This file already had every number needed to catch that and only printed them, which is the
+   * "prefer an assertion to a claim" case in AGENTS.md with the evidence already in hand. Raised by
+   * review.
+   *
+   * **More than one answered run**, because the first call of a cold pass writes the entry and reads
+   * nothing — zero reads across a single run is correct rather than broken. It is deliberately not a
+   * threshold on how *much* was read: that number moves with the schema and the tour, and a check
+   * that guesses at a figure fails on a good day. Any read at all proves the breakpoint survived.
+   */
+  if (runsAnswered > 1 && cacheReadTotal === 0) {
+    console.log("");
+    console.log(
+      `THE PROMPT CACHE IS NOT WORKING. ${runsAnswered} runs answered and not one token was read ` +
+        `from cache — M2-12 put a breakpoint on the system message and this is what says it is ` +
+        `still there. Check providerOptions in extract.ts, whether EXTRACTION_MODEL is still an ` +
+        `Anthropic model, and whether a prompt edit moved something across the breakpoint.`,
+    );
+    process.exitCode = 1;
   }
 
   if (runs === 1) {

@@ -528,7 +528,9 @@ in somebody's inbox — the sign-in half is good for an hour, the invite for a w
   or CI, none of which have `.vercel/project.json`.
   **The key carries a $20/month cap** with alerts at 75% and 100%
   (`--budget 20 --refresh-period monthly --alert-thresholds 75,100`), roughly 360 extractions at
-  M2-04's measured $0.0545. **Read the spend with `list`, never `inspect`** — `vercel ai-gateway
+  M2-04's measured $0.0545 — **a figure M2-12 moved in both directions**: with the prompt cache on, a
+  cold call is about $0.049 and a warm one about $0.028, so how many extractions a $20 cap buys now
+  depends on how close together they fall. **Read the spend with `list`, never `inspect`** — `vercel ai-gateway
 api-keys inspect <id>` prints `budget none` for a key that has one, so it reads as "no cap was
   ever set"; `vercel ai-gateway api-keys list -F json` carries `quota.currentSpend` and
   `quota.limitAmount`. Both measured against this key while it held $0.0545 of spend.

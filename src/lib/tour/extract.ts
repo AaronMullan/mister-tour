@@ -41,8 +41,10 @@ import { groundingContext, groundingRows } from "@/lib/tour/grounding";
  * re-derived. Measured against the seeded tour
  * with the day-sheet fixture: see the M2-04 entry in `docs/BACKLOG.md` for the numbers rather than
  * an estimate. **Most of the input is not the tour**, which is the part that surprises: of ~7,950
- * input tokens, the grounding context is ~1,700 and these instructions ~950, so roughly 5,000 are
- * the eight-branch JSON schema below — a fixed cost per call that does not grow with the tour. The
+ * input tokens, the grounding context is ~1,700 and these instructions ~950, so roughly 3,700 are
+ * the eight-branch JSON schema below and the rest is the Source itself — the figure here read
+ * ~5,000 until M2-12 measured the cached prefix (schema plus instructions) at 4,657 and the
+ * subtraction stopped needing to swallow the pasted email — a fixed cost per call that does not grow with the tour. The
  * context does grow, so a 60-date run is roughly eight times its share and still cents, and `usage`
  * comes back on the result so a caller can log it rather than estimate.
  *
@@ -800,7 +802,40 @@ export async function extractChangeset(
   try {
     const result = await generateText({
       model: EXTRACTION_MODEL,
-      system: INSTRUCTIONS,
+      /*
+       * `instructions` rather than `system`, which AI SDK 7 renamed — both work and `instructions`
+       * wins where they disagree, per the bundled migration guide. It is an object here rather than
+       * a bare string for one reason: a cache breakpoint can only be attached to a message.
+       *
+       * **What the breakpoint buys, measured rather than estimated.** Anthropic caches by prefix in
+       * the order tools, then system, then messages, so a breakpoint at the end of the system
+       * message covers the eight-branch JSON schema below as well. Two consecutive calls on the same
+       * Source: the first wrote `cache_write_tokens = 4657` and read 0, the second read **4,657 of
+       * its 7,769 input tokens** and wrote 0 — 60% of that request.
+       *
+       * **A fixed 4,657 tokens, though, not a fixed 60%**, and the difference matters on a big tour:
+       * the cached region is the schema and these instructions, which do not grow, while the
+       * grounding context does and `source.content` is whatever somebody pasted. On the sixty-date
+       * run the note at the top of this file posits, the same 4,657 is under a quarter of the
+       * request. What is constant is the number of tokens saved per call, not the share.
+       *
+       * **Whether the gateway forwards `providerOptions.anthropic` was the open question**, and it
+       * is not answerable from `@ai-sdk/gateway`, which passes them opaquely. The two rows above are
+       * the answer. It also means this survives a change of `EXTRACTION_MODEL` only as far as the
+       * next model is an Anthropic one — the key is the provider name, and a non-Anthropic model
+       * would ignore it silently rather than fail. `cache_read_tokens` sitting back at zero is what
+       * would say so, and `npm run probe:eval` prints it.
+       *
+       * **The prefix is global, not per-Tour**, which is what makes the economics work: it is the
+       * schema and these instructions, identical for every organization, so any two calls anywhere
+       * in the app within the cache window share it. See the backlog entry for the arithmetic — a
+       * lone call costs about 15% more, and the second call within five minutes is already ahead.
+       */
+      instructions: {
+        role: "system",
+        content: INSTRUCTIONS,
+        providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
+      },
       prompt: [context.text, "# the source", "", source.content].join("\n\n"),
       /*
        * The SDK defaults neither of these, and both defaults are wrong here. A long advance

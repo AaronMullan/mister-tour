@@ -3187,7 +3187,8 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       email does not contain gives `FAIL 0/2`, names the assertion that did not hold, and exits 1.
       Without that, a green report would assert nothing about the code under it — the hazard
       `probe:dates` was rebuilt for.
-      **Handed on: the prompt cache, still untouched.** `heading()` emits `context_built_at` near the
+      **Handed on: the prompt cache, still untouched — _taken up by M2-12, which cached the
+      global half and left the `context_built_at` move alone; see there for why._** `heading()` emits `context_built_at` near the
       top of the grounding block, so a per-call-unique byte sits ahead of the ~5,000 tokens of fixed
       JSON schema that dominate every request. Moving it down beside the Source makes everything
       above it a stable per-Tour prefix. This task deliberately did not do it: it is a prompt change,
@@ -3332,6 +3333,110 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       human in the loop; the answer is that a meter is not a record extracted out of an email, so it
       joins `changeset` in the exclusion. That is the second time that assertion has caught
       something (M1c-07 was the first).
+
+- [x] **M2-12** Cache the stable half of the extraction prompt. One breakpoint in
+      `src/lib/tour/extract.ts`.
+      **Handed here by M2-11 and confirmed by M2-10's baseline**: `cache_read_tokens` was 0 on every
+      one of 52 calls, and null on none of them, because nothing set `cache_control` at all. The
+      prompt cache was not in play, not misconfigured.
+      **What it buys, measured.** Anthropic caches by prefix in the order tools, then system, then
+      messages, so a breakpoint at the end of the system message covers the eight-branch JSON schema
+      too. Two consecutive calls on one Source: the first wrote `cache_write_tokens = 4657` and read
+      0; the second read **4,657 of its 7,769 input tokens** and wrote 0. Sixty per cent of every
+      request, and it is the sixty per cent that is byte-identical for everybody.
+      **Whether the gateway forwards `providerOptions.anthropic` was the open question**, and it is
+      not answerable from `@ai-sdk/gateway`, which passes provider options through opaquely. Those
+      two rows are the answer. It also bounds the change: this survives a new `EXTRACTION_MODEL` only
+      as far as the next model is an Anthropic one, and a non-Anthropic one would ignore the key
+      silently rather than fail. `cache_read_tokens` returning to zero is what would say so, and
+      `npm run probe:eval` **fails** on it — see below.
+      **The check is an assertion now rather than a printed number, which is a review finding and a
+      good one.** `providerOptions` is typed `Record<string, JSONObject>` the whole way down, and
+      there is no `@ai-sdk/anthropic` installed to narrow against because the gateway is the
+      provider — so misspelling `anthropic` or `cacheControl` compiles, lints, builds, and silently
+      doubles the bill. Proved by mutation: one character (`anthropik`) passed `npm run typecheck`,
+      passed lint, passed the build, and both eval runs still **passed on the merits**, because
+      extraction works perfectly well uncached. The only thing that noticed was the new check, which
+      exits 1 when more than one run answered and not one token came back from cache. More than one
+      run, because the first call of a cold pass writes and reads nothing; and no threshold on how
+      much, because that figure moves with the schema and the tour, and a check that guesses at a
+      number fails on a good day.
+      **`system` became `instructions`** on the way past, which AI SDK 7 renamed and which the
+      bundled migration guide documents. Not cosmetic: a cache breakpoint attaches to a message, and
+      a bare string has nowhere to put one.
+      **The economics do not favour caching automatically, which is why this needed measuring rather
+      than assuming.** Anthropic charges 1.25x to write an entry and 0.1x to read one. At 4,657
+      cached of 7,769, a call that writes and is never read costs about **15% more**; the next call
+      within the window costs about **54% less**. Break-even is under two calls.
+      **What makes it a good bet is that the prefix is global rather than per-Tour.** It is the schema
+      and the instructions, identical for every organization — so any two calls anywhere in the app
+      within the window share it, not one tour manager pasting twice. More traffic makes it strictly
+      better, and the downside is bounded at 15% of a four-cent call.
+      **Measured over a full eval pass**: 24 calls, 185,787 input tokens, **111,768 read from cache,
+      and zero written** — the entry from an earlier two-call check stayed warm for the whole pass,
+      because Anthropic refreshes the window on a hit. A sustained run pays the write premium once
+      and never again. **$0.53 against $1.03, about 49% cheaper.**
+      **That 49% is measured on a workload that is not production's, and the headline should not be
+      read as a production saving.** Twenty-four back-to-back eval calls keep one entry warm end to
+      end because a read refreshes the five-minute window. A tour manager pasting an advance is one
+      call, and the next one is very often more than five minutes later — which is the **+15%
+      write-premium arm**, not the −54% arm. Nobody has measured the real interval between pastes,
+      because until M2-07 there was no way to make one. What bounds the downside is the globality
+      argument: the prefix is shared across organizations, so the window has every user in it rather
+      than one.
+      **Not evaluated, and the obvious next question: the one-hour cache.** Anthropic offers a longer
+      window at 2x to write and the same 0.1x to read, which is the variant suited to a sporadic
+      workload — break-even around 2.1 calls an hour rather than 1.28 in five minutes. Left alone
+      deliberately: adding a second unmeasured variable to the PR that measured the first is how one
+      round becomes four, and `probe:eval` can answer it in one pass whenever somebody wants it.
+      **A quality scare that turned out to be noise, and the way it was settled is the point.** The
+      cached pass returned `day-that-is-not-on-the-tour` at 1/3 where three earlier passes had it at
+      2/3, 3/3, 2/3, and a first controlled comparison read **9/9 cache off against 7/9 cache on** —
+      which looks like a regression in the one case whose failure mode is the dangerous kind, a Day
+      and an Event invented for a date the Tour does not have. Doubling both arms settled it:
+      **15/18 off against 14/18 on**, the second cache-off set landing 6/9. No difference. Caching is
+      semantically transparent here, the case is unstable at roughly one run in four, and the first
+      comparison was a good streak against a bad one.
+      That is the fourth time in two tasks that a conclusion drawn from a single small sample was
+      wrong, and the first time the doubling happened before the claim rather than after it. The
+      instrument M2-10 built is what made a $0.45 answer available to a question that would otherwise
+      have been settled by argument.
+      _Review triage (PR #52)._ Seven findings, seven acted on, none rejected. **No correctness bug** —
+      the review verified all three claims it was pointed at: `instructions` as a `SystemModelMessage`
+      is right for AI SDK 7 (the SDK's own doc comment names caching as the reason it accepts one),
+      the cost arithmetic is right to the cent, and the cached prefix really is global — `INSTRUCTIONS`
+      is module-level literals and the zod schema is static over static `COLUMNS`, with every
+      tour-specific byte in the user message after the breakpoint. It also confirmed
+      `input_tokens` is inclusive of the cache columns two independent ways, which is what the
+      subtraction in this entry rests on.
+      **The finding worth the round is that nothing asserted any of it**, covered above: a printed
+      number where the data for a real check was already in hand.
+      **Three sentences outside the diff that this change falsified**, all found by the widening grep
+      pinned to the merge base rather than to `main`. `probe-eval.mts` still told the next person a
+      pass costs $1.01, which is the header that exists to say what running it costs and was 2x high
+      the moment this merged. The `model_call` migration sent a reader to M2-10 as the owner of the
+      prompt change, which M2-10 explicitly declined and handed on. And AGENTS.md's "roughly 360
+      extractions" at a single per-call price is now a range, because a cold call and a warm one differ by nearly half.
+      **Two claims in this task's own comments that overstated what was measured.** "60% of every
+      request is now cached" — the cached region is a fixed 4,657 tokens and the denominator is not
+      fixed, so on the sixty-date run this file's own header posits it is under a quarter. And the
+      note at the top of `extract.ts` had put the schema at "roughly 5,000" tokens by subtraction, a
+      figure that had quietly swallowed the Source text; measuring the prefix at 4,657 makes it
+      ~3,700.
+      **One unverified behaviour claim, now measured.** "A non-Anthropic model would ignore it
+      silently rather than fail" is the half of that paragraph telling the next person a model swap
+      is safe, and it was asserted from structure. `google/gemini-2.5-flash-lite`, handed this exact
+      `providerOptions`, answered normally with no error — so a swap degrades to uncached and keeps
+      working.
+      **And the entry was in the wrong place.** Inserted between M2-10 and M2-11, in a file where
+      every other entry is in ID order. Moved.
+      **Deliberately not done: moving `context_built_at`.** M2-10 handed over a second breakpoint —
+      the grounding block would become a stable per-Tour prefix if `heading()` stopped emitting a
+      per-call-unique timestamp near the top of it. Worth roughly 1,700 more tokens a call. Not
+      taken here for three reasons: it is per-Tour where this one is global, it is a **prompt**
+      change where this one is not, and the model reading "today" before the data it dates has a
+      real argument for its current position. It is now cheap to evaluate rather than argue about,
+      which it was not before M2-10.
 
 ---
 
