@@ -84,6 +84,18 @@ so and move on. Reproduce before you believe: reviews have been wrong about a me
 right that something smelled, and both of those need saying out loud. Everything fixed or rejected
 goes in the PR; everything deferred goes in `docs/BACKLOG.md` against the task that will own it.
 
+**Triage fixes a defect. It does not change the approach.** If the fix for a finding rewrites the
+strategy rather than correcting the line, stop: that is a new task and a new PR, and continuing is
+how one round becomes four. PR #47 is the worked example and it cost most of a session. It opened as
+"move a helper into `dates.ts`", and each round's triage answered a finding by redesigning — a
+value-shaped dispatch, then a checked-in probe, then column sets — so every round reviewed code no
+round had seen. Two of the four defects found were introduced by the fix for the round before; the
+other two were latent bugs the opening commit made live, which is the widening rule below.
+The tell is easy to read after the fact and easy to miss at the keyboard: **the diff grew between
+rounds.** PR #46, the screen this all hangs off, took one round and is the larger change; the rule
+is not fewer rounds, it is fewer states of the code between them. A follow-up PR that outgrows the
+thing it follows up is the signal to revert and re-plan rather than keep repairing.
+
 **A preview deployment is good for reading a screen and no good for exercising auth**, which is
 worth knowing before you send a reviewer at one. Two separate reasons, both re-measured in M1d-04.
 A preview is behind Vercel Authentication — signed out it answers `302` to `vercel.com/sso-api`,
@@ -141,6 +153,18 @@ the four instances this file cites. M1c-01's oracle comment, M1c-03's "that coul
 M1c-08's "no `anon` policy at all" are claims about _this repo's_ code and schema, and they are the
 bug. Scoped to what you touch: existing prose is not retroactively in breach, and a sweep to make it
 conform would be a worse use of a session than the next screen.
+
+**Widening a helper's callers makes its unstated preconditions live**, and that is a different
+widening from the one below — a rule about code rather than about prose. A function can be correct
+only because of who happens to call it, and nothing says so anywhere: `wallTimeLabel` and
+`localDateTime` both matched `HH:MM` as a _prefix_ and returned their captured groups, which is
+harmless for as long as every caller passes a Postgres `time` or `timestamp` column, and is silent
+truncation the moment one passes text a model wrote. M2-05 pointed model-proposed values at both and
+made two latent bugs live in one commit — `"20:45 doors 19:00"` rendered as `"20:45"` on the screen
+whose entire purpose is showing an approver what they are approving. Neither function was edited.
+So when you widen who calls something, the question is not "does this still compile" but **"what was
+true about every previous caller that is not written down?"** — and the answer belongs in a check,
+not a comment. `npm run probe:dates` is what that looks like here.
 
 **After a widening, grep for the sentences that said you had not.** The stale half is mechanical, so
 do it mechanically, at the end of triage — the review reads the diff, and a widening falsifies
