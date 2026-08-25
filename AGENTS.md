@@ -203,6 +203,25 @@ sentences get skimmed along with the rest.
   shut and every column the share sheet's own select names — so both a widened grant and a dropped
   one fail CI even though every row count stays right. That is a list, not a rule: a column on one
   of those tables that appears in neither list is asserted by nothing, so add it to one.
+- **A new table in a migration fails `rls.sql` in exactly one place, and four other lists go on
+  silently not asserting it.** This bullet said "five places" until PR #45's review, which is the
+  more comforting sentence and the wrong one. Measured, on the scenario it describes — `main`'s
+  `rls.sql` run against a database that already had `model_call`: 144 read assertions passed, 0
+  failed, and the single failure was `public tables granting service_role DML | 18 of 18 | 19 of
+19`. The report is `_expected left join _actual`, so a table absent from `_expected` joins to
+  nothing and produces **no assertion at all** rather than a failing one; the `anon` closed list and
+  the zero-fill are `unnest(array[…])`, where a shorter array is quietly fewer assertions. Only the
+  `service_role` count fires, because it alone compares against the live table count — and it
+  reports `18 of 18` against `19 of 19`, a true sentence about a number that names no object.
+  So the suite tells you that you forgot _something_, once, and never what. **This is the same "that
+  is a list, not a rule" hazard as the column grants above**, and the table list is carried three
+  times over: expected counts per population, the `tables` array the measure loop walks, and the
+  zero-fill for the three link populations. Add your table to all three, plus the `anon` closed
+  list, plus the count — the one failure is a prompt to check the other four, not a summary of them. The `service_role` grant itself needs
+  no line: `20260824220000_service_role_grants.sql` set the default privileges, so a new table
+  arrives granted. `anon` and `authenticated` do not — production's defaults hand both of them
+  everything on a new table, so the `revoke all … from anon, authenticated` in your migration is
+  load-bearing and its absence passes every check that runs locally.
 - `psql` is not installed, so `npm run db:test` and its two halves do not run here; CI runs them.
   For an ad-hoc query use
   `docker exec -i supabase_db_mister-tour psql -U postgres -d postgres -c '…'`. To run a **file**,

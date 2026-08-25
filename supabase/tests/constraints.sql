@@ -304,6 +304,45 @@ begin
   end;
   insert into _results values ('Item belongs to another org Changeset', 'refused', outcome);
 
+  -- `model_call` (M2-11) hangs off three of these at once, and all three are `on delete set null`
+  -- rather than cascade, so a wrong-organization reference is the only way they can be wrong. It is
+  -- also the one table here whose SELECT is organization-scoped, which makes the composite keys the
+  -- thing keeping org B's spend out of org A's meter.
+  begin
+    insert into public.model_call (organization_id, tour_id, purpose, status, model)
+      values (org_a, (select v from _fx where k = 'tour_b'), 'extraction', 'ok', 'test/model');
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Model call billed to another org Tour', 'refused', outcome);
+
+  begin
+    insert into public.model_call (organization_id, source_id, purpose, status, model)
+      values (org_a, (select v from _fx where k = 'source_b'), 'extraction', 'ok', 'test/model');
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Model call traces to another org Source', 'refused', outcome);
+
+  begin
+    insert into public.model_call (organization_id, changeset_id, purpose, status, model)
+      values (org_a, (select v from _fx where k = 'changeset_b'), 'extraction', 'ok', 'test/model');
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Model call traces to another org Changeset', 'refused', outcome);
+
+  -- A Changeset on a call that did not produce one. The status and the reference say the same
+  -- thing and a row where they disagree is half a fact, the way `changeset_applied_together` is.
+  begin
+    insert into public.model_call (organization_id, changeset_id, purpose, status, model)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 'extraction', 'error',
+              'test/model');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Model call names a Changeset it did not produce', 'refused', outcome);
+
   -- The provenance columns, one Tour-scoped and one organization-scoped. A Venue survives across
   -- Tours, so it is the one most likely to end up pointing at a Source it should not.
   begin

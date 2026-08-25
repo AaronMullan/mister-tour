@@ -26,11 +26,16 @@
 -- the write block: a valid token links an account to the Person it names, and an expired, revoked,
 -- spent or wrong-account one links nothing.
 --
--- `source`, `changeset` and `changeset_item` (M2-01) make sixteen, and they are the first tables
+-- `source`, `changeset` and `changeset_item` (M2-01) are the first tables
 -- here that no member may read at all — a Source is a forwarded email in full, and ADR 0003 makes
 -- it admin-only. Note the fixture's SECOND Tour, which exists solely so `admin` reads one Source
 -- and not two: these policies are TOUR admin, not organization admin, and without a Tour the admin
 -- is not on there is nothing to tell the two apart.
+--
+-- `model_call` (M2-11) is the first table here read by ORGANIZATION admin rather than tour admin,
+-- and the fixture is built so the difference shows up as a number: the same admin reads one Source
+-- and two model calls, because the second Tour in that organization is one they do not administer.
+-- A meter is an invoice line and the organization pays; a Source is a forwarded email in full.
 --
 -- Two expectations are deliberate rather than accidental and worth reading twice. `stranger` sees
 -- the organization's Venues and Accommodations: those are places, they survive across Tours, and
@@ -188,6 +193,21 @@ begin
      (select id from public.event where day_id = v_day1 and title = 'Set time'),
      jsonb_build_object('starts_at_local', '21:30'));
 
+  -- What the calls cost (M2-11). Two rows in the same organization, one on each Tour — and the
+  -- second is the whole assertion. `model_call` is read by organization admin where `source` is
+  -- read by tour admin, so this admin reads ONE Source and TWO model calls, and the pair of
+  -- expected counts below is the only place that decision is written as a number.
+  insert into public.model_call
+    (organization_id, tour_id, source_id, changeset_id, purpose, status, model,
+     input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, total_tokens, latency_ms)
+  values
+    (org_a, v_tour, v_source, v_changeset, 'extraction', 'ok', 'anthropic/claude-opus-5',
+     4200, 0, 0, 900, 5100, 7400),
+    -- A failed call on the other Tour: no Changeset, and the tokens were spent anyway. This is the
+    -- row shape that only exists because the meter is not on `changeset`.
+    (org_a, v_tour_other, v_source_other, null, 'extraction', 'truncated',
+     'anthropic/claude-opus-5', 3800, 0, 0, 16000, 19800, 41000);
+
   -- Changed-since-last-viewed (M1c-09). Two rows on the same Day, one each for admin and crew,
   -- which is what makes the expected count of 1 an assertion rather than a coincidence: a policy
   -- scoped to the Day, or to the Tour, would read 2 here and hand each of them the other's reading
@@ -228,6 +248,10 @@ insert into _expected (population, subject, expected) values
   -- not administer, and these policies are tour-admin (M2-01).
   ('admin', 'source', 1), ('admin', 'changeset', 1), ('admin', 'changeset_item', 2),
   ('admin', 'venue_person', 1),
+  -- Two, against the 1 for `source` three lines up, and the difference is the decision rather than
+  -- an oversight: spend is the organization's question and content is the Tour's (M2-11). Narrowing
+  -- this policy to the Tour would read 1 here and this line is what would catch it.
+  ('admin', 'model_call', 2),
   -- One of the two `day_view` rows on this Day: their own. Two would mean a Person can read what
   -- their colleagues have and have not looked at (M1c-09).
   ('admin', 'day_view', 1),
@@ -242,6 +266,9 @@ insert into _expected (population, subject, expected) values
   -- Sheet was extracted from carries the guarantee, the promoter's mobile and the deal memo.
   ('crew', 'source', 0), ('crew', 'changeset', 0), ('crew', 'changeset_item', 0),
   ('crew', 'venue_person', 1), ('crew', 'day_view', 1),
+  -- Crew are on the Tour and administer none of it, so `is_org_admin` is false for them and the
+  -- bill is not theirs to read.
+  ('crew', 'model_call', 0),
 
   -- stranger: in the organization, so the place library; on no Tour, so no Tour
   ('stranger', 'organization', 1), ('stranger', 'person', 2), ('stranger', 'venue', 2),
@@ -251,6 +278,9 @@ insert into _expected (population, subject, expected) values
   ('stranger', 'person_invite', 0),
   ('stranger', 'source', 0), ('stranger', 'changeset', 0), ('stranger', 'changeset_item', 0),
   ('stranger', 'venue_person', 1), ('stranger', 'day_view', 0),
+  -- In the organization and on no Tour, which is exactly the case `is_org_admin` answers false for:
+  -- it tests administering at least one Tour there, not membership of the organization.
+  ('stranger', 'model_call', 0),
 
   -- outsider: another organization entirely. Sees their own org row and themselves, nothing of A
   ('outsider', 'organization', 1), ('outsider', 'person', 1), ('outsider', 'venue', 0),
@@ -260,6 +290,7 @@ insert into _expected (population, subject, expected) values
   ('outsider', 'person_invite', 0),
   ('outsider', 'source', 0), ('outsider', 'changeset', 0), ('outsider', 'changeset_item', 0),
   ('outsider', 'venue_person', 0), ('outsider', 'day_view', 0),
+  ('outsider', 'model_call', 0),
 
   -- share_link: one Day, its Events, its Venue, and the Tour and Act names for the header.
   -- The zeroes on accommodation_booking and travel are ADR 0002's whole reason for existing.
@@ -281,6 +312,7 @@ insert into _expected (population, subject, expected) values
   -- leave the count at 0, so the suite would stay green over exactly the change that matters.
   -- The write block asserts the grant itself; these three only pin the row count.
   ('share_link', 'source', 0), ('share_link', 'changeset', 0), ('share_link', 'changeset_item', 0),
+  ('share_link', 'model_call', 0),
   -- Zero, and as of M1c-08 that is an answer rather than a question deferred. M1c-07 left it open
   -- because `anon` had no grant on `person`, so a holder given `venue_person` would have read the
   -- link row and not the human on it. Granting `person` fixed that half — the two rows above — and
@@ -296,7 +328,7 @@ from unnest(array['share_link_expired', 'share_link_revoked', 'anon']) p
 cross join unnest(array[
   'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
   'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite', 'source',
-  'changeset', 'changeset_item', 'venue_person', 'day_view'
+  'changeset', 'changeset_item', 'venue_person', 'day_view', 'model_call'
 ]) s;
 
 -- Measure --------------------------------------------------------------------------------------
@@ -310,7 +342,7 @@ declare
   tables text[] := array[
     'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
     'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite',
-    'source', 'changeset', 'changeset_item', 'venue_person', 'day_view'
+    'source', 'changeset', 'changeset_item', 'venue_person', 'day_view', 'model_call'
   ];
   pops text[] := array[
     'admin', 'crew', 'stranger', 'outsider',
@@ -549,6 +581,19 @@ begin
   execute 'set local role none';
   insert into _writes values ('crew opens a Changeset', 'refused', outcome);
 
+  -- Crew hold `insert` on `model_call` the same way they hold it on `source`, so this is the policy
+  -- refusing and not the grant (M2-11).
+  set local role authenticated;
+  begin
+    insert into public.model_call
+      (organization_id, tour_id, purpose, status, model)
+    values (org_a, tour, 'extraction', 'ok', 'anthropic/claude-opus-5');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew records a model call', 'refused', outcome);
+
   -- The private schema is not reachable by a signed-in caller, only by the policies.
   set local role authenticated;
   begin
@@ -609,6 +654,60 @@ begin
   end;
   execute 'set local role none';
   insert into _writes values ('admin drops a Source', 'inserted', outcome);
+
+  -- The meter, all four verbs (M2-11). The insert is what `extractChangeset` does; the other three
+  -- are the shape of the table rather than a caution, and the two refusals are the ones that would
+  -- go quietly wrong. `model_call` holds no update or delete grant for either role, in this
+  -- migration or any other, because a correction to a meter cannot be told apart from an erasure —
+  -- and a later `grant update` added to make some screen easier would leave every row count in this
+  -- suite green.
+  set local role authenticated;
+  begin
+    insert into public.model_call
+      (organization_id, tour_id, purpose, status, model, input_tokens, output_tokens)
+    values (org_a, tour, 'extraction', 'ok', 'anthropic/claude-opus-5', 100, 20);
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin records a model call', 'inserted', outcome);
+
+  -- `tour_id` is nullable so that deleting a Tour cannot zero the meter, so the insert policy has
+  -- to say `tour_id is not null` as well as `is_tour_admin(tour_id)`.
+  --
+  -- The clause is belt-and-braces rather than the thing that closes this, and the first version of
+  -- this comment claimed otherwise: `select private.is_tour_admin(null)` returns `f` — the `exists`
+  -- sees no rows — so the policy would refuse a null `tour_id` either way, and the suite passes
+  -- identically with the clause removed (measured, PR #45). The assertion below is worth keeping
+  -- and is not evidence for the clause.
+  set local role authenticated;
+  begin
+    insert into public.model_call
+      (organization_id, tour_id, purpose, status, model)
+    values (org_a, null, 'extraction', 'ok', 'anthropic/claude-opus-5');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin records a model call with no Tour', 'refused', outcome);
+
+  set local role authenticated;
+  begin
+    update public.model_call set output_tokens = 0 where organization_id = org_a;
+    outcome := 'updated';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin rewrites a model call', 'refused', outcome);
+
+  set local role authenticated;
+  begin
+    delete from public.model_call where organization_id = org_a;
+    outcome := 'deleted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin deletes a model call', 'refused', outcome);
 
   set local role authenticated;
   update public.changeset_item set status = 'approved' where changeset_id = v_changeset;
@@ -840,7 +939,7 @@ begin
   insert into _writes
   select 'anon may select public.' || t, 'no',
          case when has_table_privilege('anon', 'public.' || t, 'select') then 'yes' else 'no' end
-  from unnest(array['source', 'changeset', 'changeset_item', 'venue_person']) t;
+  from unnest(array['source', 'changeset', 'changeset_item', 'venue_person', 'model_call']) t;
 
   /*
    * THE COLUMN LIST, ASSERTED (M1c-08). The seven tables `anon` can reach are granted column by
@@ -954,6 +1053,16 @@ begin
     'anon may select public.day_view', 'no',
     case when has_table_privilege('anon', 'public.day_view', 'select') then 'yes' else 'no' end);
 
+  -- The same shape for `model_call` (M2-11), and the same reason: the four attempts above prove
+  -- what happens to a caller, and these prove what the table is. Both directions, so a migration
+  -- that granted nothing at all fails here rather than by breaking a screen nobody has built yet.
+  insert into _writes
+  select 'authenticated may ' || priv || ' public.model_call', expected,
+         case when has_table_privilege('authenticated', 'public.model_call', priv)
+              then 'yes' else 'no' end
+  from (values ('select', 'yes'), ('insert', 'yes'), ('update', 'no'), ('delete', 'no'))
+    as g(priv, expected);
+
   /*
    * `service_role` is the one role in this schema whose grants were never written down, and that
    * is how it went missing: a Supabase CLI upgrade narrowed the `postgres` default privileges in
@@ -981,7 +1090,7 @@ begin
    * than a live bug — and it makes this match the function assertion below, which already uses oid.
    */
   insert into _writes
-  select 'public tables granting service_role DML', '18 of 18',
+  select 'public tables granting service_role DML', '19 of 19',
          count(*) filter (where granted)::text || ' of ' || count(*)::text
          || coalesce(', missing: ' || string_agg(c.relname, ', ') filter (where not granted), '')
   from (

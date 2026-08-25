@@ -2159,6 +2159,7 @@ testing it against an empty database flatters it badly (ADR 0003).
       column list makes every future column silently unreadable — a worse trade than an opaque
       uuid with no readable row behind it).
 - [ ] **M2-02** Private storage bucket for Sources, signed access, admin-only, per-Source delete.
+      Creates Sources, so the one-writer constraint under M2-07 applies here too.
 - [x] **M2-03** Grounding context builder — the Tour's Days, Venues, Accommodations and People,
       shaped for the prompt. `src/lib/tour/grounding.ts`.
       **All eight `changeset_target` tables, not the four this line and ADR 0003 name.** A model
@@ -2444,10 +2445,97 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       before/after on edits.
 - [ ] **M2-06** Apply approved items transactionally, writing provenance.
 - [ ] **M2-07** Paste text as a Source.
+      **One function inserts `source`, and this task is where that stops being free.** Grepping
+      `src/` for a write to that table returns nothing today — `extractChangeset` reads one, and the
+      only writers anywhere are the probe scripts and the two SQL suites. So the app has no
+      ingestion entry point yet, and constraining it to exactly one costs nothing now and is an
+      audit later. It matters because ingestion is the only surface anything would ever be gated on
+      (see Parked, below): a gate can only live where Sources are created, and three routes that
+      create one is three places to forget it. Put the insert in one function, and add
+      `grep -rn 'from("source")' src/` to this task's review triage. Same applies to M2-02, which
+      creates the other two kinds.
 - [ ] **M2-08** Drop an image as a Source — vision extraction.
 - [ ] **M2-09** Drop a PDF as a Source.
 - [ ] **M2-10** Extraction eval set — a dozen real emails with expected output, so changes to
       the prompt are measurable rather than vibes.
+      **Handed on by M2-11, and it is a cost question rather than a quality one.** `model_call` now
+      records `cache_read_tokens` and `cache_write_tokens` per call, and a real extraction against
+      the seeded tour writes **0 and 0** — nothing sets `cache_control`, so the prompt cache is not
+      in play at all today. It could not be if it were: `heading()` in `src/lib/tour/grounding.ts`
+      emits `context_built_at` in the second field group of the grounding block — near the top, after
+      the act, tour and dates, not the first line as an earlier version of this said — and
+      `extractChangeset` sends that block as the head of `prompt`. Anthropic's cache is a prefix
+      match, so nearly all of the largest and most repeated part of every request sits behind a
+      per-call-unique byte. Moving that line down beside the Source would make everything above it a
+      stable per-Tour prefix. Note the genuinely largest stable prefix is `system: INSTRUCTIONS`,
+      which sits ahead of the whole prompt and is already identical call to call. **Not done here, because it is a prompt change**, it has a real argument for its
+      current position (the model reads "today" before the data it dates), and this is the task that
+      owns measuring one. The instrument already exists: `cache_read_tokens` staying at zero across
+      a burst of extractions is what would say it had not worked.
+- [x] **M2-11** `model_call` — what each request to a model provider cost, kept.
+      `20260824230000_model_call.sql`, written on every call whether or not it succeeded.
+      **Why now, with no billing anywhere in sight.** A token count is not backfillable: a call that
+      has already happened cannot be re-measured, and M2-04 shipped the first thing in this repo
+      that costs money per invocation while returning `usage` to its caller and writing it nowhere.
+      The window is before M2-05 and M2-07 put a chat box in front of it. It also earns its place
+      without a price on anything — M2-10 needs exactly this row to tell "that prompt change made
+      extraction worse" from "that prompt change made extraction more expensive", and neither half
+      is answerable from a Changeset.
+      **This is not a billing table and deliberately holds no plan, limit or entitlement check.**
+      What that would take is in "Monetization, when it happens" under Parked, kept there rather
+      than half-built here, because every one of those columns encodes a pricing decision nobody has
+      made.
+      **The meter is on the call and not on `changeset`**, for three reasons any one of which
+      decides it. A Source can be extracted more than once — M2-01 refused `unique (source_id)` on
+      `changeset` precisely so a re-run cannot overwrite a Changeset somebody already decided on, so
+      calls outnumber Changesets by design. A failed call writes no Changeset at all, and those are
+      the rows most worth having: a proposal that ran past `maxOutputTokens` was billed for all
+      16,000 of them and produced nothing. And `changeset` cascades from `source`, so usage columns
+      there would mean tidying an inbox erases what it cost.
+      **Read by ORGANIZATION admin, where a Source is read by TOUR admin, and the two sit next to
+      each other on purpose.** A Source is content — a forwarded email in full, carrying a
+      guarantee and a promoter's mobile — which is why ADR 0003 keeps an admin on Tour A out of Tour
+      B's advances. A `model_call` row is an invoice line with no tour content in it, and spending
+      is the organisation's question. Asserted rather than claimed: the fixture admin reads **one
+      Source and two model calls**, and those two numbers in `rls.sql`'s expectations table are the
+      decision. Confirmed by falsification — flipping the 2 to a 1 fails the suite and exits
+      non-zero.
+      **Six token columns, not two, and all of them nullable.** They mirror `LanguageModelUsage` in
+      `node_modules/ai/dist/index.d.ts` at ai@7.0.78, where `inputTokenDetails` carries
+      `cacheReadTokens` and `cacheWriteTokens`. Cached input is priced an order of magnitude away
+      from fresh input in both directions, so a single `input_tokens` figure cannot be turned into
+      money once caching is on and cannot be split apart afterwards. Nullable because every field of
+      that type is `number | undefined` — what a provider reports is the provider's business, and a
+      `0` written where the gateway said nothing is a figure somebody has to explain later.
+      **No `cost_micros` and no `rate_version`.** Money is reconstructible from `model`, the tokens
+      and `created_at` for as long as the historical rate list survives, so the migration header
+      writes today's rates down instead of adding columns nobody can fill in yet. Stamping a cost
+      per row is right the moment anyone is charged, because a rate that changed must not silently
+      reprice history.
+      **`tour_id` is nullable and `on delete set null`**, unlike every other tour-scoped table here.
+      A meter a delete can zero is not a meter. The insert policy requires a Tour, so null only ever
+      arrives afterwards — both halves asserted, including that an admin cannot write a row naming
+      no Tour.
+      **No update grant and no delete grant, for either role.** A correction to a meter cannot be
+      told apart from an erasure; the honest move is a second row. Stronger than `changeset`'s
+      no-delete, which still grants update so a Changeset can be discarded.
+      **Measured, not estimated.** One real extraction against the local stack:
+      7,955 input, 589 output, 8,544 total, 8,428 ms, `status = 'ok'`, Changeset linked — about
+      **5.5 cents** at the rates in the migration header. `status = 'ok'` is the only code path
+      exercised end to end; the three failure statuses are asserted at the schema level by the
+      fixture's `truncated` row and are not yet reproduced through `extractChangeset`.
+      **Handed to whoever reads this table to decide anything, and it is the one that matters.**
+      `authenticated` holds the insert grant, so the row is written by the same session client that
+      made the call, which means an admin can insert `model_call` rows through PostgREST describing
+      calls that never happened. Safe only while nothing reads the table to make a decision — today
+      the forgery inflates a number the forger is the sole reader of. The moment a limit or a bill
+      is computed from these rows the grant is wrong, and the write moves behind a trigger or a
+      `security definer` function, exactly as `mark_day_viewed` did (M1c-09).
+      **It also cost a decision in `src/lib/supabase/types.ts`, made by the typecheck rather than by
+      anyone remembering.** `model_call.source_id` made `_EveryProvenanceIsATarget` fail with no
+      human in the loop; the answer is that a meter is not a record extracted out of an email, so it
+      joins `changeset` in the exclusion. That is the second time that assertion has caught
+      something (M1c-07 was the first).
 
 ---
 
@@ -2458,6 +2546,45 @@ tasks, advance templates, tour books, in-app messaging, push notifications, `.ic
 structured passport/visa/medical fields, and local-first offline editing (ADR 0004).
 
 ## Parked
+
+- **Monetization, when it happens** — everything downstream of a pricing decision nobody has made.
+  Parked rather than tasked, on purpose: each item below encodes an answer to a question that is
+  open, and half-building one now would be a guess with a migration attached.
+  **The measurement half is already done and is not parked.** M2-11 records tokens per call because
+  a call that has happened cannot be re-measured; it deliberately records no money and gates
+  nothing. Do not read it to decide anything without first moving the write behind a trigger or a
+  `security definer` function — `authenticated` holds the insert grant today, so these rows are
+  forgeable by the admin they would bill. That is written in the migration and in M2-11 and is the single most
+  likely thing to be missed here.
+  **The one architectural constraint that is already true, and is worth keeping true.** Ingestion is
+  the only surface anything would ever be gated on. No read path — Day Sheet, Tour view, Share Link,
+  plain-text export — consults an organisation's plan, ever. That is what makes the failure mode
+  acceptable: a card declining on a Wednesday in Portland must not cost the crew that night's set
+  time, so an unpaid organisation loses the chat box and keeps every screen it already had. It is
+  also why M2-07's one-writer note matters — a gate can only live where Sources are created.
+  **What it would take**, each blocked on the question beside it.
+  - `subscription` table, `plan` and `subscription_status` enums — blocked on what the plans are.
+  - `private.org_may_ingest(org)` and an amended `source_insert_admin` — blocked on whether the
+    limit counts Tours, Days or extractions. The gate belongs on the `source` insert policy rather
+    than in a Server Function or in React: it stops a call before any tokens are spent, it is
+    testable in `rls.sql`, and ADR 0002 already puts this kind of answer in a policy.
+  - `cost_micros` and `rate_version` on `model_call` — blocked on whether usage is billed at all.
+    Two columns and a migration; the rates in the M2-11 migration header are what history would be
+    reconstructed from until then.
+  - Period accounting — blocked on the per-Tour versus per-month choice, which is the pricing
+    decision and not a schema one. Touring is seasonal, so a subscription that pauses in November
+    and resumes in March is the normal case rather than churn, and per-active-Tour handles that
+    natively where per-month does not.
+  - A billing webhook writing `subscription` with the secret key — blocked on the provider, which
+    goes through the Vercel marketplace when there is something to install. Not chosen now.
+  - Plan-state UI, grace behaviour, pause — product decisions, not schema.
+  - **ADR 0007**, entitlement enforced on the write path — blocked on all of the above. It extends
+    ADR 0002's shape rather than contradicting it and should say so.
+    **Do not stub any of it.** Specifically, no `org_may_ingest()` that returns true and no `plan`
+    column defaulting to `'free'` "to wire it up early". A gate that always passes, with an `rls.sql`
+    assertion confirming it passes, is a claim the code does not honour — it reads as gated to the
+    next person and to a review, which is the born-false comment bug with a function signature on it.
+    Nothing there and this entry saying so is the better state.
 
 - **Accommodation and Travel by hand** — an editor for a booking and a travel leg. **Decided: a
   tour manager may type a hotel in.** Chat-first is not chat-only for these two records. Still

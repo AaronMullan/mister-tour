@@ -492,6 +492,92 @@ export type Database = {
           },
         ]
       }
+      model_call: {
+        Row: {
+          cache_read_tokens: number | null
+          cache_write_tokens: number | null
+          changeset_id: string | null
+          created_at: string
+          id: string
+          input_tokens: number | null
+          latency_ms: number | null
+          model: string
+          organization_id: string
+          output_tokens: number | null
+          purpose: Database["public"]["Enums"]["model_call_purpose"]
+          reasoning_tokens: number | null
+          source_id: string | null
+          status: Database["public"]["Enums"]["model_call_status"]
+          total_tokens: number | null
+          tour_id: string | null
+        }
+        Insert: {
+          cache_read_tokens?: number | null
+          cache_write_tokens?: number | null
+          changeset_id?: string | null
+          created_at?: string
+          id?: string
+          input_tokens?: number | null
+          latency_ms?: number | null
+          model: string
+          organization_id: string
+          output_tokens?: number | null
+          purpose: Database["public"]["Enums"]["model_call_purpose"]
+          reasoning_tokens?: number | null
+          source_id?: string | null
+          status: Database["public"]["Enums"]["model_call_status"]
+          total_tokens?: number | null
+          tour_id?: string | null
+        }
+        Update: {
+          cache_read_tokens?: number | null
+          cache_write_tokens?: number | null
+          changeset_id?: string | null
+          created_at?: string
+          id?: string
+          input_tokens?: number | null
+          latency_ms?: number | null
+          model?: string
+          organization_id?: string
+          output_tokens?: number | null
+          purpose?: Database["public"]["Enums"]["model_call_purpose"]
+          reasoning_tokens?: number | null
+          source_id?: string | null
+          status?: Database["public"]["Enums"]["model_call_status"]
+          total_tokens?: number | null
+          tour_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "model_call_changeset_id_fkey"
+            columns: ["changeset_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "changeset"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "model_call_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "model_call_source_id_fkey"
+            columns: ["source_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "source"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "model_call_tour_id_fkey"
+            columns: ["tour_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "tour"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
       organization: {
         Row: {
           created_at: string
@@ -1110,6 +1196,8 @@ export type Database = {
         | "venue_person"
       day_type: "show" | "travel" | "off" | "press" | "rehearsal"
       event_kind: "set" | "van_call"
+      model_call_purpose: "extraction"
+      model_call_status: "ok" | "schema_violation" | "truncated" | "error"
       source_kind: "text" | "image" | "pdf"
       tour_access: "admin" | "member"
       travel_mode: "flight" | "drive" | "bus" | "train" | "ferry" | "other"
@@ -1256,6 +1344,8 @@ export const Constants = {
       ],
       day_type: ["show", "travel", "off", "press", "rehearsal"],
       event_kind: ["set", "van_call"],
+      model_call_purpose: ["extraction"],
+      model_call_status: ["ok", "schema_violation", "truncated", "error"],
       source_kind: ["text", "image", "pdf"],
       tour_access: ["admin", "member"],
       travel_mode: ["flight", "drive", "bus", "train", "ferry", "other"],

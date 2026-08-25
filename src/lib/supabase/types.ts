@@ -56,6 +56,19 @@ export type ChangesetOperation = Enums<"changeset_operation">;
 export const CHANGESET_OPERATIONS = Constants.public.Enums.changeset_operation;
 
 /**
+ * What a model was asked to do, and how the request ended (M2-11).
+ *
+ * The four statuses are one per branch `extractChangeset` can actually reach, so they read against
+ * that function rather than as generic outcomes — `truncated` is the AI SDK's
+ * `NoOutputGeneratedError` and `schema_violation` is `NoObjectGeneratedError`, which are different
+ * classes with different cost profiles.
+ */
+export type ModelCallPurpose = Enums<"model_call_purpose">;
+export const MODEL_CALL_PURPOSES = Constants.public.Enums.model_call_purpose;
+export type ModelCallStatus = Enums<"model_call_status">;
+export const MODEL_CALL_STATUSES = Constants.public.Enums.model_call_status;
+
+/**
  * The tables extraction may write (M2-01, docs/adr/0003).
  *
  * The two assertions below are the whole point of this block. `changeset_target` and the seven
@@ -69,16 +82,24 @@ export type ChangesetTarget = Enums<"changeset_target">;
 export const CHANGESET_TARGETS = Constants.public.Enums.changeset_target;
 
 /**
- * Every table in `public` whose row carries a `source_id`, read off the generated types — minus
- * `changeset`, whose `source_id` is not provenance at all. It names the Source the Changeset was
- * proposed *from*; the seven below name the Source a record was extracted *out of*. Same column
- * name, different fact, and conflating them is what this exclusion exists to prevent.
+ * Every table in `public` whose row carries a `source_id`, read off the generated types — minus the
+ * two whose `source_id` is not provenance at all. `changeset.source_id` names the Source a proposal
+ * was made *from* and `model_call.source_id` names the Source a request to a model provider was
+ * *about*; the seven below name the Source a record was extracted *out of*. Same column name, three
+ * different facts, and conflating them is what this exclusion exists to prevent.
+ *
+ * The exclusion list is the cost of the assertion and worth stating as such: a table added later
+ * with a `source_id` that means something else again fails the typecheck until it is named here,
+ * which is the failure this is for — it is a prompt to decide, not a rule to satisfy. M2-11 was
+ * exactly that. `model_call` was added, `npm run typecheck` failed on
+ * `_EveryProvenanceIsATarget` with no human having thought about it, and the answer was that a
+ * meter is not a record extracted out of an email.
  */
 type PublicTables = Database["public"]["Tables"];
 type TableWithSourceId = {
   [K in keyof PublicTables & string]: "source_id" extends keyof PublicTables[K]["Row"] ? K : never;
 }[keyof PublicTables & string];
-type ProvenanceTable = Exclude<TableWithSourceId, "changeset">;
+type ProvenanceTable = Exclude<TableWithSourceId, "changeset" | "model_call">;
 
 /**
  * Both directions, because each catches a different mistake: the first fails when a target has no
@@ -121,6 +142,7 @@ export type TourPerson = Tables<"tour_person">;
 export type Source = Tables<"source">;
 export type Changeset = Tables<"changeset">;
 export type ChangesetItem = Tables<"changeset_item">;
+export type ModelCall = Tables<"model_call">;
 
 export type Event = Omit<Tables<"event">, "day_offset"> & {
   day_offset: DayOffset;

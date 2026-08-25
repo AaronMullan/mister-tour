@@ -1,9 +1,10 @@
+import type { LanguageModelUsage } from "ai";
 import { NoObjectGeneratedError, NoOutputGeneratedError, Output, generateText } from "ai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import type { Database } from "@/lib/supabase/database.types";
-import type { ChangesetTarget } from "@/lib/supabase/types";
+import type { ChangesetTarget, ModelCallStatus } from "@/lib/supabase/types";
 import type { GroundingIndex } from "@/lib/tour/grounding";
 import { groundingContext, groundingRows } from "@/lib/tour/grounding";
 
@@ -739,7 +740,12 @@ export async function extractChangeset(
   const context = groundingContext(rows, now);
 
   let proposals: Proposals;
-  let usage: { inputTokens?: number; outputTokens?: number; totalTokens?: number };
+  let usage: LanguageModelUsage | undefined;
+
+  // Around the gateway request and nothing else, so this stays comparable between a call that
+  // answered in four seconds and one that did after a retry. It is not around `groundingRows`,
+  // which is four Postgres queries and somebody else's problem.
+  const startedAt = Date.now();
 
   try {
     const result = await generateText({
@@ -771,16 +777,40 @@ export async function extractChangeset(
      * version read it outside this block and would have handed the caller a bare SDK error with
      * none of the context these messages exist to give.
      */
-    proposals = result.output;
+    /*
+     * `usage` before `output`, and the order is load-bearing rather than tidy. `output` is the
+     * getter described above and it throws; `NoOutputGeneratedError` declares only `message` and
+     * `cause` — read out of `node_modules/ai/dist/index.d.ts` at ai@7.0.78, where
+     * `NoObjectGeneratedError` two declarations above it carries `usage`, `text`, `response` and
+     * `finishReason` and this one carries none of them. Reading usage first is the whole difference
+     * between a truncated call costing 16,000 output tokens in the meter and costing nothing.
+     */
     usage = result.usage;
+    proposals = result.output;
   } catch (thrown) {
-    if (NoObjectGeneratedError.isInstance(thrown)) {
+    const schemaViolation = NoObjectGeneratedError.isInstance(thrown);
+    const truncated = NoOutputGeneratedError.isInstance(thrown);
+
+    /*
+     * A failed call is a paid call, and these are the rows most worth having (M2-11): a proposal
+     * that ran past `maxOutputTokens` was billed for every one of them and produced no Changeset to
+     * hang the figure off. `NoObjectGeneratedError` carries its own usage and it is preferred over
+     * the local, which is undefined on that path because the promise itself rejected.
+     */
+    await recordModelCall(supabase, source, {
+      status: schemaViolation ? "schema_violation" : truncated ? "truncated" : "error",
+      usage: schemaViolation ? (thrown.usage ?? usage) : usage,
+      latencyMs: Date.now() - startedAt,
+      changesetId: null,
+    });
+
+    if (schemaViolation) {
       throw new Error(`[extract] model returned nothing matching the schema: ${thrown.cause}`, {
         cause: thrown,
       });
     }
 
-    if (NoOutputGeneratedError.isInstance(thrown)) {
+    if (truncated) {
       throw new Error(
         "[extract] model stopped before it finished answering — most likely the proposal ran " +
           `past maxOutputTokens (${16000})`,
@@ -791,9 +821,95 @@ export async function extractChangeset(
     throw thrown;
   }
 
-  // Deliberately outside the block above: a failure writing the rows is an outage and must not be
-  // reported as the model having answered badly.
-  return writeChangeset(supabase, source, context.counts, usage, proposals, context);
+  const latencyMs = Date.now() - startedAt;
+  let changesetId: string | null = null;
+
+  try {
+    // Deliberately outside the block above: a failure writing the rows is an outage and must not be
+    // reported as the model having answered badly.
+    const extraction = await writeChangeset(
+      supabase,
+      source,
+      context.counts,
+      usage,
+      proposals,
+      context,
+    );
+
+    changesetId = extraction.changesetId;
+    return extraction;
+  } finally {
+    /*
+     * `finally` rather than a call on each path, because `status` is the same either way: the model
+     * answered, and whether the Changeset was written is exactly the difference between a
+     * `changeset_id` and a null one. The migration's `model_call_changeset_only_when_ok` allows
+     * that pairing and refuses the reverse.
+     *
+     * Safe to await here only because `recordModelCall` cannot throw — a rejection raised in a
+     * `finally` replaces the error the caller was about to be given, which would turn a failed
+     * Changeset write into a report about the meter.
+     */
+    await recordModelCall(supabase, source, {
+      status: "ok",
+      usage,
+      latencyMs,
+      changesetId,
+    });
+  }
+}
+
+/**
+ * Write what the call cost, and never fail because of it (M2-11).
+ *
+ * Best-effort by construction. Everything else in this file throws rather than degrading, and this
+ * is the one place where that would be the wrong trade: the meter is bookkeeping, the Changeset is
+ * the work, and losing a row here must not lose an extraction a human is waiting on. A missing row
+ * is visible in the log and in the gap between Changesets and calls.
+ *
+ * Written by the caller's own session client, so RLS decides — `model_call_insert_tour_admin`
+ * requires the writer to administer the Tour, which the same caller had to for `groundingRows` to
+ * have returned anything at all. The consequence, spelled out in the migration and not repeated
+ * here: this row is forgeable by the admin it bills, which is safe only while nothing reads the
+ * table to make a decision.
+ */
+async function recordModelCall(
+  supabase: SupabaseClient<Database>,
+  source: SourceRow,
+  {
+    status,
+    usage,
+    latencyMs,
+    changesetId,
+  }: {
+    status: ModelCallStatus;
+    usage: LanguageModelUsage | undefined;
+    latencyMs: number;
+    changesetId: string | null;
+  },
+): Promise<void> {
+  // `?? null` on every one, and not `?? 0`. Each field of `LanguageModelUsage` is
+  // `number | undefined` because what a provider reports is the provider's business, and a zero
+  // written where the gateway said nothing is a figure somebody would later have to explain.
+  const { error } = await supabase.from("model_call").insert({
+    organization_id: source.organization_id,
+    tour_id: source.tour_id,
+    source_id: source.id,
+    changeset_id: changesetId,
+    purpose: "extraction",
+    status,
+    model: EXTRACTION_MODEL,
+    input_tokens: usage?.inputTokens ?? null,
+    cache_read_tokens: usage?.inputTokenDetails?.cacheReadTokens ?? null,
+    cache_write_tokens: usage?.inputTokenDetails?.cacheWriteTokens ?? null,
+    output_tokens: usage?.outputTokens ?? null,
+    reasoning_tokens: usage?.outputTokenDetails?.reasoningTokens ?? null,
+    total_tokens: usage?.totalTokens ?? null,
+    latency_ms: latencyMs,
+  });
+
+  if (error) {
+    console.error("[extract] could not record the model call", error.code, error.message);
+  }
 }
 
 /** Write the Changeset and its items, and say what did not make it. */
@@ -801,7 +917,7 @@ async function writeChangeset(
   supabase: SupabaseClient<Database>,
   source: SourceRow,
   shown: Record<ChangesetTarget, number>,
-  usage: { inputTokens?: number; outputTokens?: number; totalTokens?: number },
+  usage: LanguageModelUsage | undefined,
   proposals: Proposals,
   context: { index: GroundingIndex },
 ): Promise<Extraction> {
@@ -869,9 +985,9 @@ async function writeChangeset(
     rejected,
     shown,
     usage: {
-      inputTokens: usage.inputTokens,
-      outputTokens: usage.outputTokens,
-      totalTokens: usage.totalTokens,
+      inputTokens: usage?.inputTokens,
+      outputTokens: usage?.outputTokens,
+      totalTokens: usage?.totalTokens,
     },
     model: EXTRACTION_MODEL,
   };

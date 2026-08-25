@@ -76,3 +76,9 @@ _Avoid_: Attachment, upload, input, document
 The set of creations and edits proposed from one Source, reviewed item by item before anything
 is written.
 _Avoid_: Draft, suggestion, extraction, proposal
+
+**Model call**:
+One request to a model provider, and the row recording what it cost in tokens. A meter, not a
+bill: it holds no money and nothing reads it to decide anything. Kept whether or not the request
+succeeded, because a failed call is billed too.
+_Avoid_: Usage, invoice line, the meter, LLM request
