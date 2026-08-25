@@ -20,19 +20,21 @@ import {
 } from "@/lib/tour/changeset-review";
 
 import { ArrowRightIcon, MailIcon, WarningIcon } from "../../icons";
-import { ItemDecision, RejectRemaining } from "./decision";
+import { ApplyChangeset, ItemDecision, RejectRemaining } from "./decision";
 import { PastedAt } from "./pasted-at";
 
 /**
  * The Changeset review screen (M2-05) — `design/Changeset.dc.html`, and the screen ADR 0003 is
  * about. Everything upstream of it proposes; this is the only place a human decides.
  *
- * **Nothing on this route writes to the tour**, and that is the shape of the whole task rather than
- * a limitation of it. A decision moves `changeset_item.status`; writing the approved items is M2-06
- * and `changeset_item_applied_only_when_approved` is the database holding the order of those two.
- * So the artboard's `WRITE 3 CHANGES` button is deliberately not drawn — M1c-03 turned down two
- * dead tabs and M1c-07 turned down ADD DAY on the same grounds, that an affordance which does
- * nothing is worse than an absent one. The footer says what is true instead.
+ * **Two writes, and they are different acts.** A decision moves `changeset_item.status` and touches
+ * nothing else. WRITE N CHANGES calls `public.apply_changeset`, which writes every approved item
+ * across up to eight tables in one transaction and closes the Changeset (M2-06);
+ * `changeset_item_applied_only_when_approved` is the database holding the order of the two. M2-05
+ * shipped this screen with the button as a sentence rather than a control, on the grounds that an
+ * affordance which does nothing is worse than an absent one — the same call M1c-03 made on two dead
+ * tabs and M1c-07 on ADD DAY. The button is drawn now, and only in the state where pressing it
+ * writes something.
  *
  * **Read entirely through RLS, like every other screen** (docs/adr/0002). There is no tour filter
  * written here: `changeset_select_admin` resolves the Changeset to its Source to its Tour and
@@ -136,10 +138,17 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
           )}
         </header>
 
+        {/*
+          The sentence here used to name the failure that made this state reachable: extraction
+          wrote the Changeset, could not write its items, and marked the empty one discarded. M2-06
+          moved both writes into `public.create_changeset` and one transaction, so nothing in the
+          app produces a discarded Changeset any more — this says what the state means rather than
+          how a row got into it.
+        */}
         {changeset.status === "discarded" && (
           <p className="text-unresolved border-rule-soft text-14 border-b px-6 py-4 text-pretty">
-            This changeset was discarded — extraction wrote it and then could not write its items,
-            so it is kept as a record and never applied. The Source can be extracted again.
+            This changeset was discarded and will never be applied. It is kept as a record of what
+            was proposed; the source can be extracted again.
           </p>
         )}
 
@@ -156,6 +165,7 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
                   changesetId={changeset.id}
                   item={item}
                   description={describeItem(item, targets, itemsBySortOrder)}
+                  decidable={changeset.status === "proposed"}
                 />
               </li>
             ))}
@@ -172,16 +182,42 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
           </p>
           <div className="flex-1" />
           {/*
-            Where the artboard's `WRITE 3 CHANGES` is. Left as a sentence rather than a button
-            because pressing it could do nothing: applying is M2-06, and there is no code anywhere
-            in this repo that writes an approved item to its table. Saying so is the honest state of
-            the screen; a disabled orange button would be the artboard's promise with none of it
-            kept.
+            The artboard's `WRITE 3 CHANGES`, which M2-05 left as a sentence because nothing in the
+            repo could write an approved item. `public.apply_changeset` is what changed that, and
+            `ApplyChangeset` draws the button only in the state where pressing it writes something —
+            the other states get the sentence that says what is in the way.
+
+            Orange, which is one of that colour's three uses in this system: set time, van call,
+            primary action (M1b). This is the primary action of the whole pipeline.
           */}
-          <p className="text-dim text-13 max-w-150 text-pretty">
-            Approving records the decision and changes nothing on the tour. Writing the approved
-            items is not built yet.
-          </p>
+          {changeset.status === "proposed" ? (
+            /*
+              Keyed on the counts so a refusal does not outlive the thing it was about. The apply
+              button holds its own `useActionState`, which survives the re-render a decision causes
+              — so "item 5 depends on item 4, which was rejected" stayed under the button after the
+              reader had gone back and approved item 4, describing a queue that no longer existed.
+              A changed count is exactly the event that makes a previous refusal stale, and
+              remounting is what clears it. Found by driving the screen, not by reading it.
+            */
+            <ApplyChangeset
+              key={`${counts.approved}-${counts.undecided}`}
+              changesetId={changeset.id}
+              approved={counts.approved}
+              undecided={counts.undecided}
+            />
+          ) : changeset.status === "applied" ? (
+            /*
+              This said "each one keeps a reference back to the source it came from" until PR #49's
+              review, which is true of a create and false of an edit: `apply_changeset` deliberately
+              does not touch `source_id` on an update, and this PR's own assertion in
+              `constraints.sql` proves it. A changeset of pure edits drew that sentence with none of
+              its items carrying a source reference.
+            */
+            <p className="text-green text-13 max-w-150 text-pretty">
+              Written to the tour. Every approved item above is a record now; the ones that created
+              something keep a reference back to the source it came from.
+            </p>
+          ) : null}
         </footer>
       </main>
     </div>
@@ -257,7 +293,7 @@ function SourcePane({ source }: { source: ReviewSource | null }) {
             <MailIcon size={15} />
           </span>
           <p className="text-dim text-13 text-pretty">
-            Every change written from here keeps a reference back to this source.
+            Every record created from here keeps a reference back to this source.
           </p>
         </div>
       </div>
@@ -277,13 +313,13 @@ function ItemCard({
   changesetId,
   item,
   description,
+  decidable,
 }: {
   changesetId: string;
   item: ReviewItem;
   description: ItemDescription;
+  decidable: boolean;
 }) {
-  const decided = item.status !== "proposed";
-
   return (
     <article
       className={cn(
@@ -302,7 +338,12 @@ function ItemCard({
           <span className="font-semibold">{description.headline}</span>
         </h3>
         <div className="flex-1" />
-        <ItemDecision changesetId={changesetId} itemId={item.id} status={item.status} />
+        <ItemDecision
+          changesetId={changesetId}
+          itemId={item.id}
+          status={item.status}
+          decidable={decidable}
+        />
       </div>
 
       <div className="flex flex-col gap-2.5 px-4 py-3">
@@ -368,9 +409,22 @@ function ItemCard({
         ))}
       </div>
 
-      {decided && item.applied_at === null && item.status === "approved" && (
-        <p className="border-rule-soft text-dim text-13 border-t px-4 py-2.5">
-          Approved, not written — nothing has changed on the tour.
+      {/*
+        The two ends of ADR 0003's central sentence, on the card where it applies. An approved item
+        that has not been written yet says so, because approving is a note about a proposal; once
+        `apply_changeset` has run, `applied_at` is set and the same strip says the record exists.
+        `changeset_item_applied_only_when_approved` is the pair of them as a constraint.
+      */}
+      {item.status === "approved" && (
+        <p
+          className={cn(
+            "border-rule-soft text-13 border-t px-4 py-2.5",
+            item.applied_at === null ? "text-dim" : "text-green",
+          )}
+        >
+          {item.applied_at === null
+            ? "Approved, not written — nothing has changed on the tour."
+            : "Written to the tour."}
         </p>
       )}
     </article>

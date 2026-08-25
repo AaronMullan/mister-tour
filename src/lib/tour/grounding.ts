@@ -78,9 +78,9 @@ import { inScheduleOrder } from "@/lib/tour/day-sheet";
  * this file's; it is recorded against M2-05, which is where a duplicate Person becomes a visible
  * choice rather than a silent one.
  *
- * **What is deliberately not here.** `id`, `organization_id`, `source_id`, `created_at`,
- * `updated_at` and `auth_user_id` — the six columns `changeset_item_proposes_no_reserved_columns`
- * refuses in a proposal (M2-01). A model shown a column it is forbidden to write will eventually
+ * **What is deliberately not here.** `id`, `organization_id`, `source_id`, `tour_id`,
+ * `created_at`, `updated_at` and `auth_user_id` — the seven columns
+ * `changeset_item_proposes_no_reserved_columns` refuses in a proposal (M2-01, widened by M2-06). A model shown a column it is forbidden to write will eventually
  * write it, and provenance is M2-06's to record rather than the model's to copy. `person.phone`
  * and `person.notes` are out too, and that is a judgement rather than a constraint: a phone number
  * is almost never what disambiguates two people, an email is (it is the string that arrives in the
@@ -323,8 +323,10 @@ function dropped(result: { data: unknown[] | null; count: number | null }): numb
  *
  * `changeset_item.target_id` has no foreign key, deliberately: `target` decides the table, so no
  * one constraint can point at eight of them (M2-01). The consequence is that a uuid the model got
- * *nearly* right is accepted by the database and applies as "0 rows" at M2-06 — a silent no-op
- * arriving weeks later, on the record that mattered. A handle cannot fail that way. It either
+ * *nearly* right is accepted by the database and matches no row when M2-06 applies it, weeks
+ * later, on the record that mattered — `apply_changeset` refuses rather than skipping, so it is a
+ * failed apply and not a silent no-op, but the reader is still holding an approval that did
+ * nothing and an email nobody can now match to it. A handle cannot fail that way. It either
  * names something in this index or it does not, and `resolve` says which at parse time, before a
  * `changeset_item` row is written at all.
  *

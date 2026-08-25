@@ -257,6 +257,25 @@ sentences get skimmed along with the rest.
 - A function EXECUTE denial raised under `set local role` **segfaults** the Postgres image the local
   stack and CI both run, reproducibly. Assert grants with `has_function_privilege` instead. It does
   not happen through PostgREST, where an ungranted RPC is an ordinary 401.
+- **`insert … returning` is refused on `person`, and the error names the policy that allowed it.**
+  `RETURNING` is a read of the row just written, so the table's SELECT policies have to admit it —
+  and `person_select_colleague` admits a Person to the reader's own row or to somebody they share a
+  Tour with, which a Person created a moment ago is neither. Measured as the seeded Tour admin:
+  `insert into public.person (full_name, organization_id) values (…)` succeeds and the identical
+  statement with `returning id` fails with `new row violates row-level security policy for table
+"person"` — the message for the WITH CHECK that in fact passed, which is why this reads for an hour
+  as a broken `is_org_admin`. `public.apply_changeset` generates the `id` before inserting and
+  counts rows with `get diagnostics` instead (M2-06). Anything else that creates a Person — M2-02's
+  screen, a contacts import — needs the same shape.
+- **A `security invoker` function cannot reach `private`, where a stored policy expression can.**
+  `revoke usage on schema private from public` (M1a-01) is re-checked when a function _body_ runs
+  and is not re-checked when a policy Postgres stored earlier runs — which is the whole reason the
+  helpers work at all. Measured: an invoker function calling `private.can_admin_changeset` as
+  `authenticated` fails with `42501 permission denied for schema private`, while `auth.uid()` from
+  the same body is fine. So an invoker function authorizes by _reading under RLS and finding no
+  row_, never by calling a helper. `public.apply_changeset` and `public.create_changeset` are the
+  two functions built that way and the comment at the top of their migration says why they are not
+  `security definer` like every other function in `public`.
 - **A file convention added while `next dev` is running may not be picked up, and the symptom is a
   blank page rather than an error.** Turbopack served a bare `<html id="__next_error__">` for a
   `notFound()` with the new `not-found.tsx` sitting right there on disk — the copy was in the HTML

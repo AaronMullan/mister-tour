@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import type { ChangesetItemStatus } from "@/lib/supabase/types";
 
 import { CheckIcon } from "../../icons";
-import { decideItem, rejectRemaining } from "./actions";
+import { applyChangeset, decideItem, rejectRemaining } from "./actions";
 import { IDLE, type WriteState } from "./write-state";
 
 /**
@@ -35,16 +35,20 @@ const BUTTON = {
     "font-label bg-green text-ground text-13 tracking-16 flex h-8 items-center justify-center gap-1.5 px-4 font-bold uppercase",
   rejected:
     "font-label border-rule text-faint text-13 tracking-16 flex h-8 items-center justify-center border px-4 uppercase",
+  write:
+    "font-label bg-orange text-ground text-15 tracking-20 h-touch flex cursor-pointer items-center justify-center px-6.5 font-bold uppercase",
 } as const;
 
 export function ItemDecision({
   changesetId,
   itemId,
   status,
+  decidable,
 }: {
   changesetId: string;
   itemId: string;
   status: ChangesetItemStatus;
+  decidable: boolean;
 }) {
   const [state, formAction, pending] = useActionState(decideItem, IDLE);
 
@@ -53,6 +57,12 @@ export function ItemDecision({
    * standing decision is drawn as a `<span>` and not as a disabled button: pressing it would post
    * the value the row already holds, and the only thing that would achieve is asking RLS a
    * question whose answer this page already has.
+   *
+   * **`decidable` is false once the Changeset stops being `proposed`** — applied or discarded,
+   * and both for the same reason: the queue is closed and the decisions are history.
+   * `changeset_item_applied_only_when_approved` refuses an applied item moved back to `proposed`,
+   * so UNDO on one would be a button whose only outcome is an error — the same call M1c-07 made on ADD DAY and M2-05 made on WRITE N CHANGES, from the
+   * other end of this task.
    */
   return (
     <div className="flex flex-col items-end gap-1.5">
@@ -66,7 +76,7 @@ export function ItemDecision({
 
         {status === "rejected" && <span className={BUTTON.rejected}>Rejected</span>}
 
-        {status === "proposed" ? (
+        {!decidable ? null : status === "proposed" ? (
           <>
             <Decide
               action={formAction}
@@ -197,5 +207,70 @@ function Failure({ state }: { state: WriteState }) {
     >
       {state.message}
     </p>
+  );
+}
+
+/**
+ * WRITE N CHANGES — the artboard's footer button (M2-06).
+ *
+ * **Drawn only when pressing it would write something**, which is three conditions and not one.
+ * The Changeset has to still be `proposed`; nothing may be undecided, because
+ * `public.apply_changeset` writes every approved item and closes the Changeset, so an undecided
+ * item left behind would be a proposal nobody can ever reach again; and at least one item has to be
+ * approved, because a Changeset that was read and turned down entirely is not an apply. Each of
+ * those is a refusal in the function as well — this is the screen agreeing with it rather than the
+ * screen deciding it, and a stale tab still gets the sentence from the database.
+ *
+ * The three sentences below are what stands where the button is not. M2-05 left the footer saying
+ * applying was not built; the same reasoning says what *is* missing now, since a reader who has
+ * approved three of nine and sees no button needs to know it is the other six stopping them.
+ *
+ * **The count is of approved items and not of `WRITE 3 CHANGES` in the artboard's sense**, which is
+ * the same number by the time the button is drawn: nothing is undecided, so approved plus rejected
+ * is the whole queue.
+ */
+export function ApplyChangeset({
+  changesetId,
+  approved,
+  undecided,
+}: {
+  changesetId: string;
+  approved: number;
+  undecided: number;
+}) {
+  const [state, formAction, pending] = useActionState(applyChangeset, IDLE);
+
+  if (undecided > 0) {
+    return (
+      <p className="text-dim text-13 max-w-150 text-pretty">
+        {undecided === 1 ? "One item is" : `${undecided} items are`} still undecided. Writing takes
+        every approved item at once and closes this changeset, so the rest have to be decided first.
+      </p>
+    );
+  }
+
+  if (approved === 0) {
+    return (
+      <p className="text-dim text-13 max-w-150 text-pretty">
+        Nothing here was approved, so there is nothing to write.
+      </p>
+    );
+  }
+
+  return (
+    <div className="flex flex-col items-end gap-2">
+      <form action={formAction}>
+        <input type="hidden" name="changeset_id" value={changesetId} />
+        <button
+          type="submit"
+          disabled={pending}
+          className={cn(BUTTON.write, pending && "opacity-60")}
+        >
+          {pending ? "Writing…" : `Write ${approved === 1 ? "1 change" : `${approved} changes`}`}
+        </button>
+      </form>
+
+      <Failure state={state} />
+    </div>
   );
 }

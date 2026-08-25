@@ -2663,21 +2663,187 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       every `TARGET_READ` embed avoids the `source`/`person` ambiguous pair, `wallTimeLabel` is safe
       on the non-time columns in `MONO_COLUMNS`, and `rls.sql` really does assert admin = 1 against
       crew, stranger, outsider and all three Share Link populations = 0 on `changeset`.
-- [ ] **M2-06** Apply approved items transactionally, writing provenance.
-      **Inherited from M2-05: the entity-resolution conversion, if it is ever wanted.** ADR 0003
-      describes a visible choice between linking and creating; M2-05 shows which of the two an item
-      is and offers no control to change it, because nothing upstream emits an ambiguous item and the
-      picker has no artboard. If it is built, three things are already known. It is an operation
-      change, not a field edit — `changeset_item_target_id_matches_operation` makes create/update and
-      `target_id` one fact. `CREATE_ONLY_COLUMNS` has to be applied on the way through, or converting
-      a `person` create to an update carries `email` and redirects that Person's next invite. And an
-      item left unchosen has to block approval, which is a state `changeset_item_status` does not
-      have — the artboard's "pick one before this can be approved" is a fourth status or a client-side
-      rule, and it is worth deciding which before drawing it.
-      **Also inherited: nothing refuses to move an item that has already been applied.** It cannot
-      happen until this task exists. When it does, the database is where it belongs — an applied item
-      moved back to `proposed` violates `changeset_item_applied_only_when_approved`, which fires for
-      every writer rather than for one form.
+- [x] **M2-06** Apply approved items transactionally, writing provenance.
+      `20260825120000_apply_changeset.sql` — two functions, and `WRITE N CHANGES` on the review
+      screen at last.
+      **Both are `security invoker`, and that is the decision in this task.** Every other function
+      this repo puts in `public` is `security definer` because each carries a rule no policy
+      expresses — who may mint a Share Link, who may claim an invite. `apply_changeset` carries
+      none: it writes eight tables whose write rules M1a-02 and M1a-03 already settled per table, so
+      a definer function would bypass all sixteen policies and have to re-derive them, which is what
+      ADR 0002 exists to stop. Note the asymmetry it would have had to re-derive, because it is not
+      guessable: reviewing a Changeset is TOUR admin and writing a Venue, an Accommodation, a Person
+      or a Venue contact is ORGANIZATION admin. Those coincide today only because `is_org_admin` is
+      "administers at least one Tour in this organization" — a coincidence, hard-coded, is a
+      security check derived from a helper two migrations away.
+      **What invoker costs, both measured rather than reasoned about.** `private` is unreachable
+      from a function _body_ even though a stored policy expression reaches it fine, so
+      authorization here is not a helper call but the fact that the first `select` returns no row to
+      a caller `changeset_select_admin` does not admit. And an `UPDATE` no policy admits matches
+      zero rows and reports success, so every write counts its rows and raises. Both are in
+      AGENTS.md now.
+      **`insert … returning` is refused on `person` and the error names the wrong policy** — the
+      hour this task lost. `RETURNING` is a read, `person_select_colleague` does not admit a Person
+      created a second ago, and the failure arrives as `new row violates row-level security policy`,
+      which is the WITH CHECK's message and the WITH CHECK passed. So a create generates its own
+      `id` before inserting and an update takes `target_id`; nothing here uses `RETURNING` and both
+      count rows instead. In AGENTS.md, because M2-02's Person screen walks into it next.
+      **Which columns an item may write is a rule, not a list** — every column of the target table
+      out of `pg_attribute`, minus the seven the CHECK refuses. Not a per-target allow-list restated
+      from `COLUMNS` in `extract.ts`, which would make a newly proposable column silently
+      unwritable. `pg_attribute` and not `information_schema.columns`, which shows only the columns
+      the calling role holds a privilege on and would turn a missing grant into "no such column".
+      **`item/<n>` is recognised by the column's type**, not by a copy of `REFERENCE_COLUMNS`: a
+      uuid column cannot legitimately hold the string `item/4`, and a text column that does is
+      somebody's notes. It resolves against what the named item actually wrote, so a reference to a
+      rejected item raises rather than writing a dangling one.
+      **Two columns joined the reserved list.** `tour_id`, handed here by M2-04, which had closed it
+      in the Zod schema only — fine while `extract.ts` was the sole writer of `changeset_item`, and
+      not fine once `apply_changeset` turns `proposed` into a write and `authenticated` holds an
+      insert grant on the table. And `person.email` on an update, which is `CREATE_ONLY_COLUMNS`
+      stated where every writer meets it. The two are deliberately said twice, in different
+      registers: `extract.ts` refuses at resolution time with a sentence a human reads beside the
+      email, the CHECK refuses at insert time and says nothing useful. Neither derives from the
+      other, so each names the other.
+      **Every item has to be decided before anything is written, and that is a product decision.**
+      Writing the approved half and closing the Changeset would leave the undecided items
+      unreachable forever — `status` is no longer `proposed`, so a later apply refuses and nothing
+      else writes an item. A reader who approved three of nine would have silently lost six
+      proposals they had not read. Leaving the Changeset open after a partial write is the other
+      option and makes `applied` mean "some of this". So the queue must be finished first, which is
+      what REJECT ALL was already for.
+      **A deleted target is a refusal, not a skip.** M2-01 predicted the case in as many words —
+      `target_id` has no foreign key, so the row can go away between proposal and apply. The whole
+      transaction goes back and the message names the item to reject. Silently closing a Changeset
+      with an approved item that never landed is the one outcome nobody would go looking for.
+      **`source_id` is written on a create and left alone on an update**, which is the judgement
+      here most worth arguing with. M2-01 gives null a meaning — "a human put this here" — and
+      overwriting it on a one-field edit destroys that for the other nine fields of the row;
+      `on delete set null` makes it worse, since deleting the newer Source would clear provenance
+      the older one still justified. The exact record of an edit is `changeset_item.applied_id`,
+      which M2-01 calls the other half of provenance and which is not lossy.
+      **`create_changeset` is the fix M2-04 deferred.** Extraction wrote the Changeset and its items
+      as two PostgREST statements and could not do otherwise, so a failure between them left an
+      empty Changeset that won M2-05's live-Changeset query over the good one a retry would write.
+      One transaction now, and the best-effort `discarded` fallback is gone with the statement that
+      needed it — which also made the review screen's discarded banner stale, since it described
+      that failure. Reworded to say what the state means rather than how a row got into it.
+      **Refusals the reader should read are marked by the database.** Each deliberate `raise`
+      carries `hint = 'safe to show the reader'` and the Server Function shows `error.message` only
+      for those. A marker rather than a list of sqlstates because the codes do not discriminate:
+      `23503` is raised by the forward-reference check _and_ by a real foreign key on the write two
+      lines later, and nothing in a `PostgrestError` tells those apart.
+      _Measured_, end to end against a production build on port 3199, on the real probe Changeset
+      from PR #43 — nine items, four targets, one forward reference. Rejected the Person, approved
+      the other eight, pressed WRITE, and the refusal came back naming the dependency with nothing
+      written; undid it, approved all nine, and every item landed: two Events created on the press
+      Day, a Person, a Venue contact whose `person_id` is the Person that item created, three Event
+      edits, a booking and a Day type. Creates carry `source_id`, the edited Day (seeded by hand)
+      still has none, and the Day Sheet for Thu 3 Sep now draws both phoners. `rls.sql` 152 read +
+      150 write, `constraints.sql` 95, `supabase db diff` empty. The apply function's refusals were
+      confirmed by mutation rather than assumed — removing the undecided guard, the
+      forward-reference check, the zero-row raise, and adding `source_id` to the update each fail
+      the suites.
+      _Three things driving the screen found that reading it did not._
+      **The database and the screen numbered the same item differently.** `changeset-review.ts`
+      renders a forward reference as `from item ${sortOrder + 1}`, so the Person stored at
+      `sort_order` 3 has always been "item 4" to a reader; the first refusal quoted storage and said
+      "names item/3". Two sentences on one screen, same number, different cards. Every message in
+      the function counts from 1 now; `applied_sort` in the returned table stays raw, because that
+      is data a caller joins on rather than a sentence somebody reads.
+      **A refusal outlived the thing it was about.** The apply button holds its own
+      `useActionState`, which survives the re-render a decision causes — so "item 5 depends on item
+      4, which was rejected" stayed under the button after the reader had gone back and approved
+      item 4. Keyed on the decision counts now, since a changed count is exactly what makes a
+      previous refusal stale.
+      **And the applied state asserted something false.** The before half of a change is the _live_
+      row, read now — M2-01 refused to snapshot it, rightly, while a proposal is still a proposal.
+      Once applied, the live row IS the proposal, so the card drew `day type  press → press`, a
+      strikethrough claiming to be what the record used to say over a value it says right now.
+      There is no snapshot to fall back on, so an applied item renders the value alone.
+      **Inherited from M2-05 and still not built: the entity-resolution conversion.** ADR 0003
+      describes a visible choice between linking and creating; the screen shows which of the two an
+      item is and offers no control to change it, because nothing upstream emits an ambiguous item
+      and the picker has no artboard. If it is built, three things are known. It is an operation
+      change, not a field edit — `changeset_item_target_id_matches_operation` makes create/update
+      and `target_id` one fact. `CREATE_ONLY_COLUMNS` has to be applied on the way through, or
+      converting a `person` create to an update carries `email` and redirects that Person's next
+      invite — and that half is now a CHECK, so the database refuses it whatever the screen does.
+      And an item left unchosen has to block approval, which is a state `changeset_item_status` does
+      not have: a fourth status or a client-side rule, worth deciding before drawing it.
+      **Also inherited, and now answered by the database.** Nothing refuses to move an item that has
+      already been applied, and nothing needs to: an applied item moved back to `proposed` violates
+      `changeset_item_applied_only_when_approved`. The screen stops drawing UNDO once the Changeset
+      is applied, so only a stale tab reaches it, and `write` maps the CHECK's `23514` to refused
+      rather than failed for that case.
+      _Review triage (PR #49)._ Ten findings, ten acted on, none rejected. Four were code and the
+      rest were sentences this task's own widening had falsified.
+      **The caveat on a missing target told the approver the opposite of what this task decided.**
+      "It may have been removed since this was proposed, in which case applying it would change
+      nothing" — so a reader takes it as harmless, approves it, and `apply_changeset` refuses the
+      whole nine-item queue. This same claim was corrected in `extract.ts`, `grounding.ts` and
+      M2-01's migration comment _in this PR_, and the one copy a human actually reads was missed:
+      `changeset-review.ts` is in the diff, forty lines from the change, so the widening grep cannot
+      reach it by construction. That is the grep's known blind spot — "it filters any file the diff
+      touched at all" — arriving on the file the widening was about.
+      **The undecided guard was not atomic, and the comment beside it said the lock was "the whole
+      concurrency story".** It is the whole story for two applies and not for an apply racing a
+      decision: nothing in `decideItem` touches `changeset`, and READ COMMITTED gives each statement
+      its own snapshot. So A presses WRITE with nothing undecided, B's tab presses UNDO in the gap,
+      and the loop writes the still-approved items and closes the Changeset over one left
+      `proposed` — unreachable forever, which is the exact outcome the guard exists to prevent, and
+      `applyChangeset` reports it saved. The item rows are locked too now. Measured both ways with
+      one session holding the locks for five seconds: through the Changeset lock alone the decision
+      write completed in **2.4ms**; through both it blocked **4.0s**, until the apply committed.
+      **An item proposing `{}` emitted invalid SQL.** `changeset_item_proposed_is_object` allows it
+      and M2-05 renders it as "This proposes no fields" quite happily, so it only breaks at apply,
+      where the column list comes out NULL and `format` writes `set () = (select  from …)` — a bare
+      `42601` with no reader hint. Refused by name in the loop rather than by a CHECK on the column,
+      because `{}` is legal everywhere else and a CHECK would also outlaw the `{}` filler several
+      assertions in `constraints.sql` use as a payload they do not care about.
+      **"Every approved item keeps a reference back to the source" is true of a create and false of
+      an edit** — this task's own decision, contradicted by the sentence it put in the footer, and
+      by the one `SourcePane` shows the reviewer before they decide. Both narrowed to creates.
+      **`applyChangeset` collapsed failed into refused**, so a dropped connection told the reader to
+      reload rather than to try again — the one thing that would have worked. Told apart now the way
+      `write` in the same file tells them apart.
+      **The rest were counts and cross-references the widening broke**: "the six columns" in two
+      files where the CHECK now refuses seven, the three sentences in `extract.ts` explaining why
+      `tour_id` was deliberately _not_ in that CHECK, "seven tables" where `changeset_target` has
+      eight, and a cross-reference the migration made to `CREATE_ONLY_COLUMNS` that
+      `CREATE_ONLY_COLUMNS` did not make back despite the migration claiming "each names the other".
+      **Four refusals were asserted by nothing** and are now asserted: applying over an
+      already-written item, an item proposing nothing, `create_changeset`'s two array guards, and a
+      successful create on a table with no `tour_id` — every successful create in both suites until
+      then was a `day` or an `event`, so the false branch of `if 'tour_id' = any(v_columns)` was
+      never taken end to end.
+      **And writing those assertions found the sharper thing.** The two array guards were asserted
+      the obvious way — catch `invalid_parameter_value`, expect refused — both passed, and then
+      _deleting the guard from the function left them passing_. Postgres refuses a non-array on its
+      own two statements later: `jsonb_array_elements` on an object is the same condition, and a bad
+      `p_refused` meets `changeset_refused_is_array`. So those guards add no refusal at all — inside
+      a function every path rolls the whole thing back — and what they add is a sentence a caller
+      can act on. The assertions read the message now, and fail on both mutations. **This is the
+      "check that copies the code it checks" hazard in a new shape**: not a duplicated
+      implementation this time, but an assertion aimed at an outcome the system produces by two
+      routes, only one of which is the code under test. The test for it is the same — mutate the
+      thing and see whether the assertion notices.
+      **Five mutations, five failures**, after that correction: removing the already-written guard,
+      the empty-proposal guard, or either array guard, and making the `tour_id` test unconditional.
+      **What the review checked and did not find** is worth recording, because it is where the next
+      author would otherwise look. Every attempt to reach a row across a Tour or an organization was
+      refused with zero rows changed, including an admin updating a Day on a Tour in their own
+      organization that they do not administer. The dynamic SQL is closed — identifiers come from
+      `pg_attribute` and are `quote_ident`-ed, values ride as `$1` through `jsonb_populate_record`.
+      Every writable uuid column on all eight targets has a foreign key, so a forward reference
+      pointing at the wrong table's row is refused by the key rather than written. Two concurrent
+      applies serialise correctly. And `update … set (one_col) = (select …)` parses on this
+      Postgres version, which is a plausible-looking break that is not one.
+      **Still open, carried from M2-05: `day.date` is unvalidated and not covered by the review
+      screen's time checking** — "next Tuesday" renders as ordinary text. It needs a third matcher
+      in `renderValue` and a decision about what a calendar date may look like. It is more pointed
+      now than it was: the value reaches `jsonb_populate_record`, which refuses it outright, so an
+      approver reads a plausible sentence and the whole apply fails on it.
 - [ ] **M2-07** Paste text as a Source.
       **One function inserts `source`, and this task is where that stops being free.** Grepping
       `src/` for a write to that table returns nothing today — `extractChangeset` reads one, and the

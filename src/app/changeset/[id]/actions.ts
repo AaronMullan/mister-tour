@@ -9,12 +9,15 @@ import { CHANGESET_ITEM_STATUSES, type ChangesetItemStatus } from "@/lib/supabas
 import type { WriteState } from "./write-state";
 
 /**
- * The two decisions this screen writes: approve one item, reject one item (M2-05).
+ * What this screen writes: a decision on one item, a decision on the rest, and the apply (M2-05,
+ * M2-06).
  *
- * **Nothing here writes to the tour.** A decision moves `changeset_item.status` and nothing else —
- * `applied_at` and `applied_id` are M2-06's to set, and `changeset_item_applied_only_when_approved`
- * is the database saying so. That is ADR 0003's central sentence, and it is why this file can be
- * this small: approving is a note about a proposal, not the write it proposes.
+ * **The first two do not touch the tour and the third is the only thing in the app that does.** A
+ * decision moves `changeset_item.status` and nothing else; `applied_at` and `applied_id` are set by
+ * `public.apply_changeset` and by nothing else, and
+ * `changeset_item_applied_only_when_approved` is the database holding the order of the two. That is
+ * ADR 0003's central sentence, and it is why approving stayed this small: approving is a note about
+ * a proposal, not the write it proposes.
  *
  * **The `write` helper is copied in shape from `src/app/day/[id]/edit/actions.ts` and the reason is
  * the same measured one.** Postgres does not raise on an `UPDATE` no policy admits — it matches
@@ -38,6 +41,20 @@ import type { WriteState } from "./write-state";
 const REFUSED =
   "That didn't save. The changeset may have been changed since you loaded it, or this tour may not be yours to review — reload to see where it stands.";
 const FAILED = "That didn't save. Check your signal and try again.";
+const NOT_WRITTEN =
+  "Nothing was written. The changeset may have been changed since you loaded it, or this tour may not be yours to write to — reload to see where it stands.";
+
+/**
+ * The marker `apply_changeset` puts on the refusals it means for a person to read.
+ *
+ * It is in the migration too and the two have to agree, which is not a shape this repo likes — but
+ * the alternative was worse. See the constant beside the raises: the sqlstates do not discriminate,
+ * because `23503` is raised deliberately by the function's own forward-reference check and by a
+ * real foreign key on the write two lines later, and nothing in a `PostgrestError` tells those
+ * apart. So the database says which of its sentences are addressed to the reader, and this is the
+ * word it says it in.
+ */
+const READER = "safe to show the reader";
 
 async function write(
   run: (
@@ -55,9 +72,21 @@ async function write(
 
   if (error) {
     console.error("[changeset] write failed", error.code, error.message);
+
+    /*
+     * Two codes rather than one, and the second arrived with M2-06. `42501` is RLS refusing
+     * outright. `23514` is a CHECK, and there is exactly one this form can reach:
+     * `changeset_item_applied_only_when_approved`, when a stale tab presses UNDO on an item that
+     * has since been written. Both mean "this will not succeed however many times you press it",
+     * which is what separates refused from failed here and in the day editor — and `REFUSED`'s
+     * "reload to see where it stands" is the recovery in both cases, where `FAILED`'s "check your
+     * signal" is not.
+     */
+    const refused = error.code === "42501" || error.code === "23514";
+
     return {
-      status: error.code === "42501" ? "refused" : "failed",
-      message: error.code === "42501" ? REFUSED : FAILED,
+      status: refused ? "refused" : "failed",
+      message: refused ? REFUSED : FAILED,
     };
   }
 
@@ -91,11 +120,14 @@ function field(formData: FormData, name: string): string | null {
  * free: a POST pairing a real item id with another Changeset's id would otherwise write the item
  * and revalidate the wrong page, so the screen the reader is looking at would not move.
  *
- * **Nothing here refuses to decide an item that has already been applied.** It cannot happen yet —
- * M2-06 does not exist — and when it does, the database is where that belongs: an applied item
- * moved back to `proposed` would violate `changeset_item_applied_only_when_approved`, which is a
- * CHECK and fires for every writer rather than for this form. Recorded against M2-06 rather than
- * guessed at here.
+ * **Nothing here refuses to decide an item that has already been applied, and the database is why.**
+ * An applied item moved back to `proposed` violates `changeset_item_applied_only_when_approved`,
+ * which is a CHECK and fires for every writer rather than for this form. M2-05 recorded that as
+ * M2-06's to arrange and this is the arrangement: no second rule in this file.
+ *
+ * The screen stops drawing UNDO once the Changeset is applied, so this is not somewhere a reader
+ * arrives — a stale tab is. `write` maps the CHECK's `23514` to refused for that case, which is
+ * the only thing this file does about it.
  */
 export async function decideItem(_previous: WriteState, formData: FormData): Promise<WriteState> {
   const changesetId = field(formData, "changeset_id");
@@ -162,4 +194,68 @@ export async function rejectRemaining(
         .select("id"),
     { revalidate: `/changeset/${changesetId}` },
   );
+}
+
+/**
+ * WRITE N CHANGES — the artboard's footer button, and the only thing in this app that writes an
+ * approved proposal to the tour (M2-06).
+ *
+ * **All of it happens in `public.apply_changeset`**, which is where it has to happen: PostgREST
+ * gives one statement per request, and this is up to eight tables in one act. Halfway through is
+ * the state that must not exist — a booking written against a Day whose creation failed is worse
+ * than nothing written, because nobody is told to look for it.
+ *
+ * **This does not use `write` above**, and the difference is what the two are listening for. A
+ * decision is an `UPDATE` that RLS can refuse by matching zero rows and reporting success, so that
+ * helper counts rows. An apply refuses by raising, with a sentence written for whoever pressed the
+ * button — "Item 4 edits a day that has been deleted since it was proposed" says which item to
+ * reject, and no row count could. Those sentences are shown as they arrive; anything else gets
+ * `NOT_WRITTEN`, because a Postgres message about a value is addressed to nobody.
+ *
+ * **The whole tree is revalidated and not just this route.** An apply writes Days, Events, Travel,
+ * bookings, Venues and People — the Tour view and every Day Sheet render those, and the reader's
+ * next move after writing is to go and look at one.
+ */
+export async function applyChangeset(
+  _previous: WriteState,
+  formData: FormData,
+): Promise<WriteState> {
+  const changesetId = field(formData, "changeset_id");
+
+  if (!changesetId) {
+    return { status: "failed", message: FAILED };
+  }
+
+  const who = await requireSignedInPerson();
+
+  if (!who) {
+    return { status: "refused", message: REFUSED };
+  }
+
+  const { error } = await who.supabase.rpc("apply_changeset", { p_changeset_id: changesetId });
+
+  if (error) {
+    console.error("[changeset] apply failed", error.code, error.message);
+
+    /*
+     * Refused and failed, told apart the way `write` above tells them apart and the day editor
+     * does — the first version of this collapsed everything into refused, so a statement timeout
+     * or a dropped connection told the reader to reload and see where it stands rather than to try
+     * again, which is the one thing that would have worked. Raised by PR #49's review.
+     *
+     * A refusal the function raised on purpose is refused by definition: it carries `READER` and a
+     * sentence naming what to do. `42501` is RLS; `23514` is a CHECK. Everything else — no code at
+     * all is the shape a transport failure takes — is failed.
+     */
+    const refused = error.hint === READER || error.code === "42501" || error.code === "23514";
+
+    return {
+      status: refused ? "refused" : "failed",
+      message: error.hint === READER ? error.message : refused ? NOT_WRITTEN : FAILED,
+    };
+  }
+
+  revalidatePath("/", "layout");
+
+  return { status: "saved", at: new Date().toISOString() };
 }

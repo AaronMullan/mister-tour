@@ -508,6 +508,54 @@ begin
   end;
   insert into _results values ('Item proposes its own provenance', 'refused', outcome);
 
+  /*
+   * `tour_id` joined that list in M2-06, and `day` is the only one of the eight targets that has
+   * one. `extract.ts`'s strict union already has no `tour_id` on any branch, which was the whole
+   * answer while that file was the only writer of `changeset_item`; `apply_changeset` turns
+   * `proposed` into a write and `authenticated` holds an insert grant on the table, so the Zod
+   * schema stopped being the only door. A Day moved to another Tour in the same organization is a
+   * change an approver reads as a uuid meaning nothing.
+   */
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, target_id, proposed)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 96, 'update', 'day', day_a,
+              jsonb_build_object('tour_id', gen_random_uuid()));
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Item proposes another Tour', 'refused', outcome);
+
+  /*
+   * `person.email` decides where the next invite is sent — `scripts/invite.mts` falls back to it
+   * and `create_person_invite` coalesces to it — so an approved "Priya's address is now …" against
+   * an unclaimed Person redirects their next invite, and clicking it claims that Person and
+   * whatever access they carry. `CREATE_ONLY_COLUMNS` in `src/lib/tour/extract.ts` refuses it at
+   * resolution time with a sentence a human reads; this is the same rule where every writer meets
+   * it. A create stays allowed on purpose: an email is what disambiguates two people at one venue,
+   * and a Person created from a Source is on no Tour, so claiming them grants nothing.
+   */
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, target_id, proposed)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 97, 'update', 'person', person_a,
+              jsonb_build_object('email', 'somewhere.else@example.test'));
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Update rewrites a Person address', 'refused', outcome);
+
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, proposed)
+      values (org_a, (select v from _fx where k = 'changeset_a'), 98, 'create', 'person',
+              jsonb_build_object('full_name', 'Priya Raghunathan',
+                                 'email', 'priya@example.test'));
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Create carries a Person address', 'accepted', outcome);
+
   -- Apply order has to be total: a tie makes a forward reference resolve against nothing.
   begin
     insert into public.changeset_item
@@ -864,6 +912,310 @@ begin
   exception when foreign_key_violation then outcome := 'refused';
   end;
   insert into _results values ('day_view day across organizations', 'refused', outcome);
+end;
+$$;
+
+-- Applying a Changeset ---------------------------------------------------------------------------
+-- `public.apply_changeset` (M2-06) is the only thing in this repo that writes an approved proposal
+-- to its table, and everything it refuses is a refusal a tour never sees the consequence of. The
+-- assertions here are about its logic rather than about who may call it: this suite runs as the
+-- table owner, so RLS is not in the way, which is the right side of it to test here — `rls.sql`
+-- asks whether a crew member can call it at all.
+--
+-- Every scenario builds its own Source and Changeset. Sharing one would make the order of these
+-- blocks load-bearing, and the first thing a passing apply does is close the Changeset it ran on.
+
+do $$
+declare
+  org_a  uuid := (select v from _fx where k = 'org_a');
+  tour_a uuid := (select v from _fx where k = 'tour_a');
+  day_a  uuid := (select v from _fx where k = 'day_a');
+  src    uuid;
+  cs     uuid;
+  doomed uuid;
+  new_day uuid;
+  new_event_day uuid;
+  written integer;
+  outcome text;
+begin
+  /*
+   * THE HAPPY PATH, AND THE ONE THING IN IT WORTH READING IS `item/0`.
+   *
+   * A single advance routinely books something onto a Day it also creates, so the second item
+   * references a row that has no id until the first one is written. M2-04 stores that as
+   * `item/<sort_order>`; this is where it becomes a uuid. The Event's `day_id` below must come out
+   * equal to the Day's `applied_id` and not to anything else.
+   */
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Apply advance') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values
+    (org_a, cs, 0, 'create', 'day',
+     jsonb_build_object('date', '2026-09-11', 'day_type', 'show', 'timezone', 'America/Los_Angeles'),
+     'approved'),
+    (org_a, cs, 1, 'create', 'event',
+     jsonb_build_object('day_id', 'item/0', 'title', 'Doors', 'starts_at_local', '19:00'),
+     'approved');
+
+  select count(*) into written from public.apply_changeset(cs);
+  insert into _results values ('Apply writes every approved item', '2 written', written || ' written');
+
+  select ci.applied_id into new_day
+    from public.changeset_item ci where ci.changeset_id = cs and ci.sort_order = 0;
+
+  insert into _results
+  select 'Apply sets the Day''s Tour from the Source', tour_a::text, d.tour_id::text
+  from public.day d where d.id = new_day;
+
+  insert into _results
+  select 'Apply writes provenance on a create', src::text, coalesce(d.source_id::text, 'null')
+  from public.day d where d.id = new_day;
+
+  select e.day_id into new_event_day
+    from public.event e
+    join public.changeset_item ci on ci.applied_id = e.id
+   where ci.changeset_id = cs and ci.sort_order = 1;
+
+  insert into _results values
+    ('item/0 resolves to what item 0 wrote', new_day::text, coalesce(new_event_day::text, 'null'));
+
+  insert into _results
+  select 'Apply closes the Changeset', 'applied at a time',
+         c.status::text || (case when c.applied_at is null then ' at no time' else ' at a time' end)
+  from public.changeset c where c.id = cs;
+
+  -- ...and a second press has nothing left to do. The `for update` in the function is what makes
+  -- this true for two admins at once as well; this is the sequential half of it.
+  begin
+    perform public.apply_changeset(cs);
+    outcome := 'accepted';
+  exception when object_not_in_prerequisite_state then outcome := 'refused';
+  end;
+  insert into _results values ('Applying an applied Changeset', 'refused', outcome);
+
+  /*
+   * AN UNDECIDED ITEM STOPS THE WHOLE THING, which is a product decision rather than a technical
+   * one — see the function. Writing the approved half and closing the Changeset would leave the
+   * undecided items unreachable forever, so the reader would have lost proposals they had not read
+   * yet without being told. REJECT ALL on the review screen is how the queue gets finished.
+   */
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Half-read advance') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values
+    (org_a, cs, 0, 'create', 'venue', jsonb_build_object('name', 'The Undecided'), 'approved'),
+    (org_a, cs, 1, 'create', 'venue', jsonb_build_object('name', 'Not read yet'), 'proposed');
+
+  begin
+    perform public.apply_changeset(cs);
+    outcome := 'accepted';
+  exception when object_not_in_prerequisite_state then outcome := 'refused';
+  end;
+  insert into _results values ('Apply with an item still undecided', 'refused', outcome);
+
+  insert into _results
+  select 'Nothing is written by a refused apply', '0 venues', count(*)::text || ' venues'
+  from public.venue where name in ('The Undecided', 'Not read yet');
+
+  -- Everything rejected is not an apply. It is a Changeset somebody read and turned down, and
+  -- `changeset_status` spends a different word on that.
+  update public.changeset_item set status = 'rejected' where changeset_id = cs;
+  begin
+    perform public.apply_changeset(cs);
+    outcome := 'accepted';
+  exception when object_not_in_prerequisite_state then outcome := 'refused';
+  end;
+  insert into _results values ('Apply with nothing approved', 'refused', outcome);
+
+  /*
+   * A FORWARD REFERENCE TO AN ITEM THE READER REJECTED. M2-05 draws this as a caveat on the
+   * dependent card, which is the right place to catch it and is also a place it can be scrolled
+   * past — the two cards are frequently not on screen together. Here it cannot be.
+   */
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Advance with a dependency') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values
+    (org_a, cs, 0, 'create', 'day', jsonb_build_object('date', '2026-09-12'), 'rejected'),
+    (org_a, cs, 1, 'create', 'event',
+     jsonb_build_object('day_id', 'item/0', 'title', 'Orphan'), 'approved');
+
+  begin
+    perform public.apply_changeset(cs);
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Apply resolves item/n against a rejected item', 'refused', outcome);
+
+  /*
+   * A TARGET DELETED BETWEEN THE PROPOSAL AND THE APPLY. M2-01 predicted it in as many words:
+   * `changeset_item.target_id` has no foreign key, because `target` decides the table, so nothing
+   * stops the row going away. Refusing is the decision — an approved item that silently landed
+   * nowhere is the one outcome nobody would go looking for.
+   */
+  insert into public.day (organization_id, tour_id, date)
+    values (org_a, tour_a, date '2026-09-13') returning id into doomed;
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Advance for a deleted Day') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, target_id, proposed, status)
+  values (org_a, cs, 0, 'update', 'day', doomed, jsonb_build_object('day_type', 'off'), 'approved');
+
+  delete from public.day where id = doomed;
+
+  begin
+    perform public.apply_changeset(cs);
+    outcome := 'accepted';
+  exception when no_data_found then outcome := 'refused';
+  end;
+  insert into _results values ('Apply against a deleted target', 'refused', outcome);
+
+  /*
+   * A COLUMN THE TARGET TABLE DOES NOT HAVE. `extract.ts`'s strict schema cannot produce one, and
+   * `authenticated` holds an insert grant on `changeset_item`, so this is what stands between a
+   * hand-written proposal and a dynamic statement naming an identifier nobody checked.
+   */
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Advance naming nothing') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, target_id, proposed, status)
+  values (org_a, cs, 0, 'update', 'day', day_a, jsonb_build_object('colour', 'blue'), 'approved');
+
+  begin
+    perform public.apply_changeset(cs);
+    outcome := 'accepted';
+  exception when undefined_column then outcome := 'refused';
+  end;
+  insert into _results values ('Apply of a column that does not exist', 'refused', outcome);
+
+  /*
+   * AN UPDATE LEAVES `source_id` ALONE, which is the judgement in this function most worth being
+   * able to change your mind about. M2-01 gives null a meaning — "a human put this here" — and
+   * overwriting it on a partial edit destroys that for the other nine fields of the row. The exact
+   * record of an edit is `changeset_item.applied_id`, which is not lossy.
+   */
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Advance editing a hand-typed Day') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, target_id, proposed, status)
+  values (org_a, cs, 0, 'update', 'day', day_a, jsonb_build_object('city', 'Big Sur'), 'approved');
+
+  perform public.apply_changeset(cs);
+
+  insert into _results
+  select 'Apply of an update leaves provenance alone', 'null · Big Sur',
+         coalesce(d.source_id::text, 'null') || ' · ' || coalesce(d.city, 'null')
+  from public.day d where d.id = day_a;
+
+  insert into _results
+  select 'An update records what it edited', day_a::text, coalesce(ci.applied_id::text, 'null')
+  from public.changeset_item ci where ci.changeset_id = cs and ci.sort_order = 0;
+
+  /*
+   * THE FOUR BELOW WERE REFUSALS NOTHING ASSERTED, found by PR #49's review reading the function
+   * against the suite rather than by anything failing. Each one could be deleted from
+   * `apply_changeset` and every other assertion here would still pass.
+   */
+
+  -- A stamped item under a still-proposed Changeset cannot come from this function, which closes
+  -- the Changeset in the same transaction that stamps them. It can come from a hand-written row —
+  -- `authenticated` holds an insert grant on `changeset_item` — and applying on top of one writes
+  -- the same record twice.
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Advance already half-written') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status,
+     applied_at, applied_id)
+  values (org_a, cs, 0, 'create', 'venue', jsonb_build_object('name', 'Written Once'),
+          'approved', now(), gen_random_uuid());
+
+  begin
+    perform public.apply_changeset(cs);
+    outcome := 'accepted';
+  exception when object_not_in_prerequisite_state then outcome := 'refused';
+  end;
+  insert into _results values ('Apply over an already-written item', 'refused', outcome);
+
+  -- An item proposing nothing. `changeset_item_proposed_is_object` allows `{}` and M2-05 renders
+  -- it as "This proposes no fields", so it only breaks here: the column list comes out NULL and
+  -- `format` emits `update public.day set () = (select  from …)`, a bare `42601` the screen cannot
+  -- explain. Refused by name instead.
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Advance proposing nothing') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, target_id, proposed, status)
+  values (org_a, cs, 0, 'update', 'day', day_a, '{}'::jsonb, 'approved');
+
+  begin
+    perform public.apply_changeset(cs);
+    outcome := 'accepted';
+  exception when invalid_parameter_value then outcome := 'refused';
+  end;
+  insert into _results values ('Apply of an item proposing nothing', 'refused', outcome);
+
+  /*
+   * A CREATE ON A TABLE WITH NO `tour_id`, which nothing else here reaches. `apply_changeset` adds
+   * `tour_id` by asking whether the table has the column rather than by naming `day` — a rule that
+   * survives a ninth target — and every successful create in these suites until now was a `day` or
+   * an `event`, so the false branch of that test was never taken end to end. A Person is
+   * organization-scoped and outlives any Tour, so a `tour_id` on one would not compile.
+   */
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Advance naming a promoter') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values (org_a, cs, 0, 'create', 'person',
+          jsonb_build_object('full_name', 'Promoter From An Advance',
+                             'email', 'promoter@example.test'),
+          'approved');
+
+  perform public.apply_changeset(cs);
+
+  insert into _results
+  select 'A create on a table with no tour_id', org_a::text || ' · ' || src::text,
+         p.organization_id::text || ' · ' || coalesce(p.source_id::text, 'null')
+  from public.person p where p.full_name = 'Promoter From An Advance';
+
+  /*
+   * `create_changeset`'s two array guards, asserted on the MESSAGE rather than on the condition,
+   * and that correction is worth more than the assertions.
+   *
+   * Written the obvious way first — catch `invalid_parameter_value`, expect 'refused' — both
+   * passed, and then deleting the `p_items` guard from the function left them passing. Postgres
+   * refuses a non-array on its own two statements later: `jsonb_array_elements` on an object is
+   * `22023 cannot extract elements from an object`, which is the same condition, and a bad
+   * `p_refused` meets `changeset_refused_is_array` instead. So the guards add no refusal at all —
+   * inside a function every path rolls the whole thing back — and what they add is a sentence a
+   * caller can act on. That is the thing to assert, so these read the message.
+   */
+  begin
+    perform public.create_changeset(src, '{}'::jsonb);
+    outcome := 'accepted';
+  exception when others then outcome := sqlerrm;
+  end;
+  insert into _results values ('Opening a Changeset with items that are not an array',
+                               'Items must be a JSON array', outcome);
+
+  begin
+    perform public.create_changeset(src, '[]'::jsonb, '"nope"'::jsonb);
+    outcome := 'accepted';
+  exception when others then outcome := sqlerrm;
+  end;
+  insert into _results values ('Opening a Changeset with refusals that are not an array',
+                               'Refusals must be a JSON array', outcome);
 end;
 $$;
 

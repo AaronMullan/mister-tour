@@ -1105,7 +1105,7 @@ begin
   ) c;
 
   insert into _writes
-  select 'public routines granting service_role execute', '6 of 6',
+  select 'public routines granting service_role execute', '8 of 8',
          count(*) filter (where granted)::text || ' of ' || count(*)::text
          || coalesce(', missing: ' || string_agg(proname, ', ') filter (where not granted), '')
   from (
@@ -1182,6 +1182,153 @@ begin
   execute 'set local role none';
   insert into _writes values (
     'crew still reads one day_view row after both calls', '1 rows', affected || ' rows');
+
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('request.headers', '', true);
+end;
+$$;
+
+-- Writing and applying a Changeset over the API ---------------------------------------------------
+-- `public.create_changeset` and `public.apply_changeset` (M2-06) are the only two functions in this
+-- repo that are `security invoker`, and that is what these assertions are about. Every other
+-- function in `public` is `security definer` and carries its own rule; these two carry none,
+-- because who may write a Day, a Venue or a Person is already settled per table by the policies
+-- M1a-02 and M1a-03 wrote. So the question here is not "does the body check" — there is no check to
+-- read — but "does RLS still answer", which is only true if nothing about the function bypasses it.
+--
+-- `constraints.sql` asks the other half: what apply refuses on its own terms, as the table owner
+-- with RLS out of the way.
+
+do $$
+declare
+  org_a uuid := (select v from _fx where k = 'org_a');
+  tour uuid := (select v from _fx where k = 'tour');
+  tour_other uuid := (select v from _fx where k = 'tour_other');
+  p_admin uuid := (select v from _fx where k = 'p_admin');
+  v_source_other uuid := (select v from _fx where k = 'source_other');
+  src uuid;
+  cs uuid;
+  made uuid;
+  written integer;
+  affected integer;
+  outcome text;
+begin
+  insert into public.source (organization_id, tour_id, kind, content)
+  values (org_a, tour, 'text', 'Advance for the apply assertions') returning id into src;
+
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values (org_a, cs, 0, 'create', 'day',
+          jsonb_build_object('date', '2026-09-21', 'day_type', 'off',
+                             'city', 'Applied By The Suite'),
+          'approved');
+
+  -- The grants first. Both have to be callable over PostgREST by a signed-in reader and by nobody
+  -- else; the closed list further up asserts that `anon` may execute exactly one public function,
+  -- which is the other direction of the same fact and fails if a `revoke` is ever forgotten.
+  insert into _writes values (
+    'authenticated may execute apply_changeset', 'yes',
+    case when has_function_privilege('authenticated', 'public.apply_changeset(uuid)', 'execute')
+         then 'yes' else 'no' end);
+  insert into _writes values (
+    'authenticated may execute create_changeset', 'yes',
+    case when has_function_privilege(
+           'authenticated', 'public.create_changeset(uuid, jsonb, jsonb)', 'execute')
+         then 'yes' else 'no' end);
+  insert into _writes values (
+    'anon may execute apply_changeset', 'no',
+    case when has_function_privilege('anon', 'public.apply_changeset(uuid)', 'execute')
+         then 'yes' else 'no' end);
+
+  /*
+   * A crew member holds `execute` and gets nowhere, which is the assertion. `apply_changeset`
+   * reads the Changeset under RLS and `changeset_select_admin` hands them no row, so they are told
+   * there is no such Changeset — the same answer a Changeset id that does not exist gets, because
+   * a distinguishable refusal is an oracle for which Changesets are real.
+   */
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_crew'), 'role', 'authenticated')::text,
+    true);
+  set local role authenticated;
+  begin
+    perform public.apply_changeset(cs);
+    outcome := 'applied';
+  exception when no_data_found then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew applies a Changeset', 'refused', outcome);
+
+  set local role authenticated;
+  begin
+    perform public.create_changeset(src, '[]'::jsonb);
+    outcome := 'opened';
+  exception when no_data_found then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew opens a Changeset through the function', 'refused', outcome);
+
+  select count(*) into affected
+    from public.day where organization_id = org_a and city = 'Applied By The Suite';
+  insert into _writes values ('a refused apply writes no Day', '0 rows', affected || ' rows');
+
+  select count(*) into affected from public.changeset_item
+   where changeset_id = cs and applied_at is not null;
+  insert into _writes values ('a refused apply stamps no item', '0 rows', affected || ' rows');
+
+  -- The admin can, which is what makes those four refusals mean something rather than describing a
+  -- function nobody may call.
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_admin'), 'role', 'authenticated')::text,
+    true);
+  set local role authenticated;
+  select count(*) into written from public.apply_changeset(cs);
+  execute 'set local role none';
+  insert into _writes values ('admin applies a Changeset', '1 written', written || ' written');
+
+  insert into _writes
+  select 'an applied Changeset records who applied it', p_admin::text,
+         coalesce(c.applied_by::text, 'null')
+  from public.changeset c where c.id = cs;
+
+  select count(*) into affected
+    from public.day where organization_id = org_a and city = 'Applied By The Suite'
+     and tour_id = tour and source_id = src;
+  insert into _writes values (
+    'an applied create lands on the Source''s Tour with its provenance', '1 rows', affected || ' rows');
+
+  -- And an admin still cannot open a Changeset on a Tour in their own organization that they do
+  -- not administer. `is_org_admin` is true for this caller, so an organization-scoped rule inside
+  -- the function would pass this.
+  set local role authenticated;
+  begin
+    perform public.create_changeset(v_source_other, '[]'::jsonb);
+    outcome := 'opened';
+  exception when no_data_found then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values (
+    'admin opens a Changeset on another Tour''s Source', 'refused', outcome);
+
+  -- ...and can on their own, items and all.
+  set local role authenticated;
+  select public.create_changeset(
+           src,
+           jsonb_build_array(jsonb_build_object(
+             'sort_order', 0, 'operation', 'create', 'target', 'venue',
+             'target_id', null, 'proposed', jsonb_build_object('name', 'Opened By The Suite'))),
+           jsonb_build_array(jsonb_build_object(
+             'index', 2, 'target', 'day', 'operation', 'create', 'reason', 'no date'))
+         ) into made;
+  execute 'set local role none';
+
+  insert into _writes
+  select 'a Changeset opened through the function carries its items and refusals',
+         '1 item · 1 refusal',
+         (select count(*) from public.changeset_item where changeset_id = made) || ' item · ' ||
+         jsonb_array_length(c.refused) || ' refusal'
+  from public.changeset c where c.id = made;
 
   perform set_config('request.jwt.claims', '', true);
   perform set_config('request.headers', '', true);

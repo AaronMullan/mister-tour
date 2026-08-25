@@ -3,7 +3,7 @@ import { NoObjectGeneratedError, NoOutputGeneratedError, Output, generateText } 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
-import type { Database } from "@/lib/supabase/database.types";
+import type { Database, Json } from "@/lib/supabase/database.types";
 import type { ChangesetTarget, ModelCallStatus } from "@/lib/supabase/types";
 import type { GroundingIndex } from "@/lib/tour/grounding";
 import { groundingContext, groundingRows } from "@/lib/tour/grounding";
@@ -81,20 +81,25 @@ export const EXTRACTION_MODEL = "anthropic/claude-opus-5";
  * not accept without. Splitting the union into create and update variants would double eight
  * branches into sixteen for one property, and the model reads the operation off `operation`.
  *
- * **What is absent is the point of writing it this way.** The six columns
+ * **What is absent is the point of writing it this way.** The seven columns
  * `changeset_item_proposes_no_reserved_columns` refuses — `id`, `organization_id`, `source_id`,
- * `created_at`, `updated_at`, `auth_user_id` — are absent from every branch, and each branch is a
- * `strictObject`, so a model that names one produces a schema violation here rather than a
- * constraint violation at insert time. That constraint exists because `person.auth_user_id` is the
- * column ADR 0005 says only an invite may write, and an approved Changeset item is a path from text
- * somebody else wrote to a relinked account (M2-01). This is the same rule stated where it can fire.
+ * `tour_id`, `created_at`, `updated_at`, `auth_user_id` — are absent from every branch, and each
+ * branch is a `strictObject`, so a model that names one produces a schema violation here rather
+ * than a constraint violation at insert time. That constraint exists because `person.auth_user_id`
+ * is the column ADR 0005 says only an invite may write, and an approved Changeset item is a path
+ * from text somebody else wrote to a relinked account (M2-01). This is the same rule stated where
+ * it can fire.
  *
- * **`tour_id` is absent too, and it is NOT in that constraint.** A Day belongs to a Tour, the Tour
- * is the Source's, and M2-06 sets it from `source.tour_id`. A model that could propose one could
- * propose a Day onto a different Tour in the same organization, which an approver would see as a
- * uuid meaning nothing. The strict schema closes that here; the database would not. Recorded
- * against M2-06 in `docs/BACKLOG.md` rather than fixed by widening M2-01's CHECK, because this file
- * is the only writer of `changeset_item` and a second one is not a thing yet.
+ * **`tour_id` was the exception until M2-06, and this paragraph is what that cost.** It said the
+ * column was absent here and NOT in the constraint, on the grounds that "this file is the only
+ * writer of `changeset_item` and a second one is not a thing yet" — true when it was written, and
+ * false the moment `public.apply_changeset` began turning `proposed` into a write while
+ * `authenticated` held an insert grant on the table. M2-06 widened the CHECK, and these three
+ * sentences went on saying otherwise until PR #49's review read them. A Day belongs to a Tour, the
+ * Tour is the Source's, and `apply_changeset` sets it from `source.tour_id`; a model that could
+ * propose one could propose a Day onto a different Tour in the same organization, which an approver
+ * would see as a uuid meaning nothing. Both halves state it now — the strict schema here, the CHECK
+ * there.
  */
 const DAY_TYPE = z.enum(["show", "travel", "off", "press", "rehearsal"]);
 const EVENT_KIND = z.enum(["set", "van_call"]);
@@ -212,7 +217,9 @@ type ColumnOf<T extends ChangesetTarget> = keyof (typeof COLUMNS)[T]["shape"] & 
  * This is what makes a handle safer than a uuid, which is M2-03's decision and this file's to
  * honour: `changeset_item.target_id` has no foreign key — `target` decides the table, so no one
  * constraint can point at eight of them — and a uuid the model got *nearly* right is accepted by
- * the database and applies as "0 rows" at M2-06, weeks later, on the record that mattered. Every
+ * the database and matches no row when M2-06 applies it, weeks later, on the record that mattered:
+ * `apply_changeset` refuses the whole apply, which is louder than the silent no-op an earlier
+ * version of this sentence predicted and is still a queue somebody has to unpick. Every
  * value below is checked against the target it must name before a row is written, whether it names
  * a record that already exists or one this same Changeset creates — see `resolveProposals`, which
  * did only the first of those until PR #43's review.
@@ -284,6 +291,12 @@ const REQUIRED_ON_CREATE = {
  * one venue (M2-03), and a Person created from a Source is on no Tour — claiming them grants
  * nothing until an admin adds them, which is a separate human decision. The danger is rewriting an
  * address on a record that already exists, so that is the half refused.
+ *
+ * **The same rule is a CHECK**, `changeset_item_proposes_no_create_only_columns` in
+ * `20260825120000_apply_changeset.sql`, which fires for every writer of `changeset_item` rather
+ * than for this one. Neither derives from the other, so each names the other: the constraint is the
+ * authority and this is the explanation, since a CHECK cannot tell a human where the next invite
+ * would have gone. That cross-reference was one-way until PR #49's review.
  */
 const CREATE_ONLY_COLUMNS = {
   person: ["email"],
@@ -933,7 +946,26 @@ async function recordModelCall(
   }
 }
 
-/** Write the Changeset and its items, and say what did not make it. */
+/**
+ * Write the Changeset and its items, and say what did not make it.
+ *
+ * **One statement, because two of them could not be undone.** `create_changeset` is a plpgsql
+ * function that inserts the Changeset and every item in one transaction (M2-06). This used to be
+ * two PostgREST requests, and it had to be: PostgREST gives one statement per request, so a failure
+ * between them left an empty Changeset behind — which then won M2-05's live-Changeset query
+ * (`status = 'proposed'` and the newest `created_at`) over the good one a retry would write, and
+ * showed a reader an empty review screen with nothing wrong with it. The best-effort
+ * `update … set status = 'discarded'` that softened that is gone with the statement that needed it.
+ * Raised by PR #43's review, which said the real fix belonged with M2-06; it did.
+ *
+ * `organization_id` is not passed and cannot be: the function reads it off the Source. That is the
+ * same move the function makes for provenance at apply time, and for the same reason — a caller
+ * that can name the organization is a caller that can name the wrong one.
+ *
+ * Still `security invoker`, so who may write this is `changeset_insert_admin` and
+ * `changeset_item_insert_admin` answering, exactly as it was over PostgREST. A caller who may not
+ * read the Source is told there is no such Source.
+ */
 async function writeChangeset(
   supabase: SupabaseClient<Database>,
   source: SourceRow,
@@ -944,78 +976,20 @@ async function writeChangeset(
 ): Promise<Extraction> {
   const { items, refused } = resolveProposals(proposals, context.index);
 
-  const changeset = await supabase
-    .from("changeset")
-    .insert({
-      organization_id: source.organization_id,
-      source_id: source.id,
-      /*
-       * Written here and not in a second statement, which is the one thing this column had to get
-       * right. There is no transaction across the two writes below — the Changeset row exists
-       * before its items do — so a refusal added afterwards is a refusal that a failure in
-       * between loses, and the whole reason the column exists is that a proposal nobody sees is
-       * the failure mode. Refusals are known before either insert (`resolveProposals` is pure and
-       * ran above), so they go in the row that is created first.
-       *
-       * The cast is the same one `proposed` needs below: the generated `Json` type does not
-       * accept a plain object type without one.
-       */
-      refused: refused as unknown as Database["public"]["Tables"]["changeset"]["Insert"]["refused"],
-    })
-    .select("id")
-    .single();
+  // The two casts are the ones `proposed` and `refused` have always needed: the generated `Json`
+  // type does not accept a plain object or array type without one.
+  const { data: changesetId, error } = await supabase.rpc("create_changeset", {
+    p_source_id: source.id,
+    p_items: items as unknown as Json,
+    p_refused: refused as unknown as Json,
+  });
 
-  if (changeset.error) {
-    throw new Error(
-      `[extract] could not write changeset: ${changeset.error.code} ${changeset.error.message}`,
-    );
-  }
-
-  if (items.length > 0) {
-    const written = await supabase.from("changeset_item").insert(
-      items.map((item) => ({
-        organization_id: source.organization_id,
-        changeset_id: changeset.data.id,
-        sort_order: item.sort_order,
-        operation: item.operation,
-        target: item.target,
-        target_id: item.target_id,
-        proposed:
-          item.proposed as Database["public"]["Tables"]["changeset_item"]["Insert"]["proposed"],
-      })),
-    );
-
-    if (written.error) {
-      /*
-       * The Changeset is already written and there is no transaction across these two statements,
-       * so a failure here leaves an empty one behind — and `changeset` grants no delete, on
-       * purpose: discarding sets `status`, exactly as a revoked invite stays on the record (M2-01).
-       * That matters more than it looks, because M2-01 also records M2-05's live-Changeset query as
-       * "`status = 'proposed'` and the newest `created_at`" — so an empty row left proposed wins
-       * over the good one a retry writes, and the review screen shows nothing with nothing wrong
-       * with it. Marking it discarded is the one move the grants allow and it says the true thing.
-       *
-       * Best-effort by construction: if this update fails too, the original error is still what
-       * the caller needs to see. Raised by PR #43's review; a single `security definer` function
-       * writing both in one transaction is the real fix and belongs with M2-06, which needs one
-       * anyway.
-       */
-      const discarded = await supabase
-        .from("changeset")
-        .update({ status: "discarded" })
-        .eq("id", changeset.data.id);
-
-      throw new Error(
-        `[extract] could not write changeset items: ${written.error.code} ${written.error.message}` +
-          (discarded.error
-            ? ` (and changeset ${changeset.data.id} could not be discarded: ${discarded.error.code})`
-            : ""),
-      );
-    }
+  if (error) {
+    throw new Error(`[extract] could not write changeset: ${error.code} ${error.message}`);
   }
 
   return {
-    changesetId: changeset.data.id,
+    changesetId,
     sourceId: source.id,
     items,
     refused,

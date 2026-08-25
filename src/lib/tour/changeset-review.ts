@@ -639,11 +639,22 @@ export function describeItem(
       ? renderReference(referenced, value, rows, itemsBySortOrder)
       : (renderValue(column, value) ?? { text: "cleared", mono: false });
 
-    const before = targetRow
-      ? referenced
-        ? renderReference(referenced, targetRow[column], rows, itemsBySortOrder)
-        : renderValue(column, targetRow[column])
-      : null;
+    /*
+     * NO BEFORE ONCE THE ITEM HAS BEEN WRITTEN, and it is a correctness point rather than a tidy
+     * one. The before half is the *live* row, read now — M2-01 refused to snapshot it on the item
+     * on the grounds that a current read beats one taken hours earlier, which is right while a
+     * proposal is still a proposal. After `apply_changeset` has run, the live row IS the proposal,
+     * so the strikethrough asserts "this is what the record used to say" over a value the record
+     * says right now: `day type  press → press`, drawn as though the edit had changed nothing.
+     * There is no snapshot to fall back on, so the honest rendering is the value alone. Found by
+     * applying the probe Changeset in a browser and reading the screen it left behind.
+     */
+    const before =
+      targetRow && item.applied_at === null
+        ? referenced
+          ? renderReference(referenced, targetRow[column], rows, itemsBySortOrder)
+          : renderValue(column, targetRow[column])
+        : null;
 
     return { column, before, after };
   });
@@ -668,9 +679,18 @@ export function describeItem(
   }
 
   if (targetMissing) {
+    /*
+     * This sentence used to end "in which case applying it would change nothing", which M2-06
+     * reversed: `apply_changeset` refuses an update that matches no row, and refuses the whole
+     * transaction with it, so approving this on the strength of it being harmless costs the
+     * reader every other item in the queue. Corrected here after the same claim was corrected in
+     * `extract.ts`, `grounding.ts` and M2-01's migration — this is the copy a human reads, and the
+     * widening grep cannot reach it because this file is in the same diff.
+     */
     caveats.push(
-      "The record this edits could not be read — it may have been removed since this was proposed, " +
-        "in which case applying it would change nothing.",
+      "The record this edits could not be read — it may have been removed since this was " +
+        "proposed. Writing this changeset would then fail on this item and write none of the " +
+        "others, so reject it rather than approving it.",
     );
   }
 

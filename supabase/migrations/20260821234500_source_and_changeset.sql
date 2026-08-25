@@ -241,8 +241,13 @@ create table public.changeset_item (
 
   -- The row being edited, for an update; null for a create. NO FOREIGN KEY, because the target
   -- table is a column value — this is the one polymorphic reference in the schema and it is the
-  -- price of a single review queue over seven tables. The consequence M2-06 owns: a target may be
-  -- deleted between proposal and apply, so applying an update is "0 rows" and not an error.
+  -- price of a single review queue over eight tables (seven when this was written; M2-02 added
+  -- `venue_person`). The consequence M2-06 owns: a target may be
+  -- deleted between proposal and apply, so applying an update matches no row. M2-06 decided that
+  -- IS an error — `apply_changeset` raises and the whole transaction goes back, because silently
+  -- closing a Changeset with an approved item that never landed is the one outcome nobody would go
+  -- looking for. This line predicted the opposite and is corrected rather than removed, since the
+  -- missing foreign key is still why the case exists.
   target_id        uuid,
 
   -- The proposed column values. For a create, the whole row; for an update, only what changes,

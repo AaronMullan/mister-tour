@@ -1160,8 +1160,22 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      apply_changeset: {
+        Args: { p_changeset_id: string }
+        Returns: {
+          applied_item_id: string
+          applied_operation: Database["public"]["Enums"]["changeset_operation"]
+          applied_row_id: string
+          applied_sort: number
+          applied_target: Database["public"]["Enums"]["changeset_target"]
+        }[]
+      }
       can_admin_day: { Args: { p_day_id: string }; Returns: boolean }
       claim_person_invite: { Args: { p_token: string }; Returns: string }
+      create_changeset: {
+        Args: { p_items: Json; p_refused?: Json; p_source_id: string }
+        Returns: string
+      }
       create_person_invite: {
         Args: { p_email?: string; p_expires_in?: string; p_person_id: string }
         Returns: {
