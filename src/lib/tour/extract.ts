@@ -57,10 +57,16 @@ import { groundingContext, groundingRows } from "@/lib/tour/grounding";
  * and swapping models is a one-line change here rather than an import graph.
  *
  * Credentials resolve in the SDK, not here: `AI_GATEWAY_API_KEY` if it is set, otherwise the
- * `VERCEL_OIDC_TOKEN` that `vercel env pull` writes and a Vercel deployment mints for itself. The
- * OIDC token expires every 12 hours, which is fine in a deployment and is the thing that will
- * confuse somebody locally — a 401 from the gateway on a machine that worked yesterday is an
- * expired token, not a bad key.
+ * `VERCEL_OIDC_TOKEN` a Vercel deployment mints for itself. Read from the source rather than
+ * inferred — `getGatewayAuthToken` in `@ai-sdk/gateway` returns the key immediately and reaches
+ * `getVercelOidcToken()` only without one. A deployment sets neither, so production holds no
+ * long-lived gateway secret. AGENTS.md has the rest, including which failure modes look alike.
+ *
+ * **The reason for holding a key locally is not that the OIDC token expires**, which is what an
+ * earlier version of this comment said. It lasts 12 hours and `@vercel/oidc` refreshes it itself
+ * from the CLI login — measured by unsetting the variable entirely and getting a fresh token back.
+ * The key is here for a spend cap and for the places that refresh cannot reach: a fresh clone, a
+ * worktree, CI.
  */
 export const EXTRACTION_MODEL = "anthropic/claude-opus-5";
 

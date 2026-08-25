@@ -28,11 +28,15 @@ export type ProbeClient = ReturnType<typeof createClient<Database>>;
  * A probe runs against the local stack, and pointing one at production takes one careless command.
  *
  * The sequence is short enough to happen by accident: `vercel env pull` overwrites `.env.local`
- * with the deployed project's values — which is exactly what the AI Gateway credential note in
- * `.env.example` sends somebody to do — and from there `npm run probe:extract` mints a *production*
+ * with the deployed project's values, and from there `npm run probe:extract` mints a *production*
  * magic link, deletes production Sources by label (cascading their Changesets and clearing
  * provenance on anything already written), and writes a Changeset. `scripts/invite.mts` guards for
  * the same reason; these did not until PR #43's review.
+ *
+ * `.env.example` used to send people to that command for gateway credentials and now steers them to
+ * `vercel ai-gateway api-keys create` instead (PR #44), so the likeliest route in is narrower than
+ * it was — which is a reason to keep the guard rather than to drop it, since the command still
+ * exists and the damage is unchanged.
  *
  * `PROBE_ALLOW_REMOTE=1` is the deliberate way past, because there is a real use for it — replaying
  * M2-10's eval set against a real tour — and it should cost a sentence to type.

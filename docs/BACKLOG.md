@@ -2363,7 +2363,33 @@ Inn"` on the second, correctly resolved. Nothing between the two runs was aimed 
       `cookies()`. Two things it cost to learn: `moduleResolution: "bundler"` will not resolve an
       extensionless import to a `.mts` file, which is why the shared helper is a `.ts`; and
       `vercel env pull` overwrites `.env.local` with the deployed project's Supabase values, which
-      is now in AGENTS.md beside the two other ways gateway credentials fail.
+      is now in AGENTS.md beside the other ways gateway credentials fail.
+      **Local credentials are a key, deployed ones are OIDC** (PR #44) — and the reason first given
+      for that was wrong, which is the part worth keeping. **The OIDC token does not need
+      re-pulling.** It lasts 12 hours and `@vercel/oidc` refreshes it itself from the CLI login plus
+      `.vercel/project.json`; measured by unsetting `VERCEL_OIDC_TOKEN` entirely and calling
+      `getVercelOidcToken()`, which returned a fresh token valid another 12 hours. The errand the
+      key was introduced to end did not exist, and anyone able to run `vercel env pull` is by
+      definition on a machine where the refresh works — so that rationale was close to
+      self-defeating. **Two reasons survive**: the key carries a spend cap, and it works where the
+      refresh cannot — a fresh clone, a `git worktree`, or CI, none of which have a
+      `.vercel/project.json`. That is why it stayed.
+      `vercel ai-gateway api-keys create` mints one from the CLI with no dashboard trip, carrying a
+      **$20/month cap** with alerts at 75% and 100% — about 360 extractions at the measured $0.0545,
+      which matches the gateway's own recorded spend to the cent. **Read the spend with `list -F
+json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $20 budget, so it
+      reads as though no cap was ever set. Both measured against the live key.
+      **The cap covers the laptop and not production.** `--budget` is per API key and production
+      authenticates by OIDC, so that path is uncapped; `vercel ai-gateway budgets` is the scope-level
+      mechanism and is deliberately not set here, because it is everybody's. **Handed to M2-07**,
+      which is what first gives production a way to spend at all.
+      **The key is deliberately not on the Vercel project**: a deployment mints an OIDC token per
+      request and holds no long-lived gateway secret, so adding the key would trade that away for
+      nothing. Precedence read from `@ai-sdk/gateway`'s `getGatewayAuthToken` rather than from an
+      experiment — an earlier version of this entry claimed a negative control ("key removed plus a
+      broken token raises `GatewayAuthenticationError`") that does not test what it said: a malformed
+      string fails inside the token parser before the refresh path, and an _absent_ one refreshes and
+      succeeds. The conclusion was right and the evidence for it was not.
       _Review triage (PR #43)._ Ten findings, ten acted on, none rejected — the full list is in the
       PR. Four change what a later task must not assume, and three of those were in code that had
       already been run end to end and looked right.

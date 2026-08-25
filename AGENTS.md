@@ -444,14 +444,39 @@ in somebody's inbox — the sign-in half is good for an hour, the invite for a w
   bullet two above this one in one command — the pulled file points `NEXT_PUBLIC_SUPABASE_URL` at
   production, and then the sign-in form emails a real address. Pull to a path (`vercel env pull
 /tmp/x.env --environment=development`) and copy the one line you came for.
-- **Extraction credentials, and the three ways they fail** (M2-04). The AI SDK resolves
-  `AI_GATEWAY_API_KEY` first and falls back to `VERCEL_OIDC_TOKEN`, which is what `vercel env pull`
-  writes. **That token lasts 12 hours**, so a gateway `401` on a machine that worked yesterday is an
-  expired token and not a bad key — decode `exp` rather than guessing. A **`403
-customer_verification_required`** is neither: it means the Vercel team has no card on file, and no
-  request is served until one is, free credits included. Checkable without spending anything:
-  `curl -s -o /dev/null -w '%{http_code}' https://ai-gateway.vercel.sh/v1/models -H "Authorization:
-Bearer $VERCEL_OIDC_TOKEN"` answers 200, 401 or 403 and tells the three apart.
+- **Extraction credentials: a key locally, OIDC in a deployment** (M2-04). The AI SDK resolves
+  `AI_GATEWAY_API_KEY` first and falls back to `VERCEL_OIDC_TOKEN` —
+  `getGatewayAuthToken` in `@ai-sdk/gateway` returns the key immediately and only reaches
+  `getVercelOidcToken()` without one. A deployment sets neither: Vercel mints an OIDC token per
+  request, so production holds no long-lived gateway secret, and adding the key there would trade
+  that away for nothing. Minting one is `vercel ai-gateway api-keys create`, no dashboard needed.
+  **The OIDC token does NOT need re-pulling, and the first version of this bullet said it did.**
+  `@vercel/oidc` refreshes it itself, from the CLI login plus `.vercel/project.json`: measured by
+  unsetting `VERCEL_OIDC_TOKEN` entirely and calling `getVercelOidcToken()`, which returned a fresh
+  token valid another 12 hours with no `vercel env pull`. The 12-hour lifetime is real and the
+  errand built on it was not. **So the two reasons to hold a key are the ones that survive that**:
+  it carries a spend cap, and it works where the refresh cannot — a fresh clone, a `git worktree`,
+  or CI, none of which have `.vercel/project.json`.
+  **The key carries a $20/month cap** with alerts at 75% and 100%
+  (`--budget 20 --refresh-period monthly --alert-thresholds 75,100`), roughly 360 extractions at
+  M2-04's measured $0.0545. **Read the spend with `list`, never `inspect`** — `vercel ai-gateway
+api-keys inspect <id>` prints `budget none` for a key that has one, so it reads as "no cap was
+  ever set"; `vercel ai-gateway api-keys list -F json` carries `quota.currentSpend` and
+  `quota.limitAmount`. Both measured against this key while it held $0.0545 of spend.
+  **The cap covers the laptop and not production**, because `--budget` is per API key and production
+  authenticates by OIDC. Capping that path is `vercel ai-gateway budgets`, which is scope-level and
+  therefore everybody's, so it is not set here — worth doing before M2-07 gives production a way to
+  spend at all.
+  **Failures that look alike, and one that lies.** `GatewayAuthenticationError` is the SDK's class
+  for a rejected key *and* for a bad OIDC token — same class, `statusCode: 401`, differing only in
+  message, so read the message. A `403 customer_verification_required` is a different thing
+  entirely: the team has no card on file and nothing is served until one is, free credits included.
+  It is what blocked M2-04's first call. **Do not check any of this against `/v1/models`** — that
+  endpoint answers `200` with no `Authorization` header at all and `200` with an empty bearer, so
+  the obvious diagnostic gives a confident all-clear from a shell holding no credential; only a
+  malformed one gets a 401. `/v1/credits` discriminates properly, and all six cases were measured:
+  `curl -s -o /dev/null -w '%{http_code}' https://ai-gateway.vercel.sh/v1/credits -H "Authorization:
+Bearer $AI_GATEWAY_API_KEY"` — 200 with a good key, 401 with none, empty or bad.
 
 ## Deploying
 
