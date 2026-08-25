@@ -1,5 +1,10 @@
 /**
- * The three glyphs `design/TourView.dc.html` draws, traced from it rather than from an icon set.
+ * The glyphs the artboards draw, traced from them rather than taken from an icon set.
+ *
+ * It said "the three `design/TourView.dc.html` draws" until M2-05, and by then it was eight from
+ * four artboards — the ordinary way a sentence goes stale, in a file nobody was editing when it
+ * stopped being true. The count is gone rather than corrected; each icon's own comment names the
+ * artboard it came from where that is worth knowing.
  *
  * Every path below is the artboard's, unchanged, including `stroke-linecap="square"` — the design
  * has no round ends anywhere and a stray `round` reads as a different family of icon. `stroke` is
@@ -117,6 +122,70 @@ export function LockIcon(props: IconProps) {
     <Icon {...props}>
       <rect x="4" y="10" width="16" height="11" />
       <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+    </Icon>
+  );
+}
+
+/**
+ * The tick in the APPROVED button, traced from `design/Changeset.dc.html` (M2-05).
+ *
+ * The artboard draws it at `stroke-width: 3` rather than the 2 every other glyph here uses, and
+ * that is kept: it sits inside a filled green chip at 12px, where the shared weight reads as grey
+ * rather than as a mark. The only icon in this file that overrides it, and the only one that needs
+ * to.
+ */
+export function CheckIcon({ size, className }: { size: number; className?: string }) {
+  return (
+    <svg
+      aria-hidden
+      focusable="false"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={3}
+      strokeLinecap="square"
+      className={className}
+    >
+      <path d="M4 12l5 5L20 6" />
+    </svg>
+  );
+}
+
+/**
+ * The warning triangle beside a caveat on a proposed item, traced from
+ * `design/Changeset.dc.html`. Drawn in `unresolved` there and here, which is the token's own
+ * meaning: a human still has to decide this (M1b).
+ */
+export function WarningIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 3l9 17H3z" />
+      <path d="M12 10v4M12 17v.5" />
+    </Icon>
+  );
+}
+
+/**
+ * The envelope over the Source's subject line, traced from `design/Changeset.dc.html`.
+ */
+export function MailIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="3" y="5" width="18" height="14" />
+      <path d="M3 6l9 7 9-7" />
+    </Icon>
+  );
+}
+
+/**
+ * The arrow between a stored value and a proposed one, traced from `design/Changeset.dc.html`.
+ */
+export function ArrowRightIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4 12h15M14 7l5 5-5 5" />
     </Icon>
   );
 }

@@ -182,6 +182,7 @@ export type Database = {
           created_at: string
           id: string
           organization_id: string
+          refused: Json
           source_id: string
           status: Database["public"]["Enums"]["changeset_status"]
           updated_at: string
@@ -192,6 +193,7 @@ export type Database = {
           created_at?: string
           id?: string
           organization_id: string
+          refused?: Json
           source_id: string
           status?: Database["public"]["Enums"]["changeset_status"]
           updated_at?: string
@@ -202,6 +204,7 @@ export type Database = {
           created_at?: string
           id?: string
           organization_id?: string
+          refused?: Json
           source_id?: string
           status?: Database["public"]["Enums"]["changeset_status"]
           updated_at?: string

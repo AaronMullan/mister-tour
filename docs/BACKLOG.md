@@ -2314,9 +2314,13 @@ testing it against an empty database flatters it badly (ADR 0003).
       **A refused item is returned, never dropped.** Nineteen good proposals should not be lost to a
       twentieth naming a Venue that was never in the context, but an item that silently disappears is
       a proposal the human never sees — the same failure as a context that quietly stops mentioning
-      records. `resolveProposals` returns `{ items, rejected }` and the caller must surface both.
-      **Handed to M2-05**: `rejected` carries a reason written for a human and has nowhere to live in
+      records. `resolveProposals` returns `{ items, refused }` and the caller must surface both.
+      **Handed to M2-05**: `refused` carries a reason written for a human and has nowhere to live in
       the schema; until M2-05 renders it, `npm run probe:extract` prints it.
+      _Both those sentences said `rejected` until M2-05_, which renamed the field and the type
+      (`RefusedProposal`) because `'rejected'` is a value of `changeset_item_status` and means a
+      human turned a proposal down — a different fact from one resolution would not write. Found by
+      M2-05's widening grep rather than by reading, which is what that grep is for.
       _Measured_, twice and for different things.
       `npm run probe:resolve` costs nothing and drives ten hand-written proposals through a real
       grounding index: three written, seven refused — a forward reference to an item not yet
@@ -2441,9 +2445,133 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       the client cannot bypass RLS; those coincide only because supabase-js prefers the session
       token over the constructed key in `Authorization`. And every column name in all eight branches
       matches the real `Insert` types, with all four enums matching value for value.
-- [ ] **M2-05** Changeset review UI — per-item approve/reject, entity resolution choice,
-      before/after on edits.
+- [x] **M2-05** Changeset review UI — per-item approve/reject, entity resolution choice,
+      before/after on edits. `/changeset/[id]`, `design/Changeset.dc.html`.
+      **What this screen exists to prevent is a page of uuids.** `changeset_item.proposed` is column
+      values for a table chosen at runtime — `{"day_id": "b1a5e000-…-0024", "starts_at_local":
+"11:00"}` — and approving that is the one act ADR 0003 requires a human for. So an unreadable
+      proposal is not a cosmetic problem, and most of `src/lib/tour/changeset-review.ts` is the three
+      lookups that turn one into English: the record an update touches (read live, which is also
+      the _before_ half), the reference columns inside `proposed` (`REFERENCE_COLUMNS` is now
+      exported from `extract.ts` rather than restated), and `item/<n>`, which has no row to read and
+      resolves against the other item's `proposed` — "Priya Raghunathan — new, from item 4".
+      **Refusals live in `changeset.refused`, a jsonb array on the Changeset**
+      (`20260825020000_changeset_refused.sql`). Three things decided that. A refusal is not
+      addressable — nothing approves one, applies one or queries one alone — so a table would buy an
+      id nothing references, three policies restating `can_admin_changeset`, and the five list-shaped
+      `rls.sql` edits M2-11 measured, of which exactly one fails when you forget. A column inherits
+      `changeset`'s policies and grants, which is what a fact belonging to the Changeset should do;
+      verified rather than assumed — `anon` holds neither the table nor the column privilege, and
+      `authenticated` holds select and update on it. And it cannot be a `changeset_item` row: the
+      refusals most worth showing are frequently not legal ones ("a create names an existing record"
+      is what `changeset_item_target_id_matches_operation` forbids), and `changeset_item_status`
+      already spends the word `'rejected'` on the human's decision. Written in the same insert that
+      creates the Changeset, because there is no transaction across the two writes and a refusal
+      added afterwards is one a failure in between loses.
+      **The word was renamed everywhere to match** — `RefusedProposal`, `{ items, refused }`. The
+      collision was real: "rejected" was the model's proposal that never reached a human and the
+      human's decision on one that did, in one file.
+      **Entity resolution is shown, not offered, and that is the decision worth arguing with.**
+      ADR 0003 says it "surfaces as a visible choice ('link to existing Accommodation' versus
+      'create new')" and the artboard draws two radios that block approval — but nothing in the
+      pipeline can produce an ambiguous item. `resolveProposals` either resolves a handle to a record
+      or refuses the item, so every card already either edits a named record or creates a new one,
+      and it says which in as many words. Offering the conversion needs a picker over every Venue the
+      organization holds — the screen M1c-07 declined to invent for the same reason — and it is not
+      free even then: converting a `person` create to an update has to drop `email`, which
+      `CREATE_ONLY_COLUMNS` refuses on an update for the invite-redirect reason PR #43 found, and the
+      remainder may be nothing. **Handed to M2-06**, below.
+      **The duplicate Person is drawn as a caveat rather than left to be noticed.** Nothing scopes a
+      Person to an organization, so somebody added but not yet put on a Tour is invisible to the
+      grounding context and gets proposed again (ADR 0003 says so; M2-03 is where it comes from).
+      Every `person` create carries the sentence saying so.
+      **A rejected item that another item depends on says so on the dependent card.** Computed from
+      `item/<n>` against the other item's status, and it is the one thing per-item review is worst at
+      without help — the two cards are frequently not on screen together, so approving the second
+      alone is silently incomplete. M2-06 owns what applying that actually does.
+      **No `WRITE N CHANGES` button**, which the artboard draws. Applying is M2-06 and nothing in
+      this repo writes an approved item to its table, so the footer says that in a sentence — the
+      same call M1c-03 made on two dead tabs and M1c-07 made on ADD DAY.
+      **Nothing links to the route**, deliberately. M2-07's paste box is what creates a Source, and
+      the Tour view's artboard draws no banner, so this ships reachable by URL rather than inventing
+      chrome on an approved screen for one milestone.
+      **Palette deviations from the artboard, both on purpose.** The badge is blue on every target
+      rather than the artboard's mix, and the proposed value is semibold rather than orange — orange
+      has three uses in this system (set time, van call, primary action) and "changed" is not one of
+      them. The artboard's orange is right on its own card, where the value _is_ a set time, and does
+      not generalise. Green stays where it means confirmed: the APPROVED chip.
+      **`REJECT ALL` rejects only what is still undecided**, and the label says the number. Rejecting
+      everything would silently undo approvals the reader had made and scrolled past. Asserted by
+      pressing it on a queue holding one approval: eight rejected, the approval untouched.
+      **Column names are spaced, not translated.** `starts_at_local` renders as `starts at`. A
+      lookup table from sixty column names to sixty labels is the "that is a list, not a rule" hazard
+      — a newly proposable column would render with no label at all, silently.
+      **The Source is rendered verbatim and the artboard's highlighting is not built.** Marking which
+      phrase each proposal came from needs character offsets the model does not return; searching the
+      text for the proposed value would mark the wrong `20:00` on an email that says it twice, which
+      is worse than no highlight on a screen whose whole job is checking.
+      _Measured_, against the local stack and PR #43's real probe Changeset — nine items, one
+      forward reference, three targets. Every state was driven in a browser rather than reasoned
+      about: the `item/3` forward reference rendered as the Person from item 4; `venue_id` and
+      `day_id` uuids rendered as `Juniper Ridge Memorial Library` and `Thu 3 Sep`; approve, reject and
+      undo each wrote and re-rendered; rejecting the Person create made the dependency caveat appear
+      on the `venue_person` card; `REJECT ALL` left the approval alone. The refusals block was driven
+      by writing two rows into `changeset.refused` by hand, since the probe extraction refused
+      nothing — both were removed afterwards, so the local Changeset is still exactly what the model
+      produced. `rls.sql` 152 read + 138 write, `constraints.sql` 78 including two new ones for
+      `changeset_refused_is_array`, `supabase db diff` empty, `npm run build` clean.
+      **The one thing not exercised end to end**: `changeset.status = 'applied'` and
+      `changeset_item.applied_at`. Both are rendered and neither is reachable, because M2-06 is what
+      sets them.
+      _Review triage (PR #46)._ Four findings, four acted on, none rejected. Two were code and both
+      are the shape this repo keeps producing.
+      **The _before_ half of a changed reference read "could not be read", under a comment saying
+      that string means something else.** `referencedIds` collects ids from `changeset_item.proposed`
+      and from `target_id`; the before half is the uuid sitting on the _target row_, which nothing had
+      asked for. So an update proposing a new `venue_id` named the new Venue correctly and struck
+      through "a venue that could not be read" beside it — while the file's own doc says that
+      sentence means a record the reader cannot see or one deleted since the proposal. It meant
+      neither. Six columns were affected. **Invisible to every measurement M2-05 made**, because the
+      probe Changeset proposes no reference column on any update; found by reading the schema against
+      the code. Fixed with a second read pass — what a row points at is not knowable until the row
+      has been read — and reproduced afterwards by hand-writing an item that moves the 2 Sep Day to
+      another Venue: `Juniper Ridge Memorial Library → Lantern Theatre`.
+      **`refusalsOf` promised in prose exactly what it did not do.** Its comment says a `refused`
+      array written by anything other than `resolveProposals` "must not take the screen down"; it
+      validated `reason` and cast `target`, and the renderer called `.toLowerCase()` on the result.
+      An element carrying a reason and no target threw during the Server Component render — and
+      there is no `error.tsx` over this route, so the whole screen 500s and every item that was fine
+      goes with it. That is the born-false shape with the falsifying sentence written directly above
+      the bug. `target` is now checked against `CHANGESET_TARGETS`; an entry without one is dropped,
+      the same rule already applied to a missing reason. `index` is not dropped for — it is a
+      cross-reference rather than the content — and renders as nothing rather than as "the model's
+      0", which read as an off-by-one. Driven with three malformed entries: no target, no index, and
+      `index: 0`. Two rendered, one dropped, no 500.
+      **And one comment that was simply false.** `rejectRemaining` said the zero-undecided state "is
+      not a state the screen can reach: the button is not drawn when the count is zero". The button
+      is not drawn _in the render the reader is looking at_, which is a different claim — two tabs,
+      or two admins on one queue, produce it. The outcome was right anyway; the sentence was not.
+      **What the review checked and did not find** is worth recording, because it is where the next
+      author would otherwise look: the `changeset_item_status` values cannot be escalated through
+      `decideItem`, the zero-row handling matches the day editor's measured shape on both writes,
+      every `TARGET_READ` embed avoids the `source`/`person` ambiguous pair, `wallTimeLabel` is safe
+      on the non-time columns in `MONO_COLUMNS`, and `rls.sql` really does assert admin = 1 against
+      crew, stranger, outsider and all three Share Link populations = 0 on `changeset`.
 - [ ] **M2-06** Apply approved items transactionally, writing provenance.
+      **Inherited from M2-05: the entity-resolution conversion, if it is ever wanted.** ADR 0003
+      describes a visible choice between linking and creating; M2-05 shows which of the two an item
+      is and offers no control to change it, because nothing upstream emits an ambiguous item and the
+      picker has no artboard. If it is built, three things are already known. It is an operation
+      change, not a field edit — `changeset_item_target_id_matches_operation` makes create/update and
+      `target_id` one fact. `CREATE_ONLY_COLUMNS` has to be applied on the way through, or converting
+      a `person` create to an update carries `email` and redirects that Person's next invite. And an
+      item left unchosen has to block approval, which is a state `changeset_item_status` does not
+      have — the artboard's "pick one before this can be approved" is a fourth status or a client-side
+      rule, and it is worth deciding which before drawing it.
+      **Also inherited: nothing refuses to move an item that has already been applied.** It cannot
+      happen until this task exists. When it does, the database is where it belongs — an applied item
+      moved back to `proposed` violates `changeset_item_applied_only_when_approved`, which fires for
+      every writer rather than for one form.
 - [ ] **M2-07** Paste text as a Source.
       **One function inserts `source`, and this task is where that stops being free.** Grepping
       `src/` for a write to that table returns nothing today — `extractChangeset` reads one, and the
@@ -2531,6 +2659,28 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       the forgery inflates a number the forger is the sole reader of. The moment a limit or a bill
       is computed from these rows the grant is wrong, and the write moves behind a trigger or a
       `security definer` function, exactly as `mark_day_viewed` did (M1c-09).
+      **No `created_by`, and this is a decision rather than an omission — recorded here because
+      PR #45's review raised it and the answer only lived in a merged PR comment.** `source`,
+      `share_link` and `person_invite` all record who acted; `model_call` does not, on a table its
+      own migration calls forgeable by the admin it would bill. Deliberate, for as long as the table
+      gates nothing: an actor column would say who a row _claims_ to be from, which is a weaker fact
+      than the row itself and reads as a stronger one. What decides it is that the column cannot be
+      added later without lying — a backfill writes null over exactly the rows M2-11 exists to
+      capture, which is the same "a call cannot be re-measured" argument that put this table in
+      before anything needed it. So the honest reading is that both moves have a cost and the cheap
+      one was taken. **Whoever moves the write behind a trigger or a `security definer` function —
+      which is what reading this table to decide anything requires — adds `created_by` in the same
+      migration**, because at that point the function knows the caller and the value stops being a
+      claim. Doing it before then buys a column nobody can trust.
+      **`no_cache_tokens` is deliberately absent and the migration says why in the wrong place.**
+      `input_tokens` is inclusive of `cache_read_tokens` and `cache_write_tokens` — the AI SDK's
+      `asLanguageModelUsage` sets it from `usage.inputTokens.total` — so fresh input is a
+      subtraction, and anyone reconstructing money by multiplying `input_tokens` by the input rate
+      overcharges every cached call. The migration comment calls the column "the obvious later fix"
+      and ties it to no task, which is how a real hazard becomes nobody's. It is tied to the
+      monetization block under Parked, beside `cost_micros` and `rate_version`, because that is who
+      gets bitten: the value is derivable today and adding the column now would be a column M2-11
+      cannot fill retroactively either.
       **It also cost a decision in `src/lib/supabase/types.ts`, made by the typecheck rather than by
       anyone remembering.** `model_call.source_id` made `_EveryProvenanceIsATarget` fail with no
       human in the loop; the answer is that a meter is not a record extracted out of an email, so it
@@ -2570,7 +2720,12 @@ structured passport/visa/medical fields, and local-first offline editing (ADR 00
     testable in `rls.sql`, and ADR 0002 already puts this kind of answer in a policy.
   - `cost_micros` and `rate_version` on `model_call` — blocked on whether usage is billed at all.
     Two columns and a migration; the rates in the M2-11 migration header are what history would be
-    reconstructed from until then.
+    reconstructed from until then. **`no_cache_tokens` is the third**, and it is the one that will
+    bite first: `input_tokens` already _includes_ `cache_read_tokens` and `cache_write_tokens`, so
+    fresh input is a subtraction and multiplying `input_tokens` by the input rate overcharges every
+    cached call. Derivable today, which is why it was not added — but the first code that turns
+    these rows into money is where the derivation has to be written down, and this is the line that
+    says so.
   - Period accounting — blocked on the per-Tour versus per-month choice, which is the pricing
     decision and not a schema one. Touring is seasonal, so a subscription that pauses in November
     and resumes in March is the normal case rather than churn, and per-active-Tour handles that

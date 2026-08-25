@@ -450,6 +450,13 @@ the link; you are signed in and claimed in one click. Re-running the invite with
 outstanding for that Person and sends a fresh one, which is also the answer to a link that expired
 in somebody's inbox — the sign-in half is good for an hour, the invite for a week.
 
+- **`supabase migration up --local` applies a new migration without a reset**, which is what you
+  want once there is anything in the database worth keeping — a claimed account, an extraction's
+  Changeset, anything a probe wrote. `supabase db reset` replays every migration from zero and
+  takes all of it with it. Measured in M2-05, which added a column to `changeset` against a stack
+  holding M2-04's extraction: the migration applied, the claimed account still signed in, and the
+  nine `changeset_item` rows were still there. Follow either with `npm run db:types`, which CI
+  checks.
 - **`supabase db reset` wipes the authentication account**, so re-run the invite after every one.
   The symptom otherwise is a page saying you are not on a tour, which looks exactly like a bug you
   just introduced.

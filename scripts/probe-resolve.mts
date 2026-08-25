@@ -104,15 +104,15 @@ const proposals = {
   ],
 } as Proposals;
 
-const { items, rejected } = resolveProposals(proposals, index);
+const { items, refused } = resolveProposals(proposals, index);
 
-console.log(`${items.length} written, ${rejected.length} refused\n`);
+console.log(`${items.length} written, ${refused.length} refused\n`);
 for (const item of items) {
   console.log(
     `  ${item.sort_order}  ${item.operation} ${item.target}${item.target_id ? ` ${item.target_id}` : ""}  ${JSON.stringify(item.proposed)}`,
   );
 }
 console.log();
-for (const bad of rejected) {
+for (const bad of refused) {
   console.log(`  item/${bad.index}  ${bad.operation} ${bad.target}: ${bad.reason}`);
 }

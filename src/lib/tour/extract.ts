@@ -220,8 +220,14 @@ type ColumnOf<T extends ChangesetTarget> = keyof (typeof COLUMNS)[T]["shape"] & 
  * Keyed by `ColumnOf`, so a column renamed in `COLUMNS` and not here fails `npm run typecheck`
  * rather than quietly stopping being resolved — which would send the literal `venue/1` to M2-06 as
  * a uuid.
+ *
+ * Exported for M2-05, which has the inverse problem: a stored `proposed` carries a bare uuid in
+ * `day_id` or `venue_id`, and a review screen printing that to a tour manager has printed nothing.
+ * This is the list that says which values are references and to what, so the screen can look the
+ * record up and name it. Same list, one writer — the alternative was a second copy in the review
+ * module, which is exactly the drift `ColumnOf` above exists to prevent.
  */
-const REFERENCE_COLUMNS = {
+export const REFERENCE_COLUMNS = {
   day: { venue_id: "venue" },
   event: { day_id: "day" },
   travel: { day_id: "day" },
@@ -434,8 +440,21 @@ export function extractionInstructions(): string {
 
 /* Turning what came back into rows ----------------------------------------------------------------- */
 
-/** An item the model proposed that will not be written, and the reason a human should be shown. */
-export type RejectedProposal = {
+/**
+ * An item the model proposed that will not be written, and the reason a human should be shown.
+ *
+ * **Refused, not rejected**, and the two words are not interchangeable here. `'rejected'` is a
+ * value of `changeset_item_status` and means a human read a proposal and turned it down. These
+ * never reached a human as proposals at all — resolution would not write them. M2-05 renders both
+ * and they read differently on the screen, so the vocabulary is kept apart in the code, in the
+ * column (`changeset.refused`) and in CONTEXT.md's sense of the words.
+ *
+ * This is the shape stored in `changeset.refused`, and it is a TypeScript type rather than a
+ * schema: one function writes it, one screen reads it, and pinning the object's shape in a CHECK
+ * would be a second copy of it in a language that cannot check the first. The column asserts only
+ * that the whole thing is an array — see the migration.
+ */
+export type RefusedProposal = {
   /** 1-based, matching the `item/<n>` the model would have used. */
   index: number;
   target: ChangesetTarget;
@@ -454,7 +473,7 @@ type ResolvedItem = {
 
 export type ResolvedProposals = {
   items: ResolvedItem[];
-  rejected: RejectedProposal[];
+  refused: RefusedProposal[];
 };
 
 /**
@@ -468,11 +487,13 @@ export type ResolvedProposals = {
  * returns a pair. Nineteen good proposals should not be lost to a twentieth naming a Venue that
  * was never in the context; but an item that silently disappears is a proposal the human never
  * sees, which is the same failure as a context that quietly stops mentioning records. The caller
- * has to surface `rejected` — M2-05 renders them, and until it exists the probe prints them.
+ * has to surface `refused`. `extractChangeset` writes it to `changeset.refused` in the same insert
+ * that creates the Changeset, so it survives to the review screen rather than living only in a
+ * return value the page load after it never sees (M2-05).
  */
 export function resolveProposals(proposals: Proposals, index: GroundingIndex): ResolvedProposals {
   const items: ResolvedItem[] = [];
-  const rejected: RejectedProposal[] = [];
+  const refused: RefusedProposal[] = [];
 
   /*
    * Where `item/<n>` may point, and what it becomes.
@@ -501,7 +522,7 @@ export function resolveProposals(proposals: Proposals, index: GroundingIndex): R
   proposals.items.forEach((item, position) => {
     const at = position + 1;
     const refuse = (reason: string) =>
-      rejected.push({ index: at, target: item.target, operation: item.operation, reason });
+      refused.push({ index: at, target: item.target, operation: item.operation, reason });
 
     if (item.operation === "update" && !item.target_id) {
       refuse("an update names no record to update");
@@ -618,7 +639,7 @@ export function resolveProposals(proposals: Proposals, index: GroundingIndex): R
     });
   });
 
-  return { items, rejected };
+  return { items, refused };
 }
 
 /* Doing it ------------------------------------------------------------------------------------------ */
@@ -627,7 +648,7 @@ export type Extraction = {
   changesetId: string;
   sourceId: string;
   items: ResolvedItem[];
-  rejected: RejectedProposal[];
+  refused: RefusedProposal[];
   /** Rows the model was shown, per target — the log line beside the call (M2-03). */
   shown: Record<ChangesetTarget, number>;
   usage: {
@@ -921,11 +942,26 @@ async function writeChangeset(
   proposals: Proposals,
   context: { index: GroundingIndex },
 ): Promise<Extraction> {
-  const { items, rejected } = resolveProposals(proposals, context.index);
+  const { items, refused } = resolveProposals(proposals, context.index);
 
   const changeset = await supabase
     .from("changeset")
-    .insert({ organization_id: source.organization_id, source_id: source.id })
+    .insert({
+      organization_id: source.organization_id,
+      source_id: source.id,
+      /*
+       * Written here and not in a second statement, which is the one thing this column had to get
+       * right. There is no transaction across the two writes below — the Changeset row exists
+       * before its items do — so a refusal added afterwards is a refusal that a failure in
+       * between loses, and the whole reason the column exists is that a proposal nobody sees is
+       * the failure mode. Refusals are known before either insert (`resolveProposals` is pure and
+       * ran above), so they go in the row that is created first.
+       *
+       * The cast is the same one `proposed` needs below: the generated `Json` type does not
+       * accept a plain object type without one.
+       */
+      refused: refused as unknown as Database["public"]["Tables"]["changeset"]["Insert"]["refused"],
+    })
     .select("id")
     .single();
 
@@ -982,7 +1018,7 @@ async function writeChangeset(
     changesetId: changeset.data.id,
     sourceId: source.id,
     items,
-    rejected,
+    refused,
     shown,
     usage: {
       inputTokens: usage?.inputTokens,

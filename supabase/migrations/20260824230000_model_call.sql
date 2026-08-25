@@ -93,8 +93,11 @@ create table public.model_call (
   -- columns beside it**. Fresh input is `input_tokens - cache_read_tokens - cache_write_tokens`,
   -- and that subtraction is what the rates further down apply to. Anybody reconstructing money
   -- from these rows who multiplies `input_tokens` by the input rate will overcharge every cached
-  -- call. Adding `no_cache_tokens` would make it unambiguous and is the obvious later fix; today
-  -- it is derivable, so this says so rather than adding a column M2-11 cannot fill retroactively.
+  -- call. Adding `no_cache_tokens` would make it unambiguous; today it is derivable, so this says
+  -- so rather than adding a column M2-11 cannot fill retroactively. **It is owned by the
+  -- monetization block under "Parked" in docs/BACKLOG.md**, beside `cost_micros` and
+  -- `rate_version` — "the obvious later fix" was what this said until M2-05, which is a sentence
+  -- with no task behind it and therefore nobody's.
   --
   -- Splitting cached input from uncached input is the whole point of keeping this shape. Cache
   -- reads and cache writes are priced differently from fresh input — an order of magnitude apart in

@@ -447,6 +447,29 @@ begin
   end;
   insert into _results values ('Proposed is an array', 'refused', outcome);
 
+  -- The same hole on the Changeset itself (M2-05). `refused` is iterated by the review screen, so
+  -- a non-array that is nonetheless not null renders as a crash rather than as no refusals.
+  begin
+    update public.changeset set refused = '{}'::jsonb
+     where id = (select v from _fx where k = 'changeset_a');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Refused is an object', 'refused', outcome);
+
+  -- And the shape that is written every time: an array of refusals is accepted, so the constraint
+  -- above is refusing the wrong thing rather than refusing everything.
+  begin
+    update public.changeset
+       set refused = jsonb_build_array(
+             jsonb_build_object('index', 4, 'target', 'venue', 'operation', 'create',
+                                'reason', '`venue/9` is not a venue in the context'))
+     where id = (select v from _fx where k = 'changeset_a');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Refused is an array of refusals', 'accepted', outcome);
+
   /*
    * THE ONE WORTH READING. `person` is an extractable target and `person.auth_user_id` is the
    * column that binds an authentication account to a Person — a binding docs/adr/0005 and M1c-02

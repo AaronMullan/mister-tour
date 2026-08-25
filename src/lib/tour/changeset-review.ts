@@ -1,0 +1,720 @@
+import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
+
+import type {
+  ChangesetItemStatus,
+  ChangesetOperation,
+  ChangesetTarget,
+  Database,
+} from "@/lib/supabase/types";
+
+import { dayAndMonthLabel, parseCalendarDate, wallTimeLabel, weekdayLabel } from "./dates";
+import { REFERENCE_COLUMNS, type RefusedProposal } from "./extract";
+
+/**
+ * Reading a Changeset back out and turning it into something a tour manager can decide on (M2-05)
+ * — `design/Changeset.dc.html`.
+ *
+ * **The thing this file exists to prevent is a screen full of uuids.** `changeset_item.proposed` is
+ * column values for a table chosen at runtime: `{"day_id": "b1a5e000-…-0024", "starts_at_local":
+ * "11:00"}`. Rendered as stored that is a row nobody can approve — and approving it is the one act
+ * ADR 0003 requires a human for, so an unreadable proposal is not a cosmetic problem. Three
+ * separate lookups turn it into English, and each one is a different question:
+ *
+ * - **What record does this item touch?** `target_id` for an update, nothing for a create. Read
+ *   live from its own table, which is also where the *before* half of before-and-after comes from
+ *   — M2-01 refused to snapshot it on the item precisely so this read is current rather than hours
+ *   stale.
+ * - **What do the reference columns inside `proposed` name?** `REFERENCE_COLUMNS` in `extract.ts`
+ *   is the list of which columns are references and to what; it is imported rather than restated,
+ *   because two copies of that list is how `day_id` silently stops being resolved.
+ * - **And what does `item/<n>` name?** A forward reference to a record this same Changeset is
+ *   proposing to create, which by definition has no row to read. It resolves against the *other
+ *   item's* `proposed`, so "the Person created below" is named rather than printed as a handle.
+ *
+ * **Every one of those can answer nothing, and the screen says so rather than falling back.** A
+ * target deleted since the proposal, a Venue in another organization, a reference to an item a
+ * human has just rejected — all three are real and all three render as a stated caveat. The
+ * alternative is an approve button over a line whose meaning the approver cannot check, which is
+ * the failure this whole pipeline is shaped to avoid.
+ *
+ * Pure over rows wherever it can be: `describeItem` takes what was read rather than a client, so
+ * it is answerable without a database (the property that makes `groundingContext` testable, and
+ * the same reason M2-10 will want it).
+ */
+
+/* Reading it -------------------------------------------------------------------------------------- */
+
+/**
+ * The Changeset, the Source behind it, and every item in apply order.
+ *
+ * `source(...)` and not `source:source_id(...)`: PostgREST embeds are named after the table, and
+ * M1a-09 made these foreign keys composite (AGENTS.md). The `person`/`source` pair is the one
+ * ambiguous case in the schema and it is not reached here — nothing on this screen embeds the
+ * Person who dropped the Source, so no `!constraint` hint is needed. Adding one later needs
+ * `person!source_created_by_fkey(full_name)` or it is a PGRST201, not a result (M2-01).
+ */
+export const CHANGESET_REVIEW_COLUMNS = `
+  id, status, created_at, refused,
+  source(id, kind, label, content, created_at, tour(id, name)),
+  changeset_item(id, sort_order, operation, target, target_id, proposed, status, applied_at)
+` as const;
+
+export type ReviewItem = {
+  id: string;
+  sort_order: number;
+  operation: ChangesetOperation;
+  target: ChangesetTarget;
+  target_id: string | null;
+  proposed: Record<string, unknown>;
+  status: ChangesetItemStatus;
+  applied_at: string | null;
+};
+
+export type ReviewSource = {
+  id: string;
+  kind: Database["public"]["Enums"]["source_kind"];
+  label: string | null;
+  content: string | null;
+  created_at: string;
+  tour: { id: string; name: string } | null;
+};
+
+export type ReviewChangeset = {
+  id: string;
+  status: Database["public"]["Enums"]["changeset_status"];
+  created_at: string;
+  /** Raw jsonb. `refusalsOf` is what turns it into something safe to render — never cast it. */
+  refused: unknown;
+  source: ReviewSource | null;
+  changeset_item: ReviewItem[];
+};
+
+/**
+ * A row of one of the eight target tables, as this file needs it.
+ *
+ * An index signature because the columns are decided by `target`, which is a column value. The
+ * embeds below are the only keys read by name, and each renderer checks the shape it found rather
+ * than asserting it.
+ */
+export type TargetRow = { id: string } & Record<string, unknown>;
+
+/** Live rows for every record the items point at, per target. */
+export type TargetRows = Record<ChangesetTarget, Map<string, TargetRow>>;
+
+/**
+ * What to select per target: everything, plus whatever it takes to *name* the row.
+ *
+ * `*` rather than a column list, and that is a decision rather than laziness. `proposed` may carry
+ * any writable column of the target — the union in `extract.ts` decides which, and it changes
+ * there — so a before-and-after built from a fixed list here would render the "before" half of a
+ * newly-proposable column as blank, which reads as "this field is empty" rather than "this screen
+ * did not ask for it". Reached as `authenticated` through RLS like everything else (docs/adr/0002),
+ * so `*` is still only what this reader may see; there is no service-role path here.
+ *
+ * The embeds exist because a record's name is frequently not on its own row: a booking is named by
+ * its Accommodation and its Day, an Event by its Day.
+ */
+const TARGET_READ = {
+  day: "*, venue(name)",
+  event: "*, day(date)",
+  travel: "*, day(date)",
+  accommodation_booking: "*, day(date), accommodation(name)",
+  venue: "*",
+  venue_person: "*, venue(name), person(full_name)",
+  accommodation: "*",
+  person: "*",
+} as const satisfies Record<ChangesetTarget, string>;
+
+const TARGETS = Object.keys(TARGET_READ) as ChangesetTarget[];
+
+function emptyTargetRows(): TargetRows {
+  return Object.fromEntries(TARGETS.map((target) => [target, new Map()])) as TargetRows;
+}
+
+/** `item/<sort_order>` — the forward-reference namespace M2-04 settled on. Never a uuid. */
+const FORWARD_REFERENCE = /^item\/(\d+)$/;
+
+/**
+ * Every record id these items point at, per target — as an update's `target_id` and as a reference
+ * inside `proposed`.
+ *
+ * Exported because the read below and the renderer both need the same answer, and because it is
+ * the pure half: given items, which rows have to be fetched.
+ */
+export function referencedIds(items: ReviewItem[]): Record<ChangesetTarget, Set<string>> {
+  const ids = Object.fromEntries(TARGETS.map((target) => [target, new Set<string>()])) as Record<
+    ChangesetTarget,
+    Set<string>
+  >;
+
+  for (const item of items) {
+    if (item.target_id) {
+      ids[item.target].add(item.target_id);
+    }
+
+    for (const [column, target] of referenceColumnsOf(item.target)) {
+      const value = item.proposed[column];
+
+      // A forward reference is not a row and never will be until M2-06 applies the item it names.
+      if (typeof value === "string" && !FORWARD_REFERENCE.test(value)) {
+        ids[target].add(value);
+      }
+    }
+  }
+
+  return ids;
+}
+
+/**
+ * The ids a set of already-fetched rows point at that are not fetched yet.
+ *
+ * **This is the half `referencedIds` cannot answer, and leaving it out was a real bug.** An update
+ * proposing `venue_id` renders before-and-after through the same lookup, so the *after* names the
+ * new Venue — it is in `proposed`, so it was fetched — and the *before* is the uuid sitting on the
+ * target row, which nothing had asked for. It came out as "a venue that could not be read", struck
+ * through beside a correctly named after, and the file's own doc says that string means a record
+ * the reader cannot see or one deleted since the proposal. It meant neither. Raised by PR #46's
+ * review; reproduced against the schema rather than against the probe Changeset, which happens to
+ * propose no reference column on any update and so could never have shown it.
+ *
+ * It has to be a second pass rather than more of the first: what a target row points at is not
+ * knowable until the target row has been read.
+ */
+function unfetchedReferencesOf(rows: TargetRows): Record<ChangesetTarget, Set<string>> {
+  const ids = Object.fromEntries(TARGETS.map((target) => [target, new Set<string>()])) as Record<
+    ChangesetTarget,
+    Set<string>
+  >;
+
+  for (const target of TARGETS) {
+    for (const row of rows[target].values()) {
+      for (const [column, referenced] of referenceColumnsOf(target)) {
+        const value = row[column];
+
+        if (typeof value === "string" && !rows[referenced].has(value)) {
+          ids[referenced].add(value);
+        }
+      }
+    }
+  }
+
+  return ids;
+}
+
+/**
+ * Fetch rows — one request per target that has any, none for the rest, and a second round for what
+ * the first round turned out to point at.
+ *
+ * **A read that fails and a record that is gone are the same answer here, deliberately.** Both
+ * come back as an absent entry and the renderer says "could not be read", because the two are not
+ * separable from the caller's side and the approver's move is identical either way: do not approve
+ * a line you cannot check. The failure is logged so the difference survives somewhere.
+ *
+ * **Two rounds and never three.** The second exists so the *before* half of a changed reference
+ * names a record instead of apologising for one; those rows are rendered as labels and nothing
+ * follows a reference out of them, so a third round would fetch what nothing reads. Bounded by
+ * construction rather than by a depth counter, which is the honest way to say "this does not
+ * recurse": the second call is passed a set and no items, so there is no shape in which it calls
+ * itself.
+ */
+export async function readTargets(
+  supabase: SupabaseClient<Database>,
+  items: ReviewItem[],
+): Promise<TargetRows> {
+  const rows = emptyTargetRows();
+
+  await fetchInto(supabase, rows, referencedIds(items));
+  await fetchInto(supabase, rows, unfetchedReferencesOf(rows));
+
+  return rows;
+}
+
+/** One request per target that has any ids wanted, merged into `rows`. */
+async function fetchInto(
+  supabase: SupabaseClient<Database>,
+  rows: TargetRows,
+  wanted: Record<ChangesetTarget, Set<string>>,
+): Promise<void> {
+  await Promise.all(
+    TARGETS.map(async (target) => {
+      const ids = [...wanted[target]].filter((id) => !rows[target].has(id));
+
+      if (ids.length === 0) {
+        return;
+      }
+
+      /*
+       * The target is a column value, so the generated types cannot narrow this call — there is no
+       * literal table name to narrow against. Cast once, here, to the shape actually used, rather
+       * than reaching for `any` and losing the rest of the file's types with it. The polymorphic
+       * reference is M2-01's stated price for a single review queue over eight tables.
+       */
+      const query = supabase.from(target) as unknown as {
+        select(columns: string): {
+          in(
+            column: string,
+            values: string[],
+          ): PromiseLike<{ data: TargetRow[] | null; error: PostgrestError | null }>;
+        };
+      };
+
+      const { data, error } = await query.select(TARGET_READ[target]).in("id", ids);
+
+      if (error) {
+        console.error("[changeset-review] could not read", target, error.code, error.message);
+        return;
+      }
+
+      for (const row of data ?? []) {
+        rows[target].set(row.id, row);
+      }
+    }),
+  );
+}
+
+/* Naming a record --------------------------------------------------------------------------------- */
+
+/** The word for a target, in CONTEXT.md's vocabulary. */
+export const TARGET_NOUN: Record<ChangesetTarget, string> = {
+  day: "Day",
+  event: "Event",
+  travel: "Travel",
+  /*
+   * "Booking", not "Hotel" — the artboard's badge says HOTEL and CONTEXT.md's `_Avoid_` line says
+   * not to, and AGENTS.md says those lines are deliberate. The glossary's own distinction is the
+   * reason it matters here rather than being pedantry: an Accommodation is the place and survives
+   * across Tours, a booking of one belongs to a Day, and this screen proposes writes to both
+   * tables in the same list.
+   */
+  accommodation_booking: "Booking",
+  venue: "Venue",
+  venue_person: "Venue contact",
+  accommodation: "Accommodation",
+  person: "Person",
+};
+
+function text(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+function embedded(row: TargetRow, key: string, field: string): string | null {
+  const value = row[key];
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? text((value as Record<string, unknown>)[field])
+    : null;
+}
+
+/** `Wed 2 Sep` from a calendar date, or the raw string if it is not one. */
+function dateLabel(value: unknown): string | null {
+  const raw = text(value);
+
+  if (!raw) {
+    return null;
+  }
+
+  const date = parseCalendarDate(raw);
+  return date ? `${weekdayLabel(date)} ${dayAndMonthLabel(date)}` : raw;
+}
+
+/**
+ * What to call a record on this screen.
+ *
+ * Every branch can answer null, and every caller has a sentence for that — a Person with no name
+ * and a Venue with no name are both legal rows, and a booking whose Accommodation the reader
+ * cannot see is the ordinary case rather than an error (docs/adr/0002 scopes those
+ * organization-wide records independently of the Tour).
+ */
+export function labelOfRow(target: ChangesetTarget, row: TargetRow): string | null {
+  switch (target) {
+    case "day":
+      return (
+        [dateLabel(row.date), embedded(row, "venue", "name")].filter(Boolean).join(" · ") || null
+      );
+    case "event":
+      return (
+        [text(row.title), dateLabel(embedded(row, "day", "date"))].filter(Boolean).join(" · ") ||
+        null
+      );
+    case "travel":
+      return (
+        [text(row.carrier), text(row.reference), text(row.mode)].filter(Boolean).join(" ") || null
+      );
+    case "accommodation_booking":
+      return (
+        [embedded(row, "accommodation", "name"), dateLabel(embedded(row, "day", "date"))]
+          .filter(Boolean)
+          .join(" · ") || null
+      );
+    case "venue":
+    case "accommodation":
+      return text(row.name);
+    case "venue_person":
+      return (
+        [embedded(row, "person", "full_name"), embedded(row, "venue", "name")]
+          .filter(Boolean)
+          .join(" at ") || null
+      );
+    case "person":
+      return text(row.full_name);
+  }
+}
+
+/**
+ * What to call a record that does not exist yet — read off the item proposing to create it.
+ *
+ * Deliberately narrower than `labelOfRow`: a proposal carries only the columns the Source
+ * mentioned, so there is nothing to join to and frequently nothing but a name.
+ */
+export function labelOfProposed(
+  target: ChangesetTarget,
+  proposed: Record<string, unknown>,
+): string | null {
+  switch (target) {
+    case "day":
+      return dateLabel(proposed.date);
+    case "event":
+      return text(proposed.title);
+    case "travel":
+      return [text(proposed.carrier), text(proposed.reference)].filter(Boolean).join(" ") || null;
+    case "venue":
+    case "accommodation":
+      return text(proposed.name);
+    case "person":
+      return text(proposed.full_name);
+    case "venue_person":
+      return text(proposed.role);
+    case "accommodation_booking":
+      return text(proposed.confirmation_code);
+  }
+}
+
+/* Describing one item ----------------------------------------------------------------------------- */
+
+/** One rendered value: the string, and whether it is the kind of thing that wants tabular digits. */
+export type Rendered = {
+  text: string;
+  mono: boolean;
+  /** Set when the value names another record, so the screen can say what it could not resolve. */
+  unresolved?: boolean;
+};
+
+export type ReviewField = {
+  column: string;
+  /** The value on the record now. Null for a create, and null when the record could not be read. */
+  before: Rendered | null;
+  after: Rendered;
+};
+
+export type ItemDescription = {
+  /** The record this line writes to, named — or what it will create. */
+  headline: string;
+  /** `Edit` or `Create`, as a word rather than as a colour. */
+  verb: string;
+  noun: string;
+  /** True when the item edits a record that could not be read back. */
+  targetMissing: boolean;
+  fields: ReviewField[];
+  /** Sentences the approver has to see before deciding. Never decorative. */
+  caveats: string[];
+};
+
+function referenceColumnsOf(target: ChangesetTarget): [string, ChangesetTarget][] {
+  return Object.entries(REFERENCE_COLUMNS[target] as Record<string, ChangesetTarget>);
+}
+
+/** Columns whose value is a wall time or a local timestamp — digits, so they go in the mono face. */
+const MONO_COLUMNS = new Set([
+  "date",
+  "starts_at_local",
+  "ends_at_local",
+  "check_in_local",
+  "check_out_local",
+  "depart_at_local",
+  "arrive_at_local",
+  "confirmation_code",
+  "reference",
+  "room_count",
+  "capacity",
+  "phone",
+  "email",
+  "timezone",
+  "depart_timezone",
+  "arrive_timezone",
+  "day_offset",
+  "arrive_day_offset",
+]);
+
+/**
+ * A stored value as a string.
+ *
+ * `wallTimeLabel` trims the seconds a Postgres `time` column arrives with, so a proposed `20:45`
+ * and a stored `20:45:00` do not render as a change when they are one — before-and-after is the
+ * whole point of the row and a spurious difference is worse than none.
+ */
+function renderValue(column: string, value: unknown): Rendered | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  const mono = MONO_COLUMNS.has(column);
+
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+
+    if (trimmed.length === 0) {
+      return null;
+    }
+
+    return { text: mono ? wallTimeLabel(trimmed) : trimmed, mono };
+  }
+
+  if (typeof value === "number" || typeof value === "boolean") {
+    return { text: String(value), mono: true };
+  }
+
+  // An object or an array in a column map is not something a human can approve, and it is not
+  // something M2-06 can write either. Shown as what it is rather than as `[object Object]`.
+  return { text: JSON.stringify(value), mono: true, unresolved: true };
+}
+
+/**
+ * A reference column's value, resolved to the name of the thing it points at.
+ *
+ * Three outcomes and they are three different sentences on the screen. An existing record names
+ * itself. A forward reference names what the item it points at will create, with that item's
+ * position, because "the Person created by item 4" is checkable against the card four rows down
+ * and a bare `item/3` is not. Anything else — a record the reader cannot see, one deleted since
+ * the proposal, an item whose reference points nowhere — says so, and the caller turns that into a
+ * caveat rather than letting it read as a value.
+ */
+function renderReference(
+  target: ChangesetTarget,
+  value: unknown,
+  rows: TargetRows,
+  itemsBySortOrder: Map<number, ReviewItem>,
+): Rendered {
+  const noun = TARGET_NOUN[target].toLowerCase();
+  const raw = text(value);
+
+  if (!raw) {
+    return { text: `no ${noun} named`, mono: false, unresolved: true };
+  }
+
+  const forward = FORWARD_REFERENCE.exec(raw);
+
+  if (forward) {
+    const sortOrder = Number(forward[1]);
+    const item = itemsBySortOrder.get(sortOrder);
+
+    if (!item) {
+      return {
+        text: `an item that is not in this Changeset (${raw})`,
+        mono: false,
+        unresolved: true,
+      };
+    }
+
+    const named = labelOfProposed(item.target, item.proposed);
+
+    return {
+      text: `${named ?? `the ${noun}`} — new, from item ${sortOrder + 1}`,
+      mono: false,
+    };
+  }
+
+  const row = rows[target].get(raw);
+  const named = row ? labelOfRow(target, row) : null;
+
+  if (!row) {
+    return { text: `a ${noun} that could not be read`, mono: false, unresolved: true };
+  }
+
+  return { text: named ?? `an unnamed ${noun}`, mono: false };
+}
+
+/**
+ * Everything the card needs, from the item and what was read — no client, no further queries.
+ *
+ * The order of `fields` is the order the columns appear in `proposed`, which is the order the model
+ * wrote them. Not sorted: a reader comparing the card against the email beside it is following the
+ * email, and re-ordering the fields makes that harder for no gain.
+ */
+export function describeItem(
+  item: ReviewItem,
+  rows: TargetRows,
+  itemsBySortOrder: Map<number, ReviewItem>,
+): ItemDescription {
+  const noun = TARGET_NOUN[item.target];
+  const references = new Map(referenceColumnsOf(item.target));
+  const targetRow = item.target_id ? (rows[item.target].get(item.target_id) ?? null) : null;
+  const targetMissing = item.operation === "update" && targetRow === null;
+  const caveats: string[] = [];
+
+  const fields: ReviewField[] = Object.entries(item.proposed).map(([column, value]) => {
+    const referenced = references.get(column);
+    const after = referenced
+      ? renderReference(referenced, value, rows, itemsBySortOrder)
+      : (renderValue(column, value) ?? { text: "cleared", mono: false });
+
+    const before = targetRow
+      ? referenced
+        ? renderReference(referenced, targetRow[column], rows, itemsBySortOrder)
+        : renderValue(column, targetRow[column])
+      : null;
+
+    return { column, before, after };
+  });
+
+  if (targetMissing) {
+    caveats.push(
+      "The record this edits could not be read — it may have been removed since this was proposed, " +
+        "in which case applying it would change nothing.",
+    );
+  }
+
+  /*
+   * A forward reference to an item the human has just rejected. M2-06 owns what applying that does;
+   * saying it here is the point of reviewing item by item at all, because the two cards are
+   * frequently not on screen together and approving the second alone is silently incomplete.
+   */
+  for (const [column, referencedTarget] of references) {
+    const value = item.proposed[column];
+    const forward = typeof value === "string" ? FORWARD_REFERENCE.exec(value) : null;
+    const depended = forward ? itemsBySortOrder.get(Number(forward[1])) : undefined;
+
+    if (depended && depended.status === "rejected") {
+      caveats.push(
+        `This names the ${TARGET_NOUN[referencedTarget].toLowerCase()} from item ` +
+          `${depended.sort_order + 1} (${column}), which has been rejected. Approving this on its ` +
+          `own leaves it pointing at nothing.`,
+      );
+    }
+  }
+
+  /*
+   * The duplicate a tour admin will meet and should not read as a bug. Nothing scopes a Person to
+   * an organization, so the grounding context shows a reader the colleagues they share a Tour with
+   * and the contacts at Venues they can see (M2-03, docs/adr/0003) — somebody added but not yet put
+   * on a Tour is invisible to extraction and is proposed again. ADR 0003 says so in as many words,
+   * and this is the one place a human is in a position to notice it.
+   */
+  if (item.operation === "create" && item.target === "person") {
+    caveats.push(
+      "A Person who is not yet on a Tour is invisible to extraction, so somebody already on file " +
+        "can be proposed again here. Reject this if you know them.",
+    );
+  }
+
+  const headline =
+    item.operation === "update"
+      ? ((targetRow && labelOfRow(item.target, targetRow)) ?? `This ${noun.toLowerCase()}`)
+      : (labelOfProposed(item.target, item.proposed) ?? `A new ${noun.toLowerCase()}`);
+
+  return {
+    headline,
+    verb: item.operation === "update" ? "Edit" : "Create",
+    noun,
+    targetMissing,
+    fields,
+    caveats,
+  };
+}
+
+/* The state of the whole queue -------------------------------------------------------------------- */
+
+export type ReviewCounts = {
+  total: number;
+  approved: number;
+  rejected: number;
+  undecided: number;
+};
+
+export function countDecisions(items: ReviewItem[]): ReviewCounts {
+  const approved = items.filter((item) => item.status === "approved").length;
+  const rejected = items.filter((item) => item.status === "rejected").length;
+
+  return {
+    total: items.length,
+    approved,
+    rejected,
+    undecided: items.length - approved - rejected,
+  };
+}
+
+/**
+ * Apply order, which is also reading order.
+ *
+ * `sort_order` is unique per Changeset and load-bearing rather than presentational — a forward
+ * reference resolves against the position of the item it names (M2-01) — so this sorts on it and
+ * never on what PostgREST returned. An embed comes back in heap order, which moves when a row is
+ * updated: without this, approving one item reshuffles the list under the person working down it.
+ * The day editor was bitten by exactly that (`inScheduleOrder`).
+ */
+export function inApplyOrder(items: ReviewItem[]): ReviewItem[] {
+  return [...items].sort((a, b) => a.sort_order - b.sort_order);
+}
+
+/**
+/**
+ * A refusal as this screen renders it — `index` may be absent, where the stored shape's is not.
+ *
+ * See `refusalsOf` for why the two types differ: what `resolveProposals` writes and what this
+ * screen may be handed are not the same guarantee, and pretending otherwise is what the cast this
+ * replaces was doing.
+ */
+export type ReviewRefusal = Omit<RefusedProposal, "index"> & { index: number | null };
+
+/**
+ * The refusals, as stored.
+ *
+ * `changeset.refused` is jsonb and the CHECK on it asserts only that it is an array, so this reads
+ * defensively: the shape of each element is a TypeScript type (`RefusedProposal`), and a row
+ * written by something other than `resolveProposals` — a hand-run UPDATE, a future writer — must
+ * not take the screen down.
+ *
+ * **The first version said exactly that and did not do it**, which is the born-false shape this
+ * repo keeps producing. `target` was cast rather than checked, and the renderer calls
+ * `TARGET_NOUN[entry.target].toLowerCase()` — so an element carrying a `reason` and no `target`
+ * survived the guard and threw during the Server Component render. There is no `error.tsx` over
+ * this route, so the whole screen 500s and every item that was fine goes with it. That is precisely
+ * the case the paragraph above claims to handle, and the PR that shipped it drove this block from
+ * hand-written rows. Raised by PR #46's review.
+ *
+ * **What is dropped and what is merely absent.** A refusal with no reason is dropped, because it
+ * tells the approver nothing they can act on; one whose `target` is not a real `changeset_target`
+ * is dropped, because "the model proposed something, about nothing in particular" is the same
+ * emptiness. `index` is neither — it is a cross-reference, not the content — so a missing or
+ * nonsensical one leaves the refusal standing and unnumbered rather than throwing it away, and
+ * never renders as `0`, which reads as an off-by-one rather than as an absence.
+ */
+export function refusalsOf(value: unknown): ReviewRefusal[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.flatMap((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return [];
+    }
+
+    const record = entry as Record<string, unknown>;
+    const reason = text(record.reason);
+    const target = TARGETS.find((known) => known === record.target);
+
+    if (!reason || !target) {
+      return [];
+    }
+
+    return [
+      {
+        index:
+          typeof record.index === "number" && Number.isInteger(record.index) && record.index > 0
+            ? record.index
+            : null,
+        target,
+        operation: record.operation === "update" ? "update" : "create",
+        reason,
+      } satisfies ReviewRefusal,
+    ];
+  });
+}

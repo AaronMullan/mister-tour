@@ -64,7 +64,7 @@ const result = await extractChangeset(supabase, { sourceId: source.data.id, now:
 const elapsed = Date.now() - started;
 
 console.log(
-  `changeset ${result.changesetId} — ${result.items.length} items, ${result.rejected.length} refused`,
+  `changeset ${result.changesetId} — ${result.items.length} items, ${result.refused.length} refused`,
 );
 console.log(`${elapsed}ms  ${JSON.stringify(result.usage)}  ${result.model}\n`);
 
@@ -75,6 +75,6 @@ for (const item of result.items) {
   console.log(`    ${JSON.stringify(item.proposed)}`);
 }
 
-for (const bad of result.rejected) {
+for (const bad of result.refused) {
   console.log(`REFUSED item/${bad.index} (${bad.operation} ${bad.target}): ${bad.reason}`);
 }
