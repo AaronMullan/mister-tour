@@ -42,6 +42,12 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
+      # The only assertion in this repo that runs a lib function and fails on the answer — the
+      # other checks of this kind are type-level (`src/lib/supabase/types.ts`) and the sibling
+      # probes print rather than exit non-zero. It is here because the distinction it guards was
+      # got wrong six times, each time invisibly, because nothing ran it. Needs no database and no network, so it costs a second and gates every PR.
+      - run: npm run probe:dates
+
   # The gate that matters. Brings up a throwaway Postgres, replays every migration from zero, and
   # runs the RLS suite against the result — so this checks the migrations as well as the policies.
   # No production credential is involved.

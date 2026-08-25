@@ -9,7 +9,12 @@ import type {
   Visibility,
 } from "@/lib/supabase/types";
 import { CHANGESET_TARGETS } from "@/lib/supabase/types";
-import { parseCalendarDate, wallTimeLabel, weekdayLabel } from "@/lib/tour/dates";
+import {
+  matchLocalDateTime,
+  parseCalendarDate,
+  wallTimeLabel,
+  weekdayLabel,
+} from "@/lib/tour/dates";
 import { todayDayId } from "@/lib/tour/day-list";
 import { inScheduleOrder } from "@/lib/tour/day-sheet";
 
@@ -829,29 +834,30 @@ function wallTime(value: string | null): string | null {
 }
 
 /**
- * `2026-09-02 15:00` — and it is a separate helper because two columns here are not `time` at all.
+ * `2026-09-02 15:00` for the two `timestamp` columns, wrapping `matchLocalDateTime`.
  *
- * `accommodation_booking.check_in_local` and `check_out_local` are `timestamp` (`core_schema.sql`),
- * so PostgREST sends `"2026-09-02T15:00:00"`. `wallTimeLabel` matches `^HH:MM` and documents that
- * anything else comes back unchanged, so putting one through it emitted the ISO string verbatim,
- * under a legend two blocks above saying times here are "never instants and never UTC" — beside a
- * `context_built_at` that genuinely is UTC and looks identical. **Neither fixture booking sets
- * either column** (`select count(*) … where check_in_local is not null` answers 0), which is why
- * building the seeded tour never showed it.
+ * **The function moved to `src/lib/tour/dates.ts` in M2-05 and the reason it moved is worth the
+ * line.** It was written here, privately, when M2-03 found `check_in_local` rendering as raw ISO in
+ * the grounding context — and being private is exactly why M2-05 reproduced the identical bug on
+ * the review screen, rendering the same two columns from the same table with the `T` still in them.
+ * A fix nobody else can find is a fix that gets made twice. `dates.ts` is where AGENTS.md says date
+ * handling lives, and it is where `wallTimeLabel` — whose "returns anything else unchanged" is the
+ * whole reason this exists — already was.
  *
- * Rendered with a space rather than the `T`, so it cannot be mistaken for the one UTC instant in
- * the document, and with the date kept: a check-out is routinely on a different date from the Day
- * the booking hangs off.
+ * The null handling stays here because that is this file's shape: every `field` value is nullable
+ * and a section renders nothing for a null.
  */
-const LOCAL_DATE_TIME = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/;
-
 function localDateTime(value: string | null): string | null {
-  if (!value) {
-    return null;
-  }
-
-  const match = LOCAL_DATE_TIME.exec(value);
-  return match ? `${match[1]} ${match[2]}` : value;
+  // `?? value` keeps the echo-on-decline SHAPE: a value that is not a local date-time is emitted as
+  // it came, and `field` drops it if it is blank. `matchLocalDateTime` answers null for "declined"
+  // rather than echoing its input — see the note on it in `dates.ts`.
+  //
+  // Not "behaviour exactly as it was", which is what this said until the comment audit. What counts
+  // as a local date-time narrowed in the same commit, so `"2026-02-31T15:00"` and an offset-bearing
+  // value are declined now where they used to be converted. No value from the database can be
+  // either — both columns are `timestamp` — so the emitted context is unchanged in practice, and
+  // "in practice" is the honest qualifier the first version left out.
+  return value === null ? null : (matchLocalDateTime(value) ?? value);
 }
 
 /**

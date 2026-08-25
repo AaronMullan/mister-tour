@@ -23,6 +23,7 @@
     "db:test": "npm run db:test:rls && npm run db:test:constraints",
     "db:test:rls": "psql \"$SUPABASE_DB_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/rls.sql",
     "db:test:constraints": "psql \"$SUPABASE_DB_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/constraints.sql",
+    "probe:dates": "node --import ./scripts/at-register.mjs scripts/probe-dates.mts",
     "probe:grounding": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-grounding.mts",
     "probe:resolve": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-resolve.mts",
     "probe:extract": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-extract.mts"

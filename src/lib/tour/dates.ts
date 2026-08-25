@@ -298,13 +298,128 @@ export function zoneAbbreviation(timeZone: string, date: Date): string | null {
  * Truncated rather than formatted, deliberately. `Intl` would need an instant to format, which
  * means resolving a wall time against a zone to print the same digits back — and the digits are
  * the point: this is the number somebody typed into the advance, and it is rendered unconverted
- * (docs/adr/0001). Anything that is not `HH:MM…` comes back as-is rather than being mangled.
+ * (docs/adr/0001).
+ *
+ * **THE RANGES ARE PART OF THE PATTERN, and were not until they were measured.** `\d{2}` accepts
+ * `25:00` and `20:60`, which Postgres refuses outright — so the approver was shown a clean, readable
+ * time for a value M2-06 cannot write. Worse, `\d{2}` on the seconds accepted `20:45:60`, which
+ * Postgres *rounds up to* `20:46:00`, while this rendered the truncated `20:45`: the approver reads
+ * one time and a different one is stored. A shape check that is not a range check is a check that
+ * says a wrong value is fine, and that is the whole failure this screen exists to prevent.
+ *
+ * `24:00:00` is refused too, and that one is a judgement rather than a range. Postgres accepts it as
+ * an end-of-day marker, but this app models after-midnight with `event.day_offset` (docs/adr/0001),
+ * so an hour of 24 is not a thing anything here means — flagging it is more use than rendering it.
+ *
+ * **Two functions below, and the split is the point.** `matchWallTime` answers null when the value
+ * is not a wall time; `wallTimeLabel` echoes it back. A caller deciding *whether* this is a time
+ * needs the first — the second cannot answer it, because `"20:45"` converts to itself, so a
+ * successful match and a refusal are the same string. The four display callers — one in `grounding.ts`, three in `day-sheet.ts` — want the second.
+ *
+ * **That last sentence was here and was false, and this is the fourth time the same defect has
+ * been found in this pair of functions.** The pattern was anchored only at the start while the
+ * function returns its two captured groups, so anything merely *beginning* with `HH:MM` was
+ * silently cut down to it — `"20:45 doors 19:00"` became `"20:45"`, and `"12:30-XYZ"`, an
+ * unremarkable `travel.reference`, became `"12:30"`. Invisible for as long as every caller passed a
+ * `time` column, which was true until M2-05 put model-proposed text through it: nothing validates
+ * those values, `WALL_TIME` in `src/lib/tour/extract.ts` is a bare `z.string()` with a description,
+ * so the approver could be shown `20:45` and approve `"20:45 doors 19:00"`. Found by PR #47's
+ * second review round, reproduced through `describeItem` rather than against the regex, and it is
+ * the same bug this file's other renderer had — which is why the anchor now goes on both and
+ * `npm run probe:dates` asserts it.
  */
-const WALL_TIME = /^(\d{2}):(\d{2})/;
+const WALL_TIME = /^([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/;
 
-export function wallTimeLabel(value: string): string {
+/**
+ * `21:00`, or **null when this is not a wall time at all** — the question a caller choosing between
+ * renderers actually has.
+ *
+ * `wallTimeLabel` below cannot answer it: it echoes its input on a decline, so "did this convert?"
+ * becomes a string comparison, and that comparison is wrong for exactly the values that matter.
+ * `"20:45"` converts to itself, so a *successful* match is indistinguishable from a refusal. M2-05's
+ * review screen used that comparison to decide whether a time was readable and flagged every
+ * already-tidy `20:45` as unreadable — caught by `npm run probe:dates` within a minute of the probe
+ * being made to call the real code instead of a copy of it.
+ */
+export function matchWallTime(value: string): string | null {
   const match = WALL_TIME.exec(value);
-  return match ? `${match[1]}:${match[2]}` : value;
+  // Zero-padded on the way out. The hour is `[01]?\d|2[0-3]` — optional leading zero, still ranged
+  // — because `'9:30'::time` is `09:30:00` to Postgres and an unpadded hour is an ordinary thing
+  // for a model to return; refusing it would flag a value the database accepts as one this screen
+  // cannot read, which is a different and false complaint. This comment said `\d{1,2}` until the
+  // audit caught it, which would have accepted `25` and `99` and undone the ranges above.
+  return match ? `${match[1].padStart(2, "0")}:${match[2]}` : null;
+}
+
+/** The same, echoing its input when it declines — for the callers that are rendering, not deciding. */
+export function wallTimeLabel(value: string): string {
+  return matchWallTime(value) ?? value;
+}
+
+/**
+ * `2026-09-02 15:00` — the other kind of local time, and the reason it needs its own function is
+ * the sentence directly above this one.
+ *
+ * `accommodation_booking.check_in_local` and `check_out_local` are `timestamp` rather than `time`
+ * (`core_schema.sql`), so PostgREST sends `"2026-09-02T15:00:00"`. `wallTimeLabel` matched
+ * `^HH:MM` as a *prefix* and returned anything else unchanged — so putting one of these through it
+ * emits the ISO string verbatim, and an ISO string with a `T` in it reads as a UTC instant. These
+ * are local wall times that are never converted (docs/adr/0001), so that is exactly the wrong
+ * thing to look like.
+ *
+ * **Rendered with a space rather than the `T`**, and with the date kept: a check-out is routinely
+ * on a different date from the Day the booking hangs off.
+ *
+ * **It lives here rather than in `src/lib/tour/grounding.ts`, which is where it was written and is
+ * the wrong place — and being in the wrong place cost this exactly what it was written to
+ * prevent.** M2-03 found the raw ISO in the grounding context and fixed it there, privately; M2-05
+ * then rendered the same two columns on the review screen and reproduced the same bug, because the
+ * fix was not somewhere a second caller would find it. AGENTS.md says date handling lives in this
+ * file, and this is the case that says why: the pair belongs together, since the first one's "comes
+ * back as-is" is precisely what makes the second one necessary.
+ *
+ * **Neither fixture booking sets either column** (`select count(*) … where check_in_local is not
+ * null` answers 0), which is why building the seeded tour never showed it either time.
+ *
+ * **ANCHORED AT BOTH ENDS, and the first version was not.** This returns its two captured groups
+ * and drops everything after them, so an unanchored pattern silently truncates any string that
+ * merely *starts* with a date — `"2026-09-02 16:00 lobby call, keys at the desk"` came back as
+ * `"2026-09-02 16:00"`. That was harmless while the only caller passed two `timestamp` columns and
+ * became a real bug the moment M2-05 dispatched on the value instead: every extractable target has
+ * a free-text `notes`, so an approver could be shown a truncated note and approve the whole one.
+ * Reproduced before fixing, and it is the reason to be suspicious of a helper that was safe only
+ * because of who happened to call it.
+ *
+ * **The `$` also declines a `timestamptz`**, which is deliberate rather than incidental.
+ * `"2026-09-02T16:00:00+00:00"` used to match and render as `2026-09-02 16:00` — a UTC instant
+ * printed as though it were an unconverted wall time, which is the exact confusion docs/adr/0001
+ * exists to prevent. **A model can propose one**, which is narrower than "no column is one": the two
+ * booking columns are unvalidated `z.string()` in `extract.ts`, so `"2026-09-02T15:00:00Z"` is an
+ * ordinary thing for a field described as `YYYY-MM-DDTHH:MM` to come back as. Declining is right —
+ * this cannot honestly convert it — and `describeItem` marks such a value unresolved rather than
+ * letting it sit on the approval screen looking like an ordinary string.
+ *
+ * **Null means declined, and this returned the input unchanged until PR #47's second round.** That
+ * made "did it convert?" a string comparison at every call site — and a value already in
+ * `YYYY-MM-DD HH:MM` form converts to itself, so a successful match read as a decline. Nothing
+ * rendered wrongly, because the fallback produced the same characters; but a caller could not ask
+ * this function the question it actually has, and the comment over `renderValue` described a
+ * mechanism the code did not implement. A caller wanting the old shape writes `?? value`, which is what
+ * `wallTimeLabel` does for its own four display callers.
+ */
+const LOCAL_DATE_TIME = /^(\d{4}-\d{2}-\d{2})[T ](([01]\d|2[0-3]):[0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/;
+
+/**
+ * **The date half is validated by `parseCalendarDate`, not by the pattern**, and the two catch
+ * different things. A regex can bound a month to 01–12 and a day to 01–31 and still wave through
+ * `2026-02-31`, which Postgres rolls into the 3rd of March — the same silent-rollover trap
+ * `parseCalendarDate` was written for at the top of this file, and the same "shown is not stored"
+ * failure the time ranges above close. So the shape and the time ranges come from the pattern, and
+ * whether the date exists comes from the function that already knows.
+ */
+export function matchLocalDateTime(value: string): string | null {
+  const match = LOCAL_DATE_TIME.exec(value);
+  return match && parseCalendarDate(match[1]) ? `${match[1]} ${match[2]}` : null;
 }
 
 const clockFormatters = new Map<string, Intl.DateTimeFormat>();

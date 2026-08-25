@@ -2551,6 +2551,112 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       not a state the screen can reach: the button is not drawn when the count is zero". The button
       is not drawn _in the render the reader is looking at_, which is a different claim — two tabs,
       or two admins on one queue, produce it. The outcome was right anyway; the sentence was not.
+      **A fifth thing, found after the merge and fixed in a follow-up: M2-03 had already diagnosed
+      the bug this screen shipped.** `accommodation_booking.check_in_local` and `check_out_local`
+      are `timestamp`, not `time`, so they arrive as `"2026-09-02T16:00:00"` — and `wallTimeLabel`
+      returns anything that is not `HH:MM…` unchanged by design, so the review screen printed the
+      raw ISO string. An ISO string with a `T` in it reads as a UTC instant, and these are local
+      wall times that are never converted (docs/adr/0001). M2-03 hit this exact pair of columns in
+      the grounding context, fixed it, and wrote down why the `T` had to go.
+      **The reason it happened twice is where the fix lived.** `localDateTime` was a private
+      function in `src/lib/tour/grounding.ts`, so the second caller could not find it — a fix nobody
+      else can reach is a fix that gets made twice. It is now `matchLocalDateTime` in
+      `src/lib/tour/dates.ts`, which is where AGENTS.md says date handling lives and where
+      `wallTimeLabel` already was; the two are a pair, since the first one's "returns anything else
+      unchanged" is precisely what makes the second one necessary. `grounding.ts` keeps a one-line
+      wrapper for its own null handling and the regex moved character-identical.
+      **The dispatch is on the value, not on a list of columns, and the first draft was the list.**
+      That draft had `travel.depart_at_local` and `arrive_at_local` in it, which are `time` — a
+      guess, checked against `information_schema` only afterwards, and wrong. Only the two booking
+      columns are timestamps. That draft was replaced with a value-shaped rule, and **the rule was
+      the wrong answer too, for the opposite reason** — the third review round measured it. A value
+      does not carry enough to decide: `"2026-09-02T08:00"` is a perfectly good local date-time and
+      a nonsense `starts_at_local`, so dispatching on it rendered a tidy `2026-09-02 08:00` for a
+      column Postgres silently strips the date from, and a tidy `16:00` for a `timestamp` column
+      Postgres refuses outright. Both are shown-and-stored divergence on the approval screen. The
+      column decides what the value must be, so the dispatch is two explicit sets — checked against
+      `information_schema`, with a seventh `*_local` column arriving unlisted falling through to
+      plain text, which converts nothing and is the safe direction.
+      **Swept for a third instance and there is not one.** Grepping every renderer of those two
+      columns outside the two already fixed returns nothing, and `src/lib/tour/day-sheet.ts` — the
+      one other file using `wallTimeLabel` — only ever puts `event.starts_at_local` through it,
+      which is a `time` and correct. The Day Sheet does not print a check-in at all.
+      **The follow-up's own review then found that the fix had shipped a worse bug than the one it
+      fixed, which is the third time this distinction has been got wrong.** `LOCAL_DATE_TIME` was
+      anchored only at the start and the function returns its two captured groups, so it truncated
+      any string merely _beginning_ with a date: `"2026-09-02 16:00 lobby call, keys at the desk"`
+      came back as `"2026-09-02 16:00"`. Harmless while the only caller passed two `timestamp`
+      columns, and a real bug the moment the dispatch became value-shaped — every target in
+      `COLUMNS` has a free-text `notes`, so an approver could be shown less than they approved, on
+      the one screen whose entire purpose is showing them what they are approving. Reproduced before
+      fixing. Anchored at both ends now, which also makes it decline a `timestamptz`: those used to
+      match and render as `2026-09-02 16:00`, a UTC instant printed as though it were an unconverted
+      wall time, which is what docs/adr/0001 exists to prevent. Nothing reaches it as one today; when
+      something does it renders verbatim and looks wrong, which is the correct failure.
+      **So the claim is executable now — `npm run probe:dates`, and it gates CI.** Thirty-three
+      values through `renderValue` itself, asserting the text, the mono face and the unresolved
+      flag. It is deliberately about **which renderer a value reaches** rather than about either
+      function, because that is what broke every time. Confirmed by mutation rather than assumed:
+      eight separate breakages of the real code — un-anchoring either pattern, deleting either
+      column branch, swapping the two column sets, dropping entries from `MONO_COLUMNS`, and never
+      flagging unresolved — each fail it and exit 1; restored, all pass and it exits 0. It
+      needs no database and no network, which is why it could go straight into the `App` job. It is
+      the only check here that runs a lib function and fails on the answer; the type-level
+      assertions in `src/lib/supabase/types.ts` are the same idea at compile time, and the sibling
+      probes print rather than exit non-zero.
+      **The second review round found two more, and the second of those is the one worth carrying.**
+      `wallTimeLabel` had the identical unanchored defect the whole time — `"20:45 doors 19:00"`
+      rendered as `"20:45"`, and `"12:30-XYZ"`, an unremarkable `travel.reference`, as `"12:30"` —
+      under a comment in the same commit asserting that both helpers return their input unchanged.
+      Invisible while every caller passed a `time` column, and live the moment M2-05 put
+      model-proposed text through it, since `extract.ts` types those values as bare strings.
+      **And `npm run probe:dates`, built in that same commit to make the claim executable, could not
+      have caught any of it.** It re-implemented the dispatch instead of calling it, under a
+      docstring saying it "is that dispatch and not a paraphrase of it". Measured: deleting the whole
+      date-time branch from `renderValue` left the probe reporting 13 passed, 0 failed, exit 0. It
+      had also already drifted — it dropped the `mono` gate, so its headline case asserted against a
+      path `notes` never take. **A check that copies the code it checks asserts nothing about the
+      code it checks**, and this one was the mechanism built to stop exactly this recurring. It
+      imports `renderValue` now, every case names a real column, and it fails on both defects.
+      **"Returns its input unchanged" is not a decline signal, which is what made all of this
+      expressible in the first place.** Both helpers echoed their input on a refusal, so every caller
+      asking "did this convert?" compared strings — and `"20:45"` converts to itself, so a
+      _successful_ match was indistinguishable from a refusal. The first attempt at flagging an
+      unreadable time used that comparison and flagged every tidy `20:45`; the rebuilt probe caught
+      it within a minute of being pointed at the real function. `matchWallTime` and
+      `matchLocalDateTime` answer null for declined; `wallTimeLabel` stays as the echoing wrapper for
+      the three display callers that are rendering rather than deciding.
+      **A value neither matcher reads, on a `*_local` column, now renders unresolved.** A model can
+      propose `"2026-09-02T15:00:00Z"` for `check_in_local` — a UTC instant in a column that holds
+      none — and the approver sees amber rather than a plausible string. `*_local` is a naming
+      convention the schema keeps for all six such columns, so it is a rule and not a list.
+      **A fourth round, found by the author rather than a reviewer, and it is the sharpest instance
+      of the same thing.** Both patterns checked the _shape_ of a time and not its _ranges_, so
+      `\d{2}` accepted `25:00` and `20:60` — which Postgres refuses outright — and rendered them as
+      clean readable times with no flag. The one that matters is `20:45:60`: Postgres rounds it up
+      and stores **20:46:00**, while the renderer showed the truncated **20:45**. The approver reads
+      one time and a different one is written, which is not a missing warning but a wrong answer
+      presented confidently. Ranges are in both patterns now, `24:00` is refused as a judgement
+      rather than a range (Postgres takes it as end-of-day; this app models after-midnight with
+      `event.day_offset`, docs/adr/0001), and the **date half is validated by `parseCalendarDate`
+      rather than by the pattern** — a regex bounding a month to 01–12 and a day to 01–31 still
+      waves through `2026-02-31`, which Postgres rolls into 3 March. That is the silent-rollover
+      trap `parseCalendarDate` was written for at the top of that file, arriving from a new
+      direction. Nine more probe cases; thirty-three now.
+      **The pattern across all six is one sentence.** Each was a correct fix that could not be
+      reached — a private function, then a helper safe only because of who happened to call it.
+      AGENTS.md names comments that are born false and comments that go stale; this is a third
+      shape, where nothing is written wrong and the fix is simply somewhere the next caller will not
+      look. A private function in the wrong file, a helper safe only because of who happened to call
+      it, and a check that duplicated its own subject are all the same failure: the thing that would
+      have caught it was not reachable from where the mistake was being made. Worth a line in
+      AGENTS.md if it happens a sixth time; deliberately not added there yet, on the grounds that
+      one more instance is what would tell a general rule from a run of bad luck.
+      **And the desktop layout is no longer unverified.** M2-05's original measurements never saw
+      the two-pane state — the browser window capped at 846 CSS px, below the `lg` breakpoint, so
+      `lg:flex-row` never applied and only the stacked layout was ever on screen. Confirmed in the
+      follow-up at a wider viewport: Source pane left, queue right, the blue rule under the header,
+      as the artboard draws it.
       **What the review checked and did not find** is worth recording, because it is where the next
       author would otherwise look: the `changeset_item_status` values cannot be escalated through
       `decideItem`, the zero-row handling matches the day editor's measured shape on both writes,

@@ -7,7 +7,13 @@ import type {
   Database,
 } from "@/lib/supabase/types";
 
-import { dayAndMonthLabel, parseCalendarDate, wallTimeLabel, weekdayLabel } from "./dates";
+import {
+  dayAndMonthLabel,
+  matchLocalDateTime,
+  matchWallTime,
+  parseCalendarDate,
+  weekdayLabel,
+} from "./dates";
 import { REFERENCE_COLUMNS, type RefusedProposal } from "./extract";
 
 /**
@@ -445,13 +451,64 @@ const MONO_COLUMNS = new Set([
 ]);
 
 /**
- * A stored value as a string.
+ * The six columns that hold a time, split by what kind of time — because the column decides what
+ * the value has to be, and this is a list on purpose.
  *
- * `wallTimeLabel` trims the seconds a Postgres `time` column arrives with, so a proposed `20:45`
+ * **The value-shaped dispatch this replaces was the wrong instinct, applied twice.** "A rule, not a
+ * list" is right when a value carries its own meaning; it is wrong here, because `"2026-09-02T08:00"`
+ * is a perfectly good local date-time and a nonsense `starts_at_local`. Dispatching on the value
+ * threw away the one fact that decides the answer, and the review measured both halves of the
+ * damage: a date-time proposed for a `time` column rendered as a tidy `2026-09-02 08:00` (Postgres
+ * silently discards the date), and a bare `16:00:00` proposed for a `timestamp` column rendered as a
+ * tidy `16:00` (Postgres refuses it outright, so M2-06 hard-fails on a value this screen presented
+ * as clean). Both are the shown-and-stored divergence the whole screen exists to prevent.
+ *
+ * **Verified against `information_schema`, not assumed** — the same query that caught an earlier
+ * guess putting `travel`'s two columns among the timestamps:
+ *
+ *     select table_name, column_name, data_type from information_schema.columns
+ *      where table_schema = 'public' and column_name like '%\_local';
+ *
+ * Exactly six, and only `accommodation_booking`'s two are `timestamp without time zone`.
+ *
+ * **A seventh arriving unlisted fails safe**, which is why this is a tolerable list: it falls
+ * through to plain text and renders verbatim. Nothing is converted, nothing is flagged, and the
+ * value looks exactly like what was proposed — the same place this screen started.
+ */
+const DATE_TIME_COLUMNS = new Set(["check_in_local", "check_out_local"]);
+
+const WALL_TIME_COLUMNS = new Set([
+  "starts_at_local",
+  "ends_at_local",
+  "depart_at_local",
+  "arrive_at_local",
+]);
+
+/**
+ * True for any column whose value this screen tries to read as a time.
+ *
+ * **Not every unvalidated temporal column** — `day.date` is a `date`, is typed as a bare string in
+ * `extract.ts`, and is not here, so `"next Tuesday"` renders as ordinary text and is not flagged.
+ * That is a real gap and is recorded against M2-06, which is what would fail on it; widening this
+ * to cover it needs a third matcher and a decision about what a calendar date may look like, which
+ * is more than a rendering fix.
+ */
+function isTimeColumn(column: string): boolean {
+  return DATE_TIME_COLUMNS.has(column) || WALL_TIME_COLUMNS.has(column);
+}
+
+/**
+ * A stored or proposed value as a string.
+ *
+ * `matchWallTime` trims the seconds a Postgres `time` column arrives with, so a proposed `20:45`
  * and a stored `20:45:00` do not render as a change when they are one — before-and-after is the
  * whole point of the row and a spurious difference is worse than none.
+ *
+ * Exported so `npm run probe:dates` can assert this function rather than a copy of it. That is not
+ * a stylistic preference: the first version of that probe re-implemented the dispatch, and deleting
+ * the dispatch from here left it passing 13 of 13.
  */
-function renderValue(column: string, value: unknown): Rendered | null {
+export function renderValue(column: string, value: unknown): Rendered | null {
   if (value === null || value === undefined) {
     return null;
   }
@@ -465,7 +522,33 @@ function renderValue(column: string, value: unknown): Rendered | null {
       return null;
     }
 
-    return { text: mono ? wallTimeLabel(trimmed) : trimmed, mono };
+    /*
+     * One matcher per column kind, and a value the column's own matcher will not read is flagged
+     * rather than drawn as though it were fine — `matchWallTime` and `matchLocalDateTime` answer
+     * null for declined, so "would not read it" is a real signal.
+     *
+     * It was a string comparison until PR #47's second round, which is wrong for exactly the values
+     * that matter: `"20:45"` converts to itself, so a successful match was indistinguishable from a
+     * refusal and every already-tidy time read as unreadable. The probe caught that within a minute
+     * of being pointed at this function instead of a copy of it.
+     */
+    if (DATE_TIME_COLUMNS.has(column)) {
+      const asDateTime = matchLocalDateTime(trimmed);
+      return asDateTime !== null
+        ? { text: asDateTime, mono }
+        : { text: trimmed, mono, unresolved: true };
+    }
+
+    if (WALL_TIME_COLUMNS.has(column)) {
+      const asWallTime = matchWallTime(trimmed);
+      return asWallTime !== null
+        ? { text: asWallTime, mono }
+        : { text: trimmed, mono, unresolved: true };
+    }
+
+    // Everything else is text, including the mono columns — a confirmation code is rendered in the
+    // mono face because digits should be tabular, not because it is a time.
+    return { text: trimmed, mono };
   }
 
   if (typeof value === "number" || typeof value === "boolean") {
@@ -564,6 +647,25 @@ export function describeItem(
 
     return { column, before, after };
   });
+
+  /*
+   * An amber value with nothing saying why is a colour, not a warning. `unresolved` now means three
+   * things — a reference that would not resolve, a value that is not JSON a column map can carry,
+   * and a time the column's own matcher declined — and only the first says so in its own text. This
+   * names the columns for the third, because "would not be written as shown" is the whole complaint
+   * and the approver cannot infer it from an orange string.
+   */
+  const unreadableTimes = fields
+    .filter((field) => field.after.unresolved && isTimeColumn(field.column))
+    .map((field) => field.column);
+
+  if (unreadableTimes.length > 0) {
+    caveats.push(
+      `${unreadableTimes.join(" and ")} ${unreadableTimes.length === 1 ? "is not a time" : "are not times"} ` +
+        "this screen can read, so what is stored would not be what is shown here. Check it against " +
+        "the source before approving.",
+    );
+  }
 
   if (targetMissing) {
     caveats.push(
