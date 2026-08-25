@@ -210,6 +210,19 @@ sentences get skimmed along with the rest.
   it. `tsconfig.json` includes both directories, so the line is cosmetic either way — revert the
   flip rather than committing it into an unrelated diff.
 - `npm run format` before committing, or CI fails on formatting (printWidth 100).
+- **A second block indented six spaces under a `- [ ]` item never converges under Prettier**, and the
+  symptom reads as a broken hook. Measured on Prettier 3.9.6 with this repo's config: each `--write`
+  pushes the block's second line onward four spaces deeper than the run before, unbounded. So
+  `npm run format` never reports clean, `pre-push` and CI (`ci.yml:40`) both fail on `format:check`,
+  and running format again fails with different content.
+  **Three things about the trigger, each measured, because the obvious statement of it is wrong.**
+  It is the **GFM task-list marker**, not lists in general — the identical table under a plain `- `
+  bullet converges. It is the **indent**, not the table — a plain paragraph, a nested list and a code
+  fence all drift the same way, so "write it as a list instead" reproduces the bug. And the threshold
+  is exactly **six**: 2, 3, 4 and 5 spaces converge, 6, 7 and 8 diverge.
+  **So the fix is to indent the block two spaces** rather than lining it up with the entry's prose at
+  six. `docs/BACKLOG.md` triggers none of this today — every entry is one lazy-wrapped paragraph with
+  no second block — which is why this has never been seen despite the file being almost all `- [ ]`.
 - PostgREST embeds are named after the **table**, not the column: `venue(name, city)` resolves and
   `venue:venue_id(...)` returns PGRST200, because M1a-09 made those foreign keys composite.
   The exception is a pair of tables referencing **each other**, where the table name is ambiguous
