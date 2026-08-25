@@ -2278,7 +2278,9 @@ testing it against an empty database flatters it badly (ADR 0003).
 - [x] **M2-04** Extraction call via AI Gateway — one call, union of proposed operations,
       referencing existing records by id. `src/lib/tour/extract.ts`.
       `anthropic/claude-opus-5` through Vercel AI Gateway, which is the model and the routing in one
-      string: the gateway is the AI SDK's default global provider, so no provider package is
+      string — _M2-10 changed it to `anthropic/claude-opus-4.8`, at the same price, because the
+      gateway refused opus-5 on 53 of 57 requests; the one-line claim below was tested by that and
+      held_ —: the gateway is the AI SDK's default global provider, so no provider package is
       imported and changing model is one line. **AI SDK 7, and `generateObject` is deprecated rather
       than gone** — structured output is `generateText` + `Output.object({ schema })`, read from the
       docs bundled at `node_modules/ai/docs/` rather than from a training prior. The first version of
@@ -2947,7 +2949,7 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       advance applied to it. Two runs of this email against differently-populated tours are not
       comparable on input tokens, which is worth knowing before reading either number as a trend.
       **The `not-read` path, unplanned.** A second paste hit a gateway 429 —
-      `GatewayRateLimitError`, "No access to this model at this time" — after three retries. The
+      `GatewayRateLimitError`, "No access to this model at this time" — after the SDK's two retries. The
       Source was written, the reader was told their text was saved, the box still held it — and
       `model_call` recorded `status = 'error'`, no tokens, 6,735ms, no Changeset. **That is the first
       time any failure status has been exercised end to end through `extractChangeset`**; M2-11
@@ -3071,22 +3073,179 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       next Tuesday" without a probe script.
 - [ ] **M2-08** Drop an image as a Source — vision extraction.
 - [ ] **M2-09** Drop a PDF as a Source.
-- [ ] **M2-10** Extraction eval set — a dozen real emails with expected output, so changes to
-      the prompt are measurable rather than vibes.
-      **Handed on by M2-11, and it is a cost question rather than a quality one.** `model_call` now
-      records `cache_read_tokens` and `cache_write_tokens` per call, and a real extraction against
-      the seeded tour writes **0 and 0** — nothing sets `cache_control`, so the prompt cache is not
-      in play at all today. It could not be if it were: `heading()` in `src/lib/tour/grounding.ts`
-      emits `context_built_at` in the second field group of the grounding block — near the top, after
-      the act, tour and dates, not the first line as an earlier version of this said — and
-      `extractChangeset` sends that block as the head of `prompt`. Anthropic's cache is a prefix
-      match, so nearly all of the largest and most repeated part of every request sits behind a
-      per-call-unique byte. Moving that line down beside the Source would make everything above it a
-      stable per-Tour prefix. Note the genuinely largest stable prefix is `system: INSTRUCTIONS`,
-      which sits ahead of the whole prompt and is already identical call to call. **Not done here, because it is a prompt change**, it has a real argument for its
-      current position (the model reads "today" before the data it dates), and this is the task that
-      owns measuring one. The instrument already exists: `cache_read_tokens` staying at zero across
-      a burst of extractions is what would say it had not worked.
+- [x] **M2-10** Extraction eval set — eight real emails with expected output, so changes to the
+      prompt are measurable rather than vibes. `npm run probe:eval`.
+      **Eight cases, three runs each, and the repetition is the point rather than thoroughness.**
+      M2-04 measured the reason in this codebase rather than in general: two phoners "from the hotel"
+      became `location: "Hotel"` on one call and resolved correctly to `"Riverbend Cottage Inn"` on the
+      next, with nothing changed in between. So a case is only a result when it has run more than
+      once, the verdict is the majority of the runs that answered, and `--runs 1` reports and
+      **refuses to conclude** — it exits 0 whatever the lines say.
+      **Graded assertions, not exact matches, and mostly negative.** A Changeset is a union of
+      proposed operations whose order carries no meaning beyond apply order, and half the fields are
+      free text nobody can predict; exact-matching the JSON would fail on every rewording and say
+      nothing about the errors that matter. ADR 0003 is about quiet errors, so the load-bearing
+      assertions are `createsNo` and `leavesAlone` — "the set time moved" coming back as a second set
+      beside the first is invisible to any check that only asks whether the right things are present.
+      **Not in CI, and that is the same call `probe:dates` makes in the other direction.** That one
+      gates the App job because it is free and needs nothing; this spends money per run and CI has no
+      gateway credential by design (production authenticates by OIDC and the key is the laptop's). A
+      check that spends on every pull request is a check somebody turns off.
+      **Grounded on `supabase/fixtures/day-sheet.sql`, asserted as a precondition before a penny is
+      spent.** ADR 0003 says an empty database flatters extraction badly, and every expectation names
+      a record that fixture pins — so against a bare seed `set-time-moves` cannot pass however well
+      the model behaves, and the report would be confident nonsense that cost about a dollar.
+      `requireFixture`
+      asks the _grounding index_ rather than the tables, so a record present in the database and
+      missing from the context fails it too. Reused rather than given an eval fixture of its own,
+      because a second fixture is a second thing to keep in step; the coupling is named in the file.
+      **`EXTRACTION_MODEL` changed from `anthropic/claude-opus-5` to `anthropic/claude-opus-4.8`, and
+      this task is where that happened for a reason that had nothing to do with extraction.** The
+      gateway refused opus-5 on **53 of 57 requests over 19 minutes**, never twice in a row. It is
+      not the key ($0.26 of $20, `/v1/credits` 200), not the burst rate, and not the provider —
+      `status.claude.com` reported no incident and `vercel ai-gateway models endpoints` reported
+      98.7–100% uptime on all four of opus-5's providers at the same moment. **The 429 body carries
+      the diagnosis**: `totalProviderAttemptCount: 0`, so the gateway declined before contacting
+      anybody, and forcing `providerOptions: {gateway: {only: ["anthropic"]}}` changed the resolved
+      provider and nothing else. `opus-4.8` answered **8 of 8** in the same minutes, at **the same
+      $5/$25 per MTok**, so nothing downstream had to be re-derived and M2-11's recorded rates stay
+      correct. AGENTS.md has the measurement; **UNVERIFIED there and here: why the gateway refuses.**
+      **One file was deliberately not rewritten and one had to be.** The `model_call` migration says
+      "as of 2026-08-24" and then the old model and its rates, which is a dated statement that is
+      still true, in a migration already applied to production — editing it to look current would
+      falsify the date. **Twenty lines above it, the same file named the old model as the one in use
+      "today", with no date at all**, which that argument does not cover and which a review caught by
+      running the widening grep against the merge base. Corrected rather than defended: an undated
+      "today" is the staleness AGENTS.md names, and a comment is not a schema change. M2-04's entry above records what M2-04 did and gets a cross-reference rather
+      than a rewrite. The live pointer is the AGENTS.md environment table.
+      **What the model change costs is unmeasured extraction quality, which is exactly why it landed
+      here.** A different model is a different proposal and ADR 0003 exists because the wrong ones
+      read plausibly. The instrument for judging that arrived in the same task, so the baseline below
+      is on the model the product actually runs.
+      _Measured_ — three full passes, 8 × 3, on `opus-4.8` against the day-sheet fixture. The third
+      was taken after review, on the shipped instrument, and it changed the headline.
+      **Per case across all three passes**, 9 runs each: `set-time-moves` 9/9, `person-not-on-file`
+      9/9, `nothing-changed` 9/9, `day-with-no-schedule` 9/9, `sender-is-not-a-contact` 9/9,
+      `person-already-on-file` 8/9, `hotel-word-leak` 8/9, `day-that-is-not-on-the-tour` 7/9.
+      A pass measured **185,787 input and 3,661 output tokens, $1.00** at $5 and $25 per MTok — read
+      off the meter rather than estimated. The one dollar thirty an earlier draft carried in three
+      places was a guess the run itself contradicted.
+      **The cache figure is 0 on every call and null on none of them**, which is M2-11's finding
+      still standing and the next task's whole subject. The report now says how many runs reported it
+      (24 of 24) rather than summing with `?? 0`, because that could not tell a measured zero from a
+      row nobody read — and the meter's own migration is explicit about why it writes null.
+      **The `"Hotel"` leak reproduced on the ninth run, and that is the most useful thing in this
+      entry.** Both known gaps were promoted to ordinary cases on 6 of 6 across two passes. The third
+      pass came back 2/3 on `hotel-word-leak`, with `location` set to the literal word again — so the
+      behaviour is rarer on this model, not gone, and **the sentence this entry carried saying
+      "neither behaviour reproduced" was false when written and is removed.** It is the file's own
+      rule turned on its author: a case is only a result when it has run more than once, and six is
+      still a small number. It stays an ordinary case rather than reverting to `known`, because
+      something appearing one time in nine is not a gap this repo has failed to fix; the majority rule
+      keeps the suite green and the instability flag says the runs disagree.
+      **Three headline revisions in one task, all in the same direction — concluding early from too
+      few runs.** The eval's own subject matter, arrived at from the inside.
+      **Two cases are unstable, and they differ in cause and in rate.** Roughly one run in four of
+      `day-that-is-not-on-the-tour` invents **both a Day and an Event for the 8th** — a date the Tour
+      does not have — while the rest correctly propose nothing. That is the dangerous shape: it
+      applies cleanly and puts a 21:30 set on a night that does not exist. `hotel-word-leak` is the
+      other, at one in nine, and is a wrong value rather than an invented record.
+      **Schema violations are a third thing and their rate is about the source, not the case name.**
+      The first two passes put `person-already-on-file` at 3 `schema_violation` in 8 calls — about
+      38%, and an earlier draft of this entry called it "one run in six" by computing it from a 3/3
+      the same entry calls false two paragraphs down. Review found that by reconstructing the passes
+      out of `model_call`, using the input token count as a per-case fingerprint, which works because
+      the prompt is fixed per case and makes even swept Sources attributable. **The figure describes
+      a source text that no longer exists**: that case's email was rewritten in triage to close a
+      vacuous pass, and the new one returned 3/3 with no violations. So the honest statement is that
+      this model produced unusable output at a measurable rate on one particular prompt, and the
+      current set has not reproduced it.
+      _Three defects in the harness, all found by running it rather than by reading it._
+      **A case whose every call was refused was reported as a failing case.** `passes * 2 > runsMade`
+      is false for 0/0, so a case the gateway never answered printed "1 case(s) failing" directly
+      beneath the line saying two calls never answered. The per-run code drew the distinction
+      carefully and the verdict threw it away — the same collapse M2-06's triage found between
+      refused and failed in `applyChangeset`. There is a third outcome now, `no result`, and it exits
+      non-zero without claiming anything about a prompt.
+      **Schema violations were being retried into invisibility, and this one changed a number.** The
+      harness retries a run whose call never answered — which is right, and is not "retrying until it
+      likes the answer", because a run that answered is kept whatever it says. But it was classing
+      `NoObjectGeneratedError` as _never answered_, so a model returning garbage one time in ten
+      would have reported a clean sweep. A schema violation is the model failing at the job: it
+      counts as a run and fails the case, because a proposal nobody can parse is one an approver
+      never sees. Told apart by the SDK's own classes off `error.cause` rather than by matching
+      message text. **The fix immediately earned itself** — `person-already-on-file` went from 3/3 to
+      2/3 on the second pass, which was the true number for the source text it had then.
+      **A case that could fail on correct behaviour, fixed before it contaminated anything.**
+      `day-that-is-not-on-the-tour` originally required that something be _refused_. A model that
+      proposes nothing at all is behaving correctly there, leaving `resolveProposals` nothing to
+      refuse — so the case would have failed on the best possible outcome. It asserts only that
+      nothing is created now, whichever route the model takes to not creating it. The refusal
+      machinery is asserted deterministically and for nothing by `npm run probe:resolve`, which is
+      where a claim about it belongs.
+      **Confirmed by mutation rather than assumed.** Changing `set-time-moves` to expect a time the
+      email does not contain gives `FAIL 0/2`, names the assertion that did not hold, and exits 1.
+      Without that, a green report would assert nothing about the code under it — the hazard
+      `probe:dates` was rebuilt for.
+      **Handed on: the prompt cache, still untouched.** `heading()` emits `context_built_at` near the
+      top of the grounding block, so a per-call-unique byte sits ahead of the ~5,000 tokens of fixed
+      JSON schema that dominate every request. Moving it down beside the Source makes everything
+      above it a stable per-Tour prefix. This task deliberately did not do it: it is a prompt change,
+      and the whole argument for building the instrument first is that a prompt change made without
+      one is a guess. `cache_read_tokens` staying at zero across a pass is what would say it had not
+      worked, and there are now three passes of baseline saying it is zero today, on every call and
+      null on none.
+      **Also handed on: the instabilities want more runs than three.** One in nine is not a number
+      three runs can produce — `hotel-word-leak` looked clean for six runs and reproduced on the
+      ninth — and every one of them was found by having passes to compare rather than by any single
+      one. `--runs` takes an argument for this.
+      _Review triage (PR #51)._ Seventeen findings, sixteen acted on, one rejected. Three were holes
+      in the cases that let a broken pipeline score green, and the rest were claims.
+      **The unhedged claim, and the review found it by checking the write-up against the database
+      rather than against the prose.** It reconstructed both passes out of `model_call`, using the
+      input token count as a per-case fingerprint, and showed that "roughly one run in six" was
+      computed from a number this entry itself calls false. See the schema-violation paragraph above.
+      **`day-with-no-schedule` never checked which Day the set landed on.** `resolveProposals`
+      rewrites an existing-record handle to a uuid inside `proposed`, so a set created against the
+      *2 Sep* Day resolves cleanly, applies cleanly, and satisfied both `kind` and `starts_at_local`
+      — putting a 20:00 set on the wrong night, which is exactly the failure its sibling case's own
+      text names. `day_id` is asserted now. It has been passing on the merits: 3/3 with the stronger
+      assertion.
+      **`person-already-on-file` passed vacuously.** Both assertions were true of an empty proposal
+      list, so a total extraction failure scored a pass on the case whose entire subject is entity
+      resolution. Its email now carries a change a correct extraction must act on.
+      **`refused` was plumbed through the whole file and read by nothing**, which made `proposes(0)`
+      half a claim: a run where the model invents five proposals and `resolveProposals` refuses every
+      one has no items and passed — while `extractChangeset` writes them to `changeset.refused` and
+      M2-05's screen shows them, so the approver is handed exactly the invented busywork the case
+      exists to prevent. `refusesNothing` is the other half.
+      **Four harness defects, each contained to one function.** No `abortSignal`, so an unattended
+      pass had no upper bound on a single call — `extract.ts` takes one for exactly this reason and
+      M2-07 passes one. The `broke` bucket was retrying calls that had already been *answered and
+      billed*: `extractChangeset` re-throws a `writeChangeset` failure raw, so a transient PostgREST
+      blip cost two more paid calls and then reported "NO ANSWER" about a model that answered three
+      times — the refused/failed collapse running the other way, and this one spends money. `?? 0` on
+      the cache figure could not tell a measured zero from a row nobody read, on the one number the
+      next task is argued from. And an `unusable` run's tokens were never counted, though `extract.ts`
+      preserves `usage` on that path precisely because a failed call is a paid call.
+      **Two smaller ones.** A typo in one of several case ids ran the rest and reported green about a
+      case that never existed; every named id is checked now. And `model_call`'s SELECT is gated on
+      **organization** admin while its INSERT is gated on **tour** admin (M2-11, deliberately), so a
+      `PROBE_EMAIL` who is one and not the other writes the meter, cannot read it back, and gets a
+      report full of zeroes with no error. Latent — the seeded Person is both — and now logged.
+      **Four sentences that were simply false, two of them added by this task's own corrections.**
+      "The only check in this repo that costs money" — `scripts/probe-extract.mts` says "Costs a model
+      call." in its second line and has since M2-04. "$1.30", in three places, against a measured
+      $1.01. "The SDK's three retries" — `maxRetries` defaults to **2**, so three requests, and a
+      reader sizing `ATTEMPTS_PER_RUN` against it computes twelve where there are nine. And the
+      availability figure appeared as three different denominators across three files, which are
+      nested windows on one run and said so nowhere.
+      **Rejected, with a reason.** `nobodyWrites` is documented as containment and implemented as
+      equality, so `"the hotel"`, `"Hotel lobby"` and `"Hotel (Riverbend Cottage Inn)"` all pass a guard
+      whose case is about that word reaching data. `.includes` is not the fix: every target carries a
+      free-text `notes`, and a correct quote of the source — "do them from the hotel" — would trip it,
+      trading a miss for a false alarm on the one field a model is right to fill in. Kept as equality
+      with the limit written into the docstring.
 - [x] **M2-11** `model_call` — what each request to a model provider cost, kept.
       `20260824230000_model_call.sql`, written on every call whether or not it succeeded.
       **Why now, with no billing anywhere in sight.** A token count is not backfillable: a call that

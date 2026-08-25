@@ -75,7 +75,8 @@ create table public.model_call (
   purpose          public.model_call_purpose not null,
   status           public.model_call_status not null,
 
-  -- The gateway's model id verbatim (`anthropic/claude-opus-5` today), not an enum. It is somebody
+  -- The gateway's model id verbatim (`anthropic/claude-opus-5` when this was written; M2-10 moved
+  -- `EXTRACTION_MODEL` to `anthropic/claude-opus-4.8`), not an enum. It is somebody
   -- else's namespace, it changes without this repo's involvement, and a row written under a model
   -- id that no longer exists still has to read back as what it was.
   model            text not null,

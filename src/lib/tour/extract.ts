@@ -35,8 +35,10 @@ import { groundingContext, groundingRows } from "@/lib/tour/grounding";
  * catching. `requireSessionClient` below asks the client who it is before anything is read; a
  * secret-key client has no session, answers no claims, and throws.
  *
- * **What a call costs, so nobody has to guess.** `anthropic/claude-opus-5` through Vercel AI
- * Gateway, $5/MTok in and $25/MTok out at the time of writing. Measured against the seeded tour
+ * **What a call costs, so nobody has to guess.** `anthropic/claude-opus-4.8` through Vercel AI
+ * Gateway, $5/MTok in and $25/MTok out — the same rates M2-04 measured against opus-5, which the
+ * gateway reports identically for both, so nothing downstream of the model change had to be
+ * re-derived. Measured against the seeded tour
  * with the day-sheet fixture: see the M2-04 entry in `docs/BACKLOG.md` for the numbers rather than
  * an estimate. **Most of the input is not the tour**, which is the part that surprises: of ~7,950
  * input tokens, the grounding context is ~1,700 and these instructions ~950, so roughly 5,000 are
@@ -53,9 +55,23 @@ import { groundingContext, groundingRows } from "@/lib/tour/grounding";
 /* The call ---------------------------------------------------------------------------------------- */
 
 /**
- * `anthropic/claude-opus-5` through Vercel AI Gateway, which is the model id and the routing in one
- * string — the gateway is the AI SDK's default global provider, so no provider package is imported
- * and swapping models is a one-line change here rather than an import graph.
+ * `anthropic/claude-opus-4.8` through Vercel AI Gateway, which is the model id and the routing in
+ * one string — the gateway is the AI SDK's default global provider, so no provider package is
+ * imported and swapping models is a one-line change here rather than an import graph.
+ *
+ * **It was `anthropic/claude-opus-5` until M2-10, and the reason it is not is worth reading before
+ * changing it back.** The gateway refused that model on **53 of 57 requests over 19 minutes**, never
+ * twice in a row — with the key holding $0.26 of its $20, `status.claude.com` reporting no incident,
+ * and `vercel ai-gateway models endpoints` reporting 98.7–100% uptime on all four of its providers.
+ * The 429 body carries the diagnosis: `totalProviderAttemptCount: 0`, so the gateway declined before
+ * contacting anybody, and forcing `providerOptions: {gateway: {only: ["anthropic"]}}` changed the
+ * resolved provider and nothing else. `opus-4.8` answered **8 of 8** in the same minutes at the same
+ * price. AGENTS.md has the whole measurement beside the other gateway failures.
+ *
+ * **What this costs is unmeasured extraction quality, and that is not a shrug.** A different model
+ * is a different proposal, and ADR 0003 is built on the ones that read plausibly and are wrong. The
+ * eval set landing in the same task is what turns that from a worry into a number — so this change
+ * and the instrument for judging it arrive together, deliberately.
  *
  * Credentials resolve in the SDK, not here: `AI_GATEWAY_API_KEY` if it is set, otherwise the
  * `VERCEL_OIDC_TOKEN` a Vercel deployment mints for itself. Read from the source rather than
@@ -69,7 +85,7 @@ import { groundingContext, groundingRows } from "@/lib/tour/grounding";
  * The key is here for a spend cap and for the places that refresh cannot reach: a fresh clone, a
  * worktree, CI.
  */
-export const EXTRACTION_MODEL = "anthropic/claude-opus-5";
+export const EXTRACTION_MODEL = "anthropic/claude-opus-4.8";
 
 /* What a Source may propose ----------------------------------------------------------------------- */
 

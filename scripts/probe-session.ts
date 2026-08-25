@@ -33,6 +33,13 @@ export type ProbeClient = ReturnType<typeof createClient<Database>>;
  * provenance on anything already written), and writes a Changeset. `scripts/invite.mts` guards for
  * the same reason; these did not until PR #43's review.
  *
+ * **`npm run probe:eval` is the second caller and is worse on both counts** (M2-10). It sweeps by
+ * the label prefix `eval:` rather than by one exact label, and a full pass is twenty-four calls
+ * instead of one — so pointed at production it would delete more and spend twenty-four times as
+ * much. It inherits this guard by construction, because there is no way to a session client that
+ * does not come through here, which is the reason the check lives in this function rather than in
+ * each probe.
+ *
  * `.env.example` used to send people to that command for gateway credentials and now steers them to
  * `vercel ai-gateway api-keys create` instead (PR #44), so the likeliest route in is narrower than
  * it was — which is a reason to keep the guard rather than to drop it, since the command still

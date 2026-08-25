@@ -34,16 +34,16 @@ carry on, or propose changing the ADR explicitly.
 
 ## Environment
 
-|                  |                                                                                                                                           |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Supabase project | `mister-tour` · ref `thwzxmqplxcwqtveupxu` · us-west-1                                                                                    |
-| Supabase org     | `AaronMullan's Org` · `woundhxeghvziqdyqnqo`                                                                                              |
-| GitHub           | `AaronMullan/mister-tour`, private                                                                                                        |
-| Design canvas    | (private design canvas, not published)                                                                      |
-| Issue tracker    | None, deliberately. `docs/BACKLOG.md` is it.                                                                                              |
-| Vercel           | `aaronmullans-projects/mister-tour` · production `https://mistertour.app` · GitHub-connected, so `main` ships and every PR gets a preview |
-| Production email | Resend, sending as `noreply@mistertour.app` (M1d-03)                                                                                      |
-| Extraction model | `anthropic/claude-opus-5` through Vercel AI Gateway (M2-04) — the one thing here that costs money per request                             |
+|                  |                                                                                                                                               |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Supabase project | `mister-tour` · ref `thwzxmqplxcwqtveupxu` · us-west-1                                                                                        |
+| Supabase org     | `AaronMullan's Org` · `woundhxeghvziqdyqnqo`                                                                                                  |
+| GitHub           | `AaronMullan/mister-tour`, private                                                                                                            |
+| Design canvas    | (private design canvas, not published)                                                                          |
+| Issue tracker    | None, deliberately. `docs/BACKLOG.md` is it.                                                                                                  |
+| Vercel           | `aaronmullans-projects/mister-tour` · production `https://mistertour.app` · GitHub-connected, so `main` ships and every PR gets a preview     |
+| Production email | Resend, sending as `noreply@mistertour.app` (M1d-03)                                                                                          |
+| Extraction model | `anthropic/claude-opus-4.8` through Vercel AI Gateway (M2-04, changed from opus-5 by M2-10) — the one thing here that costs money per request |
 
 Migrations live in `supabase/migrations/` and are applied through the Supabase MCP tools.
 `supabase/seed.sql` holds the real tour and is applied on every `supabase db reset`.
@@ -538,8 +538,36 @@ api-keys inspect <id>` prints `budget none` for a key that has one, so it reads 
   a way to spend and that path is uncapped** — a deliberate call rather than an oversight, recorded
   against M2-07 in the backlog along with what the two bounds that do exist are (a per-Source
   character ceiling, and one model call per press).
+  **A 429 saying `No access to this model at this time` is the GATEWAY refusing, before it contacts
+  any provider — and the provider's status page will tell you nothing.** The message reads as "you
+  are going too fast" and the SDK raises it as `GatewayRateLimitError` after its two retries, so the
+  first two guesses are the key and the burst rate. Both are wrong. Measured in M2-10 against
+  `anthropic/claude-opus-5`:
+  - `providerMetadata.gateway.routing.totalProviderAttemptCount` is **0**. The gateway made no
+    provider call at all, so nothing that happened at Anthropic, Bedrock or Vertex is involved.
+    **This field is the diagnosis** and it is in the 429 body — read it before theorising.
+  - Forcing the route with `providerOptions: {gateway: {only: ["anthropic"]}}` changes
+    `resolvedProvider` and changes nothing else: still 429, still zero attempts.
+  - `vercel ai-gateway models endpoints anthropic/claude-opus-5` reported **98.7–100% uptime on all
+    four providers** at the same moment, and `status.claude.com` reported no incident. Both were
+    telling the truth; neither is about this.
+  - The key held $0.26 of its $20 and `/v1/credits` answered 200.
+  - `anthropic/claude-opus-4.8`, `4.6`, `claude-sonnet-5` and `claude-haiku-4.5` all answered **200**
+    on the same key within the same second. Only opus-5 refused.
+  - Over 42 probes in 14 minutes, opus-5 answered **3 times and never twice in a row** — **4 in 57
+    over 19 minutes** by the time the poller was stopped, which is the figure M2-10's entry quotes
+    and is the same run read later, not a second measurement — so a
+    pre-flight check that takes one 200 as "it is back" is worthless — measured, by a poller that
+    did exactly that and whose run 429'd two minutes later.
+
+  **UNVERIFIED: why the gateway refuses.** Intermittent success plus `rate_limit_exceeded` plus a
+  listed model is consistent with a shared allocation this account is mostly at the back of the
+  queue for, and that is a guess. What is established is where the refusal is made, which is enough
+  to stop looking at the provider.
+  **It reaches production**, so it is worth recognising rather than debugging: `/chat` shows M2-07's
+  `not-read` state, the Source is kept and nothing is proposed. Correct behaviour, and not a bug.
   **Failures that look alike, and one that lies.** `GatewayAuthenticationError` is the SDK's class
-  for a rejected key *and* for a bad OIDC token — same class, `statusCode: 401`, differing only in
+  for a rejected key _and_ for a bad OIDC token — same class, `statusCode: 401`, differing only in
   message, so read the message. A `403 customer_verification_required` is a different thing
   entirely: the team has no card on file and nothing is served until one is, free credits included.
   It is what blocked M2-04's first call. **Do not check any of this against `/v1/models`** — that
