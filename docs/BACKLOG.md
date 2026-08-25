@@ -2843,8 +2843,8 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       pointing at the wrong table's row is refused by the key rather than written. Two concurrent
       applies serialise correctly. And `update … set (one_col) = (select …)` parses on this
       Postgres version, which is a plausible-looking break that is not one.
-      **Still open, carried from M2-05: `day.date` is unvalidated and not covered by the review
-      screen's time checking** — "next Tuesday" renders as ordinary text. It needs a third matcher
+      **Carried from M2-05 and now owned by M2-13: `day.date` is unvalidated and not covered by the
+      review screen's time checking** — "next Tuesday" renders as ordinary text. It needs a third matcher
       in `renderValue` and a decision about what a calendar date may look like. It is more pointed
       now than it was: the value reaches `jsonb_populate_record`, which refuses it outright, so an
       approver reads a plausible sentence and the whole apply fails on it.
@@ -3068,7 +3068,8 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       hand-narrowed union is a second copy of the tab list that nothing keeps in step, and the cost of
       the third value is that a screen could name a tab with no `href`, which draws it dim exactly as
       it draws today.
-      **Still open, carried from M2-05 and M2-06: `day.date` is unvalidated on the review screen.**
+      **Carried from M2-05 and M2-06, and now owned by M2-13: `day.date` is unvalidated on the
+      review screen.**
       Untouched here. It is more reachable now than it was, because a person can paste "move it to
       next Tuesday" without a probe script.
 - [ ] **M2-08** Drop an image as a Source — vision extraction.
@@ -3437,6 +3438,160 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       change where this one is not, and the model reading "today" before the data it dates has a
       real argument for its current position. It is now cheap to evaluate rather than argue about,
       which it was not before M2-10.
+      _Verified on production after merge, which is where M2-14 and M2-15 below came from._
+      Production had never had a paste through it — `source`, `changeset` and `model_call` were all
+      at zero — so this was the first real extraction on the deployed path, and the first on
+      `opus-4.8` anywhere but a probe. One advance email for the 2 Sep Big Sur Day. **The
+      `model_call` row reads `anthropic/claude-opus-4.8`, `cache_write_tokens = 4657`,
+      `cache_read_tokens = 0`** — the identical 4,657 measured locally, cold-written on the first
+      call. So the gateway forwards `providerOptions.anthropic` on the **OIDC** path too, not only
+      the API-key one, which this task measured but could not have shown for production. 6,796 input
+      and 859 output tokens. **A cold call of this size costs about $0.061**, not the ~$0.049
+      AGENTS.md quotes generically — that figure is for a different token count and the review caught
+      it being carried across. At $5/MTok in and $25/MTok out with Anthropic's 1.25x write premium,
+      and `input_tokens` inclusive of the cached region: (6796−4657)×$5 + 4657×$6.25 + 859×$25 per
+      MTok = $0.061. Sanity check on the direction — the uncached equivalent is $0.0555, and this
+      entry says a cold call runs ~15% _above_ uncached, so any figure below that is impossible.
+      **What it also did was find two defects the eval set cannot see**, both recorded as M2-14 and
+      M2-15. Neither is about caching. **The first draft of this paragraph said the eval never
+      exercises the `create` path, and that is false** — `day-with-no-schedule` grades against the
+      empty 4 Sep Sonoma Day and asserts a created Event on it, as do `person-not-on-file` and
+      `sender-is-not-a-contact`. It also contradicted M2-14 thirty lines below, which gives the
+      correct diagnosis and measures against that very Day. Acting on the wrong sentence would mean
+      adding a case that already exists.
+      **The true statement is narrower and is M2-14's**: no case is a _full running order_, so the
+      many-Events-at-once create is unexercised, and that is the shape where `kind` goes wrong. The
+      generalisable half is about volume rather than about creates — a case with one created Event
+      cannot show a defect that only appears when five are proposed together.
+      **Nothing was written to the Tour, and the Source has since been deleted.** The Changeset was
+      never approved, so no Tour table ever carried its provenance — checked, zero referencing rows
+      on all eight targets — and deleting the Source cascaded the Changeset and its seven items.
+      Production is back to the bare seed it was before: 8 Days, 0 Events, 1 Person, 5 Venues.
+      **The `model_call` row survives the delete, and that is the schema doing the right thing on
+      purpose.** `model_call.source_id` is `on delete set null` where `changeset.source_id` is
+      `on delete cascade`, so removing the content keeps the measurement and clears only the link to
+      it. That is M2-11's "a call that has happened cannot be re-measured" holding up against the
+      first real deletion, rather than being a sentence nobody had tested. The figures quoted above
+      are read from that row and are still readable.
+
+- [ ] **M2-13** Validate `day.date` on the review screen. A third matcher in `renderValue`, and a
+      decision about what a calendar date may look like.
+      **Carried three times without an ID, which is why it has one now** — M2-05 recorded it, M2-06
+      recorded it as "more pointed than before", M2-07 recorded it again. Three carries is how
+      something becomes nobody's.
+      **What is wrong.** `renderValue` in `src/lib/tour/changeset-review.ts` has exactly two
+      matchers, `DATE_TIME_COLUMNS` and `WALL_TIME_COLUMNS`, and both are time-shaped; `day.date` is
+      in neither, so it falls through to plain text. (An earlier draft of this entry said the two
+      matchers were "times and uuids", which is wrong and would send the implementer looking for
+      something that is not there — uuid rendering is `renderReference` at line 573, a different
+      function reached by a different branch in the caller. The "third matcher" count is right; the
+      description of the first two was not.)
+      **There are two failure modes, and the dangerous one is not the one this was filed under.**
+      Measured against the local stack, whose `DateStyle` is `ISO, MDY`: `next Tuesday` and `9/4` are
+      both rejected outright, `Sep 4 2026` parses correctly to `2026-09-04`, and **`04/09/2026`
+      parses to `2026-04-09`** — nine April.
+      **Loud, for prose.** "next Tuesday" reaches `jsonb_populate_record` in `public.apply_changeset`,
+      which refuses it, and there is no `exception` handler — so the whole transaction aborts. The
+      approver reads a plausible sentence, approves it, and the apply fails on it. Bad, but visible.
+      **Silent, and worse, for an ambiguous date that parses.** `04/09/2026` is the ordinary way a
+      European promoter writes 4 September, and Postgres stores it as **9 April** without complaint.
+      That applies cleanly onto the wrong day — ADR 0003's exact shape, and the same failure
+      `day-that-is-not-on-the-tour` is about in M2-14. **This entry previously said "not a silent bad
+      write", which was wrong**, and a screen built to that sentence would catch only "next Tuesday"
+      and pass the one that actually corrupts the tour.
+      **The decision the task has to make, and it is the reason this is not a one-liner**: what may a
+      calendar date look like coming out of a model? `YYYY-MM-DD` is what Postgres takes and what the
+      grounding context shows the model. `04/09/2026` argues for accepting _only_ that and treating
+      everything else as unresolved, rather than for a matcher that merely asks whether Postgres
+      would take it — because Postgres takes that one and gets it wrong. M1c-03's
+      unresolved chip is the existing shape for "a human still has to decide this".
+      **Same widening hazard as `wallTimeLabel` and `localDateTime`** (AGENTS.md), which is what
+      `npm run probe:dates` exists to catch. Whatever matcher this adds gets a case there.
+
+- [ ] **M2-14** Extraction proposes records the Tour cannot have. Two behaviours, one prompt, one
+      instrument — `npm run probe:eval` measures both before and after, **at a run count this task
+      has to raise before it can conclude anything.**
+      **The instrument cannot see one of the two defects at its default, and that is a precondition
+      rather than a detail.** `scripts/probe-eval.mts:53` is `DEFAULT_RUNS = 3` and a case is judged
+      on `passes * 2 > runsMade` — the majority of answered runs. The `kind` behaviour below measures
+      at **1 in 14, about 7%**, so three runs report it green essentially always, and a fix would
+      "pass" against a suite that never saw the bug. `hotel-word-leak` at one in nine is already held
+      green by exactly this rule, which M2-10 recorded. Both M2-10 and M2-12 end with the same
+      finding — four wrong conclusions from small samples between them — so the number of runs is
+      the first decision this task makes, not the last.
+      **The invented Day, handed over by M2-10 and M2-12.** `day-that-is-not-on-the-tour` fails about
+      one run in four across 48 measured runs: given an email about a show on a date the Tour does
+      not have, the model invents both a Day and an Event for it. That is ADR 0003's exact shape —
+      it applies cleanly, reads plausibly, and puts a set on a night that does not exist. It is live
+      in shipped behaviour. M2-08 and M2-09 widen the intake onto it, which is the argument for
+      doing this first.
+      **`kind` on ordinary schedule rows, found by M2-12's production verification and new here.**
+      `20260821223400_event_kind.sql` is explicit that `event_kind` is `('set','van_call')`, that
+      null is the default, and that load-in, soundcheck, doors and catering are ordinary rows which
+      must be null — because `kind` decides one thing only, whether the Day Sheet draws the row in
+      orange. The model kinds every Event `set`, so a full advance renders five orange rows and the
+      one signal the sheet exists to carry is destroyed. Measured: **1 of 14 answered local runs**
+      against the empty Sonoma Day, plus the single production run, which was the bad roll. The mode
+      is all-or-nothing — either only the real set is kinded, or every row is.
+      **There are three contributing mechanisms, and the first draft of this entry named one.**
+      Worth having all three before editing anything, because fixing only the schema may not move it. 1. **`extract.ts:156` is `kind: EVENT_KIND.optional()` with no `.describe()`**, so the model
+      receives a two-value optional enum and no statement that omitting it is the normal case.
+      **This is not the anomaly the first draft called it** — `DAY_TYPE`, `TRAVEL_MODE` and
+      `VISIBILITY` at `extract.ts:122-125` are bare `z.enum()` too, while `WALL_TIME` directly
+      below them carries a description. So the enums as a _class_ carry nothing, and `visibility`
+      (tour vs staff) is at least as unguessable as `kind`. That widens the fix and is worth
+      knowing before scoping it. 2. **The grounding context never shows an Event with `kind` absent.** `field()` in
+      `src/lib/tour/grounding.ts:805` filters null and empty values out of every row — deliberately,
+      and the comment says why — so an ordinary Event is written with no `kind=` at all. The model
+      sees eight ordinary rows on the rich 2 Sep fixture Day and not one of them demonstrates the
+      null convention, because absence is invisible rather than exemplary. 3. **The prompt's own glossary lists the ordinary rows beside the kinded ones.**
+      `extract.ts:404` reads "An Event is something at a clock time on a Day — load-in, doors, the
+      set, the van call", which puts two rows that must be null in the same breath as the two that
+      must not be.
+      **Why neither behaviour was caught, and it is the same reason for both: no eval case is a full
+      running order.** Every case in `scripts/eval-cases.ts` is a single change or a short advance —
+      a stage time, doors, a contact. `day-with-no-schedule` is the closest and its email has only
+      doors and a stage time, so it asserts `kind: "set"` on the set and never exercises a load-in.
+      The most ordinary advance email there is — load-in, soundcheck, doors, set, catering — is not
+      in the set. **A case of that shape is part of this task**, and it wants `kind` asserted absent
+      on the ordinary rows, not just present on the set. An assertion that only checks the positive
+      is the "list, not a rule" hazard AGENTS.md names for the grant lists.
+      **Reproduce before believing, which cost a wrong conclusion on the way here.** The first local
+      run of this aimed at the 2 Sep Day and returned `kind` null everywhere, which reads as "does
+      not reproduce". It was measuring nothing: the fixture already has a schedule on 2 Sep, so the
+      model correctly proposed `update`s carrying only changed fields, and `kind` never appeared.
+      Only a Day with no Events produces the `create` path that production is on. Aim this at 9/4.
+
+- [ ] **M2-15** Extraction returns unparseable output on about one call in five. Decide whether
+      that is a retry, a repair, or a prompt fix.
+      **Measured, and found by M2-12's production verification rather than by the eval.** A plain
+      full running order for Sonoma 9/4 produced `NoObjectGeneratedError` on **4 of 18 calls, ~22%**,
+      across two batches of nine on `anthropic/claude-opus-4.8`. The error body says exactly what
+      goes wrong and it is not vague: the model **double-encodes**, returning
+      `{"items": "{\"items\": [ … ]}"}` — a JSON _string_ where the array belongs. The content inside
+      that string is correct and complete every time. It is an envelope bug, not a comprehension one.
+      **What the user sees is M2-07's `not-read` state**, and the pasted text is _not_ lost — an
+      earlier draft of this entry said it was, contradicting its own next clause and the code.
+      `src/app/chat/actions.ts:139` returns `text: raw`, and `paste-state.ts` carries `text` back on
+      every failure precisely so the box refills; the `source` row survives too. **The real cost is
+      narrower and still worth fixing**: a paid call that proposes nothing, no explanation on screen
+      of why, and a duplicate `source` row for the same text on every retry — which matters because
+      M2-07 made `createTextSource` the one writer to that table specifically so ingestion could be
+      counted.
+      **This is the behaviour M2-10 recorded and could not reproduce.** That entry put
+      `person-already-on-file` at 3 schema violations in 8 calls — about 38% — and said honestly that
+      the figure described a source text that no longer exists and that the current set had not
+      reproduced it. It reproduces here, on a new and entirely ordinary source, which makes it a
+      property of the prompt rather than of one email.
+      **Deliberately a separate task from M2-14, and the split is the point.** M2-14 is wrong content
+      and its fix is a prompt edit. This is unparseable output, and its fix may be a retry on
+      `NoObjectGeneratedError`, a repair pass that unwraps a double-encoded envelope, or a schema
+      change — three different strategies. AGENTS.md's rule from PR #47 is that a fix which changes
+      the approach is a new task; putting these together is how one round becomes four.
+      **Note what the harness already gets right, because it is load-bearing here.** M2-10 made
+      `NoObjectGeneratedError` count as a run that failed rather than as a call that never answered,
+      told apart by the SDK's own classes off `error.cause`. Without that this rate would report as a
+      clean sweep, which is exactly what it did before that fix.
 
 ---
 

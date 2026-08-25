@@ -489,9 +489,10 @@ const WALL_TIME_COLUMNS = new Set([
  *
  * **Not every unvalidated temporal column** — `day.date` is a `date`, is typed as a bare string in
  * `extract.ts`, and is not here, so `"next Tuesday"` renders as ordinary text and is not flagged.
- * That is a real gap and is recorded against M2-06, which is what would fail on it; widening this
- * to cover it needs a third matcher and a decision about what a calendar date may look like, which
- * is more than a rendering fix.
+ * That is a real gap and is M2-13, which owns it; M2-06 is what would fail on it. Widening this to
+ * cover it needs a third matcher and a decision about what a calendar date may look like, which is
+ * more than a rendering fix — and the decision is not "would Postgres take it", because Postgres
+ * takes `04/09/2026` and stores 9 April (measured; see M2-13).
  */
 function isTimeColumn(column: string): boolean {
   return DATE_TIME_COLUMNS.has(column) || WALL_TIME_COLUMNS.has(column);
