@@ -790,8 +790,11 @@ export async function extractChangeset(
        * The SDK defaults neither of these, and both defaults are wrong here. A long advance
        * against a long tour can run past the model's own stopping point, which is what makes
        * `finishReason: "length"` reachable — see the `output` note below. `abortSignal` is
-       * optional and unused today; M2-07 calls this from a Server Action, where a hung gateway
-       * request otherwise never returns. Raised by PR #43's review.
+       * optional and was unused until M2-07, whose Server Function passes one on a 60-second
+       * deadline — a hung gateway request otherwise never returns and the reader watches a button
+       * say READING until the platform gives up. Raised by PR #43's review. Measured with the
+       * deadline temporarily set to 1.5s: the call aborted at 1,476ms, `recordModelCall` wrote its
+       * `error` row with no tokens and no Changeset, and the screen said so.
        */
       maxOutputTokens: 16000,
       abortSignal: signal,

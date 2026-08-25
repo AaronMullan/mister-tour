@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { PastedAt } from "@/components/pasted-at";
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import {
@@ -21,7 +22,6 @@ import {
 
 import { ArrowRightIcon, MailIcon, WarningIcon } from "../../icons";
 import { ApplyChangeset, ItemDecision, RejectRemaining } from "./decision";
-import { PastedAt } from "./pasted-at";
 
 /**
  * The Changeset review screen (M2-05) — `design/Changeset.dc.html`, and the screen ADR 0003 is
@@ -45,11 +45,12 @@ import { PastedAt } from "./pasted-at";
  * M1c-04's rule, and it matters here for the same reason it matters on a Day: a distinguishable 403
  * would tell anyone with a URL bar which Changesets exist.
  *
- * **How anybody gets here is M2-07's to answer.** Nothing links to this route: the Source that
- * makes a Changeset is created by the paste box in the artboard's left pane, which does not exist
- * yet, and the Tour view's own artboard draws no banner. So this ships reachable by URL and becomes
- * reachable in the product when there is something to reach it from — rather than inventing chrome
- * on an approved screen to fill the gap for one milestone.
+ * **M2-07 answered how anybody gets here, and it is two routes rather than one.** Pasting an email
+ * at `/chat` redirects here the moment the extraction returns, which is the ordinary way in. The
+ * other is `/chat`'s own list of Changesets still to decide, which exists because this screen is
+ * decided item by item over minutes: an approver who leaves halfway has written some decisions and
+ * finished nothing, and applying needs every item decided (M2-06). Neither is chrome on an approved
+ * screen — this file was untouched by that task, which is the shape M2-05 wanted.
  *
  * **The entity-resolution choice is shown and not offered**, which is a decision worth stating
  * because ADR 0003's sentence about it reads as a control. Today nothing can produce an ambiguous

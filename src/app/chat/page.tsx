@@ -1,0 +1,213 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+
+import { PastedAt } from "@/components/pasted-at";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { openChangesets } from "@/lib/tour/changeset-list";
+import { dateRangeLabel, todayEverywhere } from "@/lib/tour/dates";
+import { chooseCurrentTour } from "@/lib/tour/day-list";
+import { canAdminTour } from "@/lib/tour/source";
+
+import { ArrowRightIcon } from "../icons";
+import { TourHeader, TourNav } from "../tour-chrome";
+import { PasteBox } from "./paste-box";
+
+/**
+ * Where an email becomes a proposal (M2-07) — the CHAT tab, and the front of the pipeline ADR 0003
+ * describes.
+ *
+ * **This is the screen that makes the rest of M2 reachable.** Every piece behind it has been built
+ * and none of it had a door: `extractChangeset` had no caller in the product (M2-04),
+ * `/changeset/[id]` was reachable by URL and by nothing else (M2-05), and `apply_changeset` could
+ * only be pressed on a Changeset a probe script had written (M2-06). One textarea joins them up.
+ *
+ * **It is also the first thing in this app that spends money**, which is worth knowing before
+ * reading the rest: pressing the button makes one call to a model provider through the AI Gateway.
+ * Production authenticates that call by OIDC and is therefore not covered by the API key's $20
+ * monthly cap, which is the laptop's (M2-04, AGENTS.md). Capping the deployed path is
+ * `vercel ai-gateway budgets`, which is scope-level and therefore everybody's, and is deliberately
+ * not set — recorded in the backlog rather than half-done here.
+ *
+ * **There is no artboard for this screen.** `design/Changeset.dc.html` draws the box, in the footer
+ * of the Source pane on a screen that by definition already has a Source in it, and no approved
+ * screen draws where the first one comes from. So the frame is the Tour view's, unchanged — the
+ * same header, the same tab bar, the same band under it — and the box is the artboard's, and
+ * nothing else was invented. What the drawing does not cover is written out in `paste-box.tsx`.
+ *
+ * **Read entirely through RLS** (docs/adr/0002). The Tour query is the Tour view's own, so a reader
+ * on no Tour reaches the same empty state by the same route, and `openChangesets` is scoped by
+ * `changeset_select_admin` before this screen scopes it to a Tour.
+ */
+
+export const metadata: Metadata = {
+  title: "Chat · Mister Tour",
+};
+
+export default async function ChatPage() {
+  const supabase = await createServerSupabaseClient();
+
+  const { data: tours, error } = await supabase
+    .from("tour")
+    .select("id, name, starts_on, ends_on, act(name)")
+    .is("archived_at", null)
+    .order("starts_on", { ascending: true, nullsFirst: false })
+    .order("id");
+
+  if (error) {
+    console.error("[chat] could not read the tour", error.code, error.message);
+
+    return (
+      <Screen>
+        <TourHeader />
+        <Empty title="Could not load the tour">
+          <p className="text-dim text-15 text-pretty">
+            Something went wrong reading it, and this is not about your access. Reload and it will
+            most likely be here.
+          </p>
+        </Empty>
+      </Screen>
+    );
+  }
+
+  const tour = chooseCurrentTour(tours, todayEverywhere(new Date()));
+
+  if (!tour) {
+    return (
+      <Screen>
+        <TourHeader />
+        <Empty title="Not on a tour yet">
+          <p className="text-dim text-15 text-pretty">
+            Nobody has put you on a tour yet, so there is nothing to add an email to. Ask your tour
+            manager, and it will be here once they have.
+          </p>
+        </Empty>
+      </Screen>
+    );
+  }
+
+  /*
+   * Both questions about this Tour at once: may this reader add to it, and what is already waiting.
+   * Neither depends on the other, and the second is a round trip nobody should watch happen after
+   * the first.
+   */
+  const [mayAdd, open] = await Promise.all([
+    canAdminTour(supabase, tour.id),
+    openChangesets(supabase, tour.id),
+  ]);
+
+  return (
+    <Screen>
+      <TourHeader />
+
+      <div className="bg-panel border-blue px-gutter border-b-2 pt-4.5 pb-4">
+        <h1 className="font-label text-30 leading-none font-bold uppercase">Paste a source</h1>
+        <p className="text-dim text-14 mt-1.5">
+          {tour.name}
+          {dateRangeLabel(tour.starts_on, tour.ends_on) !== null && (
+            <>
+              {" · "}
+              <span className="text-13 font-mono">
+                {dateRangeLabel(tour.starts_on, tour.ends_on)}
+              </span>
+            </>
+          )}
+        </p>
+      </div>
+
+      <div className="px-gutter flex flex-col gap-8 py-6">
+        {mayAdd === "yes" && <PasteBox tourId={tour.id} />}
+
+        {/*
+          A member of the tour reads every Day on it and may add to none of them — Sources are
+          admin-only in full, read included (ADR 0003), which is why this says what it says rather
+          than offering a box that would be refused. `can_admin_tour` is the same question
+          `source_insert_admin` asks; the tab is drawn for everybody because the tab bar is the same
+          on every screen.
+        */}
+        {mayAdd === "no" && (
+          <p className="border-rule bg-panel text-ink-soft text-15 border p-4 text-pretty">
+            Only a tour admin can add an email to this tour. Ask whoever set it up — what comes out
+            of one still has to be approved line by line before anything changes.
+          </p>
+        )}
+
+        {/*
+          And the third answer, which says nothing about the reader. The check did not come back, so
+          the box is withheld the same way — but a sentence naming their access would be a confident
+          claim made out of a failed round trip.
+        */}
+        {mayAdd === "unknown" && (
+          <p className="border-rule bg-panel text-ink-soft text-15 border p-4 text-pretty">
+            Couldn&rsquo;t check whether this tour is yours to add to. Nothing is wrong with what
+            you were about to paste — reload and try again.
+          </p>
+        )}
+
+        {open.changesets.length > 0 && (
+          <section className="flex flex-col gap-3">
+            <h2 className="font-label text-blue text-13 tracking-22 font-bold uppercase">
+              Still to decide
+            </h2>
+
+            <ul className="flex flex-col">
+              {open.changesets.map((changeset) => (
+                <li key={changeset.id} className="border-rule border-t last:border-b">
+                  <Link
+                    href={`/changeset/${changeset.id}`}
+                    className="h-touch text-ink flex items-center gap-3 py-2"
+                  >
+                    <span className="flex min-w-0 grow flex-col gap-0.5">
+                      <span className="text-15 truncate">{changeset.label ?? "Pasted text"}</span>
+                      <span className="text-dim text-12 font-mono">
+                        {changeset.undecided} of {changeset.items}{" "}
+                        {changeset.items === 1 ? "change" : "changes"} undecided
+                      </span>
+                    </span>
+                    <PastedAt at={changeset.createdAt} />
+                    <span className="text-blue shrink-0">
+                      <ArrowRightIcon size={16} />
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+
+            {/*
+              Said rather than dropped. `created_at desc` puts the oldest abandoned queue off the
+              bottom first, which is exactly the one somebody has forgotten — so a silent cap would
+              hide the rows this list exists for. Where the rest live is M2-02's Sources inbox.
+            */}
+            {open.older && (
+              <p className="text-dim text-13 text-pretty">
+                Older ones aren&rsquo;t shown. They are still there, and still reachable by their
+                own link.
+              </p>
+            )}
+          </section>
+        )}
+      </div>
+
+      <TourNav current="chat" />
+    </Screen>
+  );
+}
+
+/** The same frame the Tour view uses, so the two tabs are the same screen with different contents. */
+function Screen({ children }: { children: React.ReactNode }) {
+  return <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col">{children}</main>;
+}
+
+/**
+ * A screen with nothing on it and a reason why — and **no tab bar**, which is the Tour view's own
+ * rule for its empty states: the tabs are navigation, and there is nowhere to navigate. Drawing one
+ * here would have been worse than inconsistent. A Person on no Tour would tap DAYS, land on `/`'s
+ * empty state, find no tab bar there, and have no way back except the browser. Raised by review.
+ */
+function Empty({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="px-gutter flex flex-1 flex-col justify-center gap-5 py-12">
+      <h1 className="font-label text-34 tracking-4 font-bold uppercase">{title}</h1>
+      {children}
+    </div>
+  );
+}

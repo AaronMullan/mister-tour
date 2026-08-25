@@ -3,7 +3,12 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * `pasted 11:02` in the Source header, from `design/Changeset.dc.html`.
+ * `pasted 11:02`, from `design/Changeset.dc.html`'s Source header.
+ *
+ * It lived beside that screen until M2-07 gave it a second caller — `/chat`'s list of Changesets
+ * still to decide, where the same instant names the same Source — and moved it here with its
+ * contents unchanged. Two callers, one rule about which clock this is in, which is the point of the
+ * paragraph below.
  *
  * **In the reader's own clock, and it is the second time in this app that is the right answer.**
  * Every other time on every other screen is local wall time at the place it happens (docs/adr/0001)

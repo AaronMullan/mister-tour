@@ -774,10 +774,43 @@ begin
   execute 'set local role none';
   insert into _writes values ('can_admin_day on a missing Day', '0 rows', n || ' rows');
 
+  -- `public.can_admin_tour` is the same question one level up, and the one the paste box asks
+  -- before it draws a textarea (M2-07). Still the crew member here, which is the answer that
+  -- matters: a member of the tour reads every Day on it and may drop a Source into none of them.
+  set local role authenticated;
+  select count(*) into n from (select public.can_admin_tour(tour) as ok) x where x.ok;
+  execute 'set local role none';
+  insert into _writes values ('can_admin_tour says no to a member', '0 rows', n || ' rows');
+
   -- Put the admin's identity back for whatever follows.
   execute 'set local role none';
   perform set_config('request.jwt.claims',
     json_build_object('sub', (select v from _fx where k = 'au_admin'), 'role', 'authenticated')::text, true);
+
+  set local role authenticated;
+  select count(*) into n from (select public.can_admin_tour(tour) as ok) x where x.ok;
+  execute 'set local role none';
+  insert into _writes values ('can_admin_tour says yes to the admin', '1 rows', n || ' rows');
+
+  /*
+   * The other Tour in the same organization, which nobody is on. Without this the assertion above
+   * passes for an implementation that answered "is this reader an admin anywhere" — and the whole
+   * point of asking per Tour is that `source_insert_admin` does.
+   */
+  set local role authenticated;
+  select count(*) into n from (select public.can_admin_tour(tour_other) as ok) x where x.ok;
+  execute 'set local role none';
+  insert into _writes values (
+    'can_admin_tour says no on another Tour in the organization', '0 rows', n || ' rows');
+
+  -- False rather than an error on a Tour that is not there, exactly as `can_admin_day` answers for
+  -- a missing Day: the screen treats "not permitted" and "not there" as one state.
+  set local role authenticated;
+  select count(*) into n
+    from (select public.can_admin_tour('00000000-0000-4000-8000-000000000000'::uuid) as ok) x
+   where x.ok;
+  execute 'set local role none';
+  insert into _writes values ('can_admin_tour on a missing Tour', '0 rows', n || ' rows');
 
   set local role authenticated;
   select share_token into minted_token from public.create_share_link(day1, 'minted by the suite');
@@ -1105,7 +1138,7 @@ begin
   ) c;
 
   insert into _writes
-  select 'public routines granting service_role execute', '8 of 8',
+  select 'public routines granting service_role execute', '9 of 9',
          count(*) filter (where granted)::text || ' of ' || count(*)::text
          || coalesce(', missing: ' || string_agg(proname, ', ') filter (where not granted), '')
   from (
@@ -1140,6 +1173,22 @@ begin
   insert into _writes values (
     'anon may execute mark_day_viewed', 'no',
     case when has_function_privilege('anon', 'public.mark_day_viewed(uuid, timestamptz)', 'execute')
+         then 'yes' else 'no' end);
+
+  /*
+   * `can_admin_tour` (M2-07), both directions. The `anon` half is the one that cannot fail here
+   * and is written anyway: the local default ACL for functions never gave `anon` the grant, so
+   * this passes whether or not the migration's `revoke … from anon` is present. On the deployed
+   * project it is the only thing standing between a new `security definer` function and a
+   * logged-out caller, which is the two days `can_admin_day` spent open.
+   */
+  insert into _writes values (
+    'authenticated may execute can_admin_tour', 'yes',
+    case when has_function_privilege('authenticated', 'public.can_admin_tour(uuid)', 'execute')
+         then 'yes' else 'no' end);
+  insert into _writes values (
+    'anon may execute can_admin_tour', 'no',
+    case when has_function_privilege('anon', 'public.can_admin_tour(uuid)', 'execute')
          then 'yes' else 'no' end);
 
   -- ...and the gate itself. All three arms, because a review pointed out that the sentence which

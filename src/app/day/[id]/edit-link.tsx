@@ -21,8 +21,8 @@ import { useOffline } from "@/app/offline-cache";
  * draft of this comment both said the route is "one the crawl deliberately never caches", which is
  * true of `warm()` and was the wrong thing to lean on: `fromNetworkFirst` stored every successful
  * navigation, so a reload of the editor put it in the page cache and offline it came back — form
- * and all — under a bar saying nothing could be changed. `EDITOR_PATH` in `public/sw.js` now
- * enforces what that sentence claimed.
+ * and all — under a bar saying nothing could be changed. `NEVER_STORED` in `public/sw.js` now
+ * enforces what that sentence claimed, for this route and for the two M2 screens that write.
  *
  * `useOffline()` is the banner's own condition rather than a second opinion, so the two cannot
  * disagree — which is the whole failure being fixed. It starts false, so on a cached page this is

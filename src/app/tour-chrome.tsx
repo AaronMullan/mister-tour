@@ -7,22 +7,24 @@ import { CalendarIcon, ChatIcon, PersonIcon } from "./icons";
 /**
  * The frame around the Tour view: the bar at the top and the tabs at the bottom (M1c-03).
  *
- * Kept here beside the screen that uses it rather than promoted to `src/components/`, which holds
- * the design primitives. This is not one yet — `design/Main.dc.html` gives the Day Sheet a
- * different top bar, with the tour's name on the right where this has the account marker, so
- * whether there is one app shell or two is a question M1c-04 will actually be able to answer.
+ * Kept here rather than promoted to `src/components/`, which holds the design primitives. This is
+ * not one — `design/Main.dc.html` gives the Day Sheet a different top bar, with the tour's name on
+ * the right where this has the account marker, so whether there is one app shell or two is a
+ * question M1c-04 will actually be able to answer. M2-07 gave it a second caller (`/chat`), which
+ * weakens the "beside the screen that uses it" half of that argument and none of the rest: two
+ * screens sharing a frame is what a frame is, and the open question is still whether the Day Sheet
+ * joins them.
  *
- * Two things on it lead nowhere, and that is the honest state of the app rather than an oversight.
- * PEOPLE and CHAT are screens M1c has not built — CHAT is M2 — and the account marker opens
- * whatever eventually holds "you". They are drawn as the artboard draws them, dim, and rendered as
- * plain text rather than as links or buttons, so nothing claims to be pressable that is not.
+ * One thing on it leads nowhere, and that is the honest state of the app rather than an oversight.
+ * PEOPLE is a screen nothing has built, and the account marker opens whatever eventually holds
+ * "you". They are drawn as the artboard draws them, dim, and rendered as plain text rather than as
+ * links or buttons, so nothing claims to be pressable that is not. CHAT was the same until M2-07,
+ * which is the screen it was waiting for.
  *
- * DAYS is a real link, to itself, and that is not decoration either. A `<nav>` whose every child is
+ * DAYS and CHAT are real links, and that is not decoration either. A `<nav>` whose every child is
  * a `<span>` is a navigation landmark with nothing in it to operate: somebody arriving by keyboard
  * or screen reader lands in "Sections, navigation" and finds no way out of it, and an
- * `aria-current="page"` on a paragraph claims a relationship that does not exist. One working tab
- * is enough to make the landmark true, and the current tab of a tab bar pointing at the page it is
- * on is what every tab bar does.
+ * `aria-current="page"` on a paragraph claims a relationship that does not exist.
  *
  * There is deliberately no sign-out here. `/auth/no-access` has one, because an account with
  * nothing to read needs a way to hand the laptop back. This screen is the opposite case: it is
@@ -45,23 +47,27 @@ export function TourHeader() {
 }
 
 /**
- * `href` is what makes a tab a tab. DAYS has one — itself, which is where a tab bar's current tab
- * always points — so the landmark below holds something operable and `aria-current="page"` is a
- * claim about a link rather than about a paragraph. The other two do not, because the screens do
- * not.
+ * `href` is what makes a tab a tab, and `id` is what lets a screen say which one it is. PEOPLE has
+ * neither, because the screen does not exist.
+ *
+ * **`aria-current="page"` is on the current tab only**, which it was not before M2-07 — with one
+ * link in the bar the two were the same thing, and with two they are not. A tab bar whose every
+ * link claims to be the page you are on tells anyone reading by ear that they are in two places.
  */
 const TABS = [
-  { label: "Days", Icon: CalendarIcon, href: "/" },
-  { label: "People", Icon: PersonIcon, href: null },
-  { label: "Chat", Icon: ChatIcon, href: null },
-];
+  { id: "days", label: "Days", Icon: CalendarIcon, href: "/" },
+  { id: "people", label: "People", Icon: PersonIcon, href: null },
+  { id: "chat", label: "Chat", Icon: ChatIcon, href: "/chat" },
+] as const;
+
+export type TourTab = (typeof TABS)[number]["id"];
 
 const TAB_LAYOUT = "flex h-14 grow flex-col items-center justify-center gap-0.75";
 
-export function TourNav() {
+export function TourNav({ current }: { current: TourTab }) {
   return (
     <nav aria-label="Sections" className="border-rule bg-panel mt-auto flex items-stretch border-t">
-      {TABS.map(({ label, Icon, href }, index) => {
+      {TABS.map(({ id, label, Icon, href }, index) => {
         const divider = index < TABS.length - 1 && "border-rule-soft border-r";
         const contents = (
           <>
@@ -74,8 +80,8 @@ export function TourNav() {
           <Link
             key={label}
             href={href}
-            aria-current="page"
-            className={cn(TAB_LAYOUT, divider, "text-blue")}
+            aria-current={id === current ? "page" : undefined}
+            className={cn(TAB_LAYOUT, divider, id === current ? "text-blue" : "text-ink-soft")}
           >
             {contents}
           </Link>

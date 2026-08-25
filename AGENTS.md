@@ -415,7 +415,7 @@ so Preflight resolves `--default-font-family` against a variable that does not e
 whole document falls back to the system stack. That failure is visible only in the built CSS.
 
 Primitives live in `src/components/` — `SectionRule`, `DayTypeChip`, `MonoTime`, `PanelButton`,
-`UnresolvedChip`. `cn` in `src/lib/cn.ts` joins class names and nothing else; there is no
+`UnresolvedChip`, `PastedAt`. `cn` in `src/lib/cn.ts` joins class names and nothing else; there is no
 `tailwind-merge`, so a `className` that conflicts with a base class resolves by stylesheet order
 and is a coin toss. **Choose each class once, per branch, from a table** — `PanelButton` and
 `src/app/day-row.tsx` both show the shape. If a primitive needs to vary, add a prop rather than
@@ -534,8 +534,10 @@ api-keys inspect <id>` prints `budget none` for a key that has one, so it reads 
   `quota.limitAmount`. Both measured against this key while it held $0.0545 of spend.
   **The cap covers the laptop and not production**, because `--budget` is per API key and production
   authenticates by OIDC. Capping that path is `vercel ai-gateway budgets`, which is scope-level and
-  therefore everybody's, so it is not set here — worth doing before M2-07 gives production a way to
-  spend at all.
+  therefore everybody's, so it is not set here. **M2-07 shipped the paste box, so production now has
+  a way to spend and that path is uncapped** — a deliberate call rather than an oversight, recorded
+  against M2-07 in the backlog along with what the two bounds that do exist are (a per-Source
+  character ceiling, and one model call per press).
   **Failures that look alike, and one that lies.** `GatewayAuthenticationError` is the SDK's class
   for a rejected key *and* for a bad OIDC token — same class, `statusCode: 401`, differing only in
   message, so read the message. A `403 customer_verification_required` is a different thing

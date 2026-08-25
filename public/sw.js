@@ -77,25 +77,42 @@ const WARM_INTERVAL = 10 * 60 * 1000;
 const DAY_LINK = /\/day\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 /**
- * The day editor, which is served but never stored (M1d-05).
+ * The routes that are served but never stored (M1d-05, widened by M2-07).
  *
- * `warm()` has never crawled this route, and until M1d-05 that was mistaken for it never being
+ * `warm()` has never crawled any of these, and until M1d-05 that was mistaken for them never being
  * cached. It is not the same thing: `fromNetworkFirst` below stores **every** successful navigation
- * outside `/auth/*`, so a reload of the editor, a typed URL, a bookmark or the App Router's
- * full-load fallback after a failed RSC fetch all put it in `PAGES` — and then offline it is served
- * back, with the "Nothing can be changed until you're back" bar sitting directly above a form whose
- * every control still looks live. That is the M1d-04 finding 6 shape one route over: a screen
- * contradicting itself.
+ * outside `/auth/*`, so a reload, a typed URL, a bookmark or the App Router's full-load fallback
+ * after a failed RSC fetch all put a page in `PAGES` — and then offline it is served back, with the
+ * "Nothing can be changed until you're back" bar sitting directly above a form whose every control
+ * still looks live. That is the M1d-04 finding 6 shape one route over: a screen contradicting
+ * itself.
  *
- * So the intent is enforced rather than assumed. An editor served from a cache is an editor that
- * cannot save, and offline this route now falls through to `/offline` — NO SIGNAL, which is the
- * honest answer — exactly as the Day Sheet's own EDIT link being withheld implies it should.
+ * So the intent is enforced rather than assumed. A screen served from a cache is a screen that
+ * cannot write, and offline these fall through to `/offline` — NO SIGNAL, which is the honest
+ * answer.
  *
- * Nothing is lost by not storing it: the editor's data is the Day Sheet's data, and that is cached.
+ *   - **The day editor** (M1d-05), which is exactly as the Day Sheet's own EDIT link being withheld
+ *     implies it should be. Nothing is lost by not storing it: the editor's data is the Day Sheet's
+ *     data, and that is cached.
+ *   - **The paste box** (M2-07). Pressing it offline reaches a Server Function that goes to the
+ *     network unconditionally — the refusal at the top of the fetch handler — so cached it is a
+ *     button that cannot work. It also carries the list of Changesets still to decide, which cached
+ *     is stale in the same way the review queue below is: it would name proposals as undecided that
+ *     somebody has since applied.
+ *   - **The Changeset review** (M2-05, M2-06), which is the sharper one. Approve, reject and WRITE
+ *     N CHANGES are all writes, and a cached copy would also show item statuses and a Source from
+ *     whenever it was last online — an approval queue is a thing somebody else may have finished in
+ *     the meantime, so a stale one invites a reader to decide items that have already been applied.
+ *
  * A copy already in `PAGES` from before this rule is pruned by the crawl below, which keeps only
  * `/`, `/offline` and the Days the Tour view links to.
  */
-const EDITOR_PATH = /^\/day\/[^/]+\/edit\/?$/;
+const NEVER_STORED = [/^\/day\/[^/]+\/edit\/?$/, /^\/chat\/?$/, /^\/changeset\/[^/]+\/?$/];
+
+/** True for a path no cached copy of which could tell the truth — see `NEVER_STORED`. */
+function neverStored(pathname) {
+  return NEVER_STORED.some((path) => path.test(pathname));
+}
 
 /** Set on every cached response by `stamped`, and read back by `src/app/offline-cache.tsx`. */
 const CACHED_AT = "x-mt-cached-at";
@@ -292,9 +309,10 @@ async function fromNetworkFirst(event) {
   try {
     const response = await fetch(event.request);
     servedFrom = { url: key, cached: false, savedAt: null, fallback: false };
-    // Served, not stored, for the editor — see `EDITOR_PATH`. The `match` below therefore never
-    // hits for it, and offline it falls to `/offline` rather than to a form that cannot save.
-    if (!EDITOR_PATH.test(new URL(key).pathname)) {
+    // Served, not stored, for the write screens — see `NEVER_STORED`. The `match` below therefore
+    // never hits for them, and offline they fall to `/offline` rather than to a form that cannot
+    // save.
+    if (!neverStored(new URL(key).pathname)) {
       event.waitUntil(store(cache, key, response.clone()));
     }
     return response;

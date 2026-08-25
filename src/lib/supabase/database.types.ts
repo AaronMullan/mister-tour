@@ -1171,6 +1171,7 @@ export type Database = {
         }[]
       }
       can_admin_day: { Args: { p_day_id: string }; Returns: boolean }
+      can_admin_tour: { Args: { p_tour_id: string }; Returns: boolean }
       claim_person_invite: { Args: { p_token: string }; Returns: string }
       create_changeset: {
         Args: { p_items: Json; p_refused?: Json; p_source_id: string }

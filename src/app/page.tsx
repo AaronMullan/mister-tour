@@ -187,7 +187,7 @@ export default async function TourPage() {
         <DayList days={days} todayId={today?.id ?? null} setTime={setTime} viewed={viewed} />
       )}
 
-      <TourNav />
+      <TourNav current="days" />
     </Screen>
   );
 }

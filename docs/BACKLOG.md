@@ -1601,7 +1601,8 @@ travel`; `tour(tour_person(…))` alone → `42501 … tour_person`; the five gr
       `day-type-picker`, `day-notes`, `schedule-editor` or `visibility-toggle` consulting
       `useOffline()` — the same screen-contradicts-itself shape as finding 6, one route over, and
       M1d-04 and the first draft of this task both asserted it away. `EDITOR_PATH` in `public/sw.js`
-      now enforces what the sentence claimed: the editor is served but never stored, so offline the
+      — renamed `NEVER_STORED` by M2-07, which put `/chat` and `/changeset/[id]` under the same rule
+      — now enforces what the sentence claimed: the editor is served but never stored, so offline the
       route falls to `/offline`. Verified — after two hard navigations to the editor and a reload
       while online, `mt-pages-v1` holds `/` and the eight Day Sheets and **no `/edit` entry**. Copies
       cached before this rule are removed by the crawl's own prune, which keeps only `/`, `/offline`
@@ -2494,7 +2495,8 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       same call M1c-03 made on two dead tabs and M1c-07 made on ADD DAY.
       **Nothing links to the route**, deliberately. M2-07's paste box is what creates a Source, and
       the Tour view's artboard draws no banner, so this ships reachable by URL rather than inventing
-      chrome on an approved screen for one milestone.
+      chrome on an approved screen for one milestone. _Answered by M2-07_, which redirects here after
+      an extraction and lists the Changesets still to decide on `/chat` — this file was not touched.
       **Palette deviations from the artboard, both on purpose.** The badge is blue on every target
       rather than the artboard's mix, and the proposed value is semibold rather than orange — orange
       has three uses in this system (set time, van call, primary action) and "changed" is not one of
@@ -2844,16 +2846,229 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       in `renderValue` and a decision about what a calendar date may look like. It is more pointed
       now than it was: the value reaches `jsonb_populate_record`, which refuses it outright, so an
       approver reads a plausible sentence and the whole apply fails on it.
-- [ ] **M2-07** Paste text as a Source.
+- [x] **M2-07** Paste text as a Source. `/chat`, and the door onto everything M2 already built.
       **One function inserts `source`, and this task is where that stops being free.** Grepping
-      `src/` for a write to that table returns nothing today — `extractChangeset` reads one, and the
-      only writers anywhere are the probe scripts and the two SQL suites. So the app has no
-      ingestion entry point yet, and constraining it to exactly one costs nothing now and is an
-      audit later. It matters because ingestion is the only surface anything would ever be gated on
-      (see Parked, below): a gate can only live where Sources are created, and three routes that
-      create one is three places to forget it. Put the insert in one function, and add
-      `grep -rn 'from("source")' src/` to this task's review triage. Same applies to M2-02, which
-      creates the other two kinds.
+      `src/` for a write to that table returned nothing before this — `extractChangeset` reads one,
+      and the only writers anywhere were the probe scripts and the two SQL suites. So the app had no
+      ingestion entry point, and constraining it to exactly one cost nothing then and is an audit
+      later. It matters because ingestion is the only surface anything would ever be gated on (see
+      Parked, below): a gate can only live where Sources are created, and three routes that create
+      one is three places to forget it. `createTextSource` in `src/lib/tour/source.ts` is that
+      function, and `grep -rn 'from("source")' src/` returns it and `extractChangeset`'s read and
+      nothing else. Same applies to M2-02, which creates the other two kinds and adds its path
+      **beside** `createTextSource` rather than inserting for itself.
+      **The screen is the CHAT tab, which had been drawn dim and dead since M1c-03.** So no chrome
+      was invented: the tab bar already had the affordance, and this filled it. `design/Changeset.dc.html`
+      draws the box itself — in the footer of the Source pane, on a screen that by definition already
+      has a Source in it — and that is the only drawing of it anywhere, so where the _first_ one
+      comes from is a decision this task made. The frame is the Tour view's, unchanged.
+      **The artboard's box is one line and this one is a textarea**, which is the deviation worth
+      naming. The drawing is a follow-up field beside a Source already on screen; this is where a
+      thirty-line forwarded advance arrives, and a single-line input would show the reader the last
+      forty characters of the thing the whole screen is about.
+      **It says "Paste an email…", not the artboard's "Paste an email, or drop an image…".** The
+      bucket is M2-02 and vision is M2-08/M2-09; an affordance that does nothing is worse than an
+      absent one, which is the call M1c-03 made on two dead tabs and M1c-07 on ADD DAY.
+      **`/chat` also lists the Changesets still to decide, and that is an addition to the task as
+      written.** M2-05 shipped `/changeset/[id]` reachable by URL and left "how anybody gets here" to
+      this task in as many words, and the redirect after a paste answers only half of it: a Changeset
+      is decided item by item over minutes, applying needs _every_ item decided (M2-06), and an
+      approver who does three of nine and takes a phone call had no route back to the other six. Six
+      lines of query and a list. It is deliberately **not** a Sources inbox — that is M2-02 and needs
+      the bucket, the signed reads and the per-Source delete — and it filters `status = 'proposed'`
+      only, because an applied Changeset is a record rather than a task. Both directions measured:
+      the eight-item Changeset appeared as `8 of 8 changes undecided` and vanished the moment it was
+      applied.
+      **`can_admin_tour`, a new `security definer` wrapper, because a screen must not re-derive an
+      authorization rule.** `20260825200000_can_admin_tour.sql`, exactly as `can_admin_day` is for
+      the day editor and for the reason written out there: `tour_person` is readable to anyone on the
+      Tour, so the app _could_ work it out and would then own a second copy of the rule in a second
+      language. It decides what to draw and never what to allow — the insert is still
+      `source_insert_admin` answering. A member sees a sentence saying only a tour admin can add an
+      email, and no box; `rls.sql` asserts the function four ways (admin yes, member no, the other
+      Tour in the same organization no, a missing Tour false), and three of those four fail when the
+      function is mutated to `select true`. Its `revoke … from public, anon` is the load-bearing line
+      and is the one thing here **no check this repo runs can catch** — the local default ACL never
+      gave `anon` the grant to lose, which is the two days `can_admin_day` spent open on production.
+      **A paste has no label, and `source.label` stays null.** The column is "the filename it arrived
+      as, or a subject line — never the content" (M2-01): taking the first line would be the content
+      by another name, and an optional "what is this?" box is a field people leave blank. The review
+      screen already renders null as "Pasted text". M2-08 and M2-09 are where the column earns its
+      keep, because a dropped file has a name.
+      **`source.created_by` is written for the first time**, from the Person the session resolved to
+      rather than from anything the form posted. There is no column default doing it and there cannot
+      be: a `default` expression runs as the inserting role, and `private` grants that role no USAGE,
+      so `private.current_person_id()` in a default fails exactly as a `security invoker` body does.
+      Verified in the database on the replayed run below — one Source, `created_by = Rae Okafor`,
+      `label` null.
+      **40,000 characters is a bound, not a considered number, and `src/lib/tour/paste.ts` says so.**
+      What is measured is the cost of the alternative: a Source goes to the provider whole, English
+      runs about four characters to the token, and M2-04 measured 7,955 input tokens on a real call —
+      so a paste at the ceiling roughly doubles the largest input this app sends, and no ceiling makes
+      one pasted mailbox export an unbounded bill. It is a character count and not a token count so
+      the reader can be told the number before pressing anything. That module is separate from
+      `source.ts` and deliberately **not** `server-only`, because the box in the browser counts
+      against the same constant and a second copy of it is the drift this repo keeps paying for.
+      **The button is disabled while a call is in flight and at no other time.** `PanelButton` has no
+      disabled appearance and no artboard draws one, so a button greyed out by nothing but `disabled`
+      is a full-strength orange primary action that does nothing when pressed — the
+      affordance-that-does-nothing failure wearing the loudest colour in the system. Empty is refused
+      by `required`, which is the sign-in field's own shape; too long is refused by the Server
+      Function, which says by how much.
+      **The textarea is controlled so a failure hands the paste back**, which is the one thing this
+      screen must not lose: the email it came from is in another app, on a phone, in a dark room.
+      Measured rather than reasoned about, on the real `not-read` failure below — the message
+      appeared, the pasted text was still in the box, and focus had moved to the message.
+      **Four states, and the fourth is the one that needed a word of its own.** `invalid` (nothing
+      written), `refused` (the database said no and will again), `failed` (a blip), and **`not-read`
+      — the Source is written and the reading is not**. Nothing deletes the Source to tidy up: the
+      failure can land after `create_changeset` has committed and before its answer arrives, and
+      deleting a Source cascades its Changesets (M2-01), so the tidy-up would sometimes destroy the
+      proposal the reader was about to be shown. That is the other half of why the open-Changeset list
+      is on this screen.
+      **A 60-second deadline on the model call**, using the `abortSignal` M2-04 threaded through for
+      this exact caller. An own `AbortController` rather than `AbortSignal.timeout`, so "did the
+      deadline fire" is a boolean this function set and not a claim about which error class the SDK
+      raises through the gateway.
+      _Measured_, in a browser against the local stack. Two of the measurements were accidents worth
+      more than the ones that were planned, and the headline one had to be thrown away and replayed
+      — see the triage below.
+      **The happy path, replayed against HEAD on a database freshly `db reset` to the seed.** The
+      real advance for the 4 Sep Alder Creek show — moving the stage time, adding a van call,
+      naming a hotel with a confirmation code and a site contact — came back as **8 items, 0 refused,
+      9.2s, 6,776 input + 818 output tokens**, `model_call` `status = 'ok'` with the Changeset linked
+      and the Source carrying `created_by`. Approving all eight wrote `17:30 Van call` and
+      `20:00 Set` on the 4 Sep Day, Valley Oak Lodge booking against it — `SNM-4471`, 6 rooms, in
+      at 15:00 on the 4th and out at 11:00 on the 5th — and Marisol Vance as the Venue's site
+      contact. Every one of them carries `source_id`. That is the first record this product has created from
+      a pasted email.
+      _The input figure is lower than M2-04's 7,955 and that is the grounding context, not the
+      prompt_: a reset database has fewer records to show the model than one that had already had an
+      advance applied to it. Two runs of this email against differently-populated tours are not
+      comparable on input tokens, which is worth knowing before reading either number as a trend.
+      **The `not-read` path, unplanned.** A second paste hit a gateway 429 —
+      `GatewayRateLimitError`, "No access to this model at this time" — after three retries. The
+      Source was written, the reader was told their text was saved, the box still held it — and
+      `model_call` recorded `status = 'error'`, no tokens, 6,735ms, no Changeset. **That is the first
+      time any failure status has been exercised end to end through `extractChangeset`**; M2-11
+      shipped with only `ok` reachable and the other three asserted at the schema level. Nothing was
+      mocked to get it.
+      **The timeout path, forced.** With the deadline temporarily set to 1.5s: aborted at **1,476ms**,
+      `AbortError: Delay was aborted` — note it landed inside the SDK's retry backoff rather than
+      inside the request — the timeout message rendered, and `model_call` took its `error` row.
+      Restored afterwards.
+      **The refusals wrote nothing.** A 40,007-character paste: the live count said "That's 7
+      characters too long" before submitting, the Server Function refused after, and `source` and
+      `model_call` both still held exactly three rows. A member (self-demoted in `tour_person` and
+      restored) got the sentence and no box, and an empty list — `changeset_select_admin` answering,
+      not a filter written on the screen.
+      **The three states added in triage, each driven rather than reasoned about.** Six hand-written
+      open Changesets showed five rows and "Older ones aren't shown"; deleting one to leave exactly
+      five removed the line, so the boundary fires at `limit + 1` and not at `limit`. Revoking
+      `execute` on `can_admin_tour` from `authenticated` produced the `unknown` sentence with the
+      still-to-decide list beside it intact — a different query, correctly unaffected — and the grant
+      was restored.
+      **`rls.sql` 152 read + 156 write, `constraints.sql` 100, `npm run probe:dates` 33,
+      `supabase db diff` empty, `npm run build` clean.**
+      **Production spend is uncapped and that is a decision.** The AI Gateway key's $20/month cap is
+      the laptop's; production authenticates by OIDC and this task is what first gives it a way to
+      spend. `vercel ai-gateway budgets` is the mechanism and is scope-level — everybody's projects,
+      not this one's — so it is deliberately not set. What does bound a deployed press is the
+      character ceiling and one model call per press; what does not bound it is the number of presses.
+      **There is no rate limit and nothing counts presses per Person**, which is a different bound
+      from the budget one and is recorded nowhere else — `pasteSource` is POST-able directly from any
+      route, and `disabled={pending}` is a UI courtesy. Raised by review; parked rather than built,
+      beside the ingestion gate under Parked, because a limit that counts anything is a pricing
+      decision and this repo has none. AGENTS.md now says the budget half beside the key rather than
+      pointing forward to this task.
+      **`public/sw.js` widened, and this is a second-order change worth reading.** `EDITOR_PATH` — one
+      regex for the day editor, served but never stored — is now `NEVER_STORED`, three regexes, adding
+      `/chat` and `/changeset/[id]`. Same argument as M1d-05's: `fromNetworkFirst` stores every
+      successful navigation, so offline a cached paste box is a button that cannot work, and a cached
+      review queue is worse — it would show item statuses and a Source from whenever it was last
+      online, inviting a reader to decide items somebody else has already applied. The Changeset half
+      was reachable before this task and is fixed here because this task is what makes it reachable
+      from the product.
+      **Two prompt observations, recorded and not tuned** — M2-10 owns the tuning, and one sample is
+      not evidence. The van call's `location` came back as `"Hotel"` from "van call 17:30 from the
+      hotel", which is the glossary word leaking into data that M2-04 saw once and did not see on its
+      re-run; a third sighting. And the sender's signature became a Venue contact: the
+      `From:` header naming Nell Okafor at `gunbun.example` produced a `venue_person` for Nell
+      alongside the Marisol Vance the email actually names as the site contact. **Both reproduced on
+      the replay**, against a differently-populated tour, which makes them stable enough to be eval
+      cases rather than one-offs — and the Nell row landed with a null `role` where Marisol's says
+      "site contact", so the model itself had nothing to say about what she is.
+      _Review triage (PR #50)._ Ten findings, nine acted on, one rejected with a reason. Four were
+      code and the rest were sentences.
+      **The headline measurement was made against code one commit older than the PR, and the entry
+      said it had been verified.** This entry claimed `created_by` was "verified in the database —
+      the Source from the browser carries `Rae Okafor`, the two from the probe script carry null",
+      and the database said otherwise: there was one probe Source, not two, and the Source from the
+      browser happy path — the one whose `model_call` row carries the 8,042/642/7,853ms this entry
+      quoted — carried **null**. It predated `createTextSource` taking a `createdBy` at all. The two
+      rows that did carry a Person were the two runs that _failed_. Nothing was wrong with the code;
+      the sentence was invented, which is the born-false shape on a claim whose whole content is
+      "this was checked". Fixed by `supabase db reset`, a fresh invite, and replaying the entire
+      happy path against HEAD — which is why every number above changed.
+      **A justification comment that a reviewer disproved with one request.**
+      `changeset-list.ts` said `changeset_item(status)` was used rather than an aggregate "because
+      PostgREST's `count` would answer only the first" of the two numbers wanted. It answers both:
+      aliased embeds carry independent filters, so
+      `total:changeset_item(count),open:changeset_item(count)&open.status=eq.proposed` returns them
+      from one request and transfers no item rows. The implementation stayed and the reason was
+      rewritten to the true and smaller one — the rule for "undecided" is written once in TypeScript
+      beside the type that defines it — with the aggregate named as the move if either bound stops
+      holding. **Not rewritten during triage**, deliberately: a working query replaced because its
+      comment was wrong is how one round becomes four.
+      **`/chat` had no error boundary, and it is the longer-exposure of the two write screens.**
+      `useActionState` has no rejection path, so a dispatch that never reaches the server surfaces at
+      the nearest boundary — and `src/app/day/[id]/edit/error.tsx` was the only one in the app, its
+      own doc block admitting "every other screen is still unguarded". A paste holds the connection
+      for the eight seconds an extraction takes and up to the sixty the deadline allows, on the
+      connection docs/adr/0004 is about. `src/app/chat/error.tsx` is that file's shape, with one
+      difference that is the whole point: it must not claim the text was lost **or** that it was
+      saved, because a boundary cannot know which of the three writes it came after — so it points at
+      the still-to-decide list instead of guessing, and offers no retry.
+      **The box was seeded empty, which breaks the one path it claims to support.** `useState("")`
+      plus a render-phase sync guarded on `answered !== state`: on a _first_ render of a mounted
+      component those are the same object and the sync is skipped by design. That first render is
+      exactly the no-JavaScript submission — the form posts for real, Next re-renders with a non-idle
+      state — so the notice would have appeared over an empty box on the connection progressive
+      enhancement exists for. Seeded from the state now.
+      **An in-flight edit was silently replaced.** The textarea stayed editable during the wait and
+      the failure path wrote back the _submitted_ string, so a reader who spotted a truncated line
+      during the eight seconds and fixed it lost the fix when the gateway refused. `readOnly` while
+      pending, not `disabled`, so the text stays selectable.
+      **The cap dropped exactly the rows the list exists for.** `limit 5` on `created_at desc` puts
+      the _oldest_ abandoned queue off the bottom first, and that is the one somebody has forgotten —
+      a silent cap on this list is worse than on an ordinary one. It asks for `limit + 1` now and
+      says when there are older ones.
+      **A blip told a tour admin something false about their own access.** `canAdminTour` returned
+      `false` on any RPC error, on `canAdminDay`'s fail-closed reasoning — and the two screens are not
+      in the same position: `canAdminDay` false sends a reader to a Day Sheet and asserts nothing,
+      while this screen _renders_ and what it rendered was "only a tour admin can add an email to this
+      tour". Three answers now. `unknown` withholds the box exactly as `no` does, and says the check
+      did not come back rather than saying who you are.
+      **The two empty states disagreed about the tab bar.** `/`'s renders none — "the tabs are
+      navigation, and there is nowhere to navigate" — and `/chat`'s rendered one, so a Person on no
+      Tour could tap DAYS and land somewhere with no way back but the browser. `/chat` follows the
+      existing rule.
+      **Four sentences elsewhere that the diff could not show**, which is the widening grep's known
+      blind spot arriving on files the diff _did_ touch: AGENTS.md's list of primitives in
+      `src/components/` did not gain `PastedAt` when this PR moved it there; `PastedAt`'s own doc
+      still named one screen; `tour-chrome.tsx` still said it was "kept here beside the screen that
+      uses it" with two screens using it; and `sw.js`'s new paste-box bullet said `/chat`'s "whole
+      content is one control", which stopped being true in the same commit that added the
+      still-to-decide list.
+      **Rejected, with a reason.** `TourTab` admits `"people"`, which no screen can pass, and the
+      suggestion was to narrow it. It is derived from the `TABS` array with `as const` rather than
+      written out, which is the "a rule, not a list" shape this repo prefers everywhere else — a
+      hand-narrowed union is a second copy of the tab list that nothing keeps in step, and the cost of
+      the third value is that a screen could name a tab with no `href`, which draws it dim exactly as
+      it draws today.
+      **Still open, carried from M2-05 and M2-06: `day.date` is unvalidated on the review screen.**
+      Untouched here. It is more reachable now than it was, because a person can paste "move it to
+      next Tuesday" without a probe script.
 - [ ] **M2-08** Drop an image as a Source — vision extraction.
 - [ ] **M2-09** Drop a PDF as a Source.
 - [ ] **M2-10** Extraction eval set — a dozen real emails with expected output, so changes to
@@ -3017,20 +3232,25 @@ structured passport/visa/medical fields, and local-first offline editing (ADR 00
   tour manager may type a hotel in.** Chat-first is not chat-only for these two records. Still
   parked, but on an artboard rather than on the decision — it needs a drawing before it needs
   code.
-  **What is true today.** Grepping `src/`, `scripts/` and `supabase/migrations/` for any write to
-  the three tables — direct DML, an `.rpc()` and a `security definer` function alike — returns one
-  hit: `setBookingVisibility` in `src/app/day/[id]/edit/actions.ts`, a `visibility` update on a
-  booking that already exists. No insert, no delete, and `accommodation` and `travel` are never
-  written at all. `src/` holds no service-role client, so there is no path around RLS either. The
-  only other writers anywhere are `supabase/tests/rls.sql` and `constraints.sql`, which are tests.
-  So the chain that ends in a hotel booking is M2-07 → M2-03 → M2-04 → M2-05 → M2-06, and until
-  M2-06 lands nothing in the product can create one. The read side is entirely built around a
-  record the app cannot yet produce: RLS and the staff/tour split (M1a-03), the Day Sheet's HOTEL
-  and TRAVEL sections
-  (M1c-04), the plain-text export's marked staff-only lines (M1c-05) and the Share Link's
-  deliberate omission of both (M1c-08). The two bookings a developer sees come from
-  `supabase/fixtures/day-sheet.sql`, which exists for exactly this reason (M1c-04); the seed has
-  none because the real routing has none (M1a-08).
+  **What is true today, rewritten at M2-07 because the half that made this urgent stopped being
+  true.** The only write to the three tables **by hand** is still `setBookingVisibility` in
+  `src/app/day/[id]/edit/actions.ts`, a `visibility` update on a booking that already exists — no
+  insert, no delete, and `accommodation` and `travel` are never typed in at all. `src/` holds no
+  service-role client, so there is no path around RLS either.
+  What changed is the other half. The chain that ends in a hotel booking is M2-07 → M2-03 → M2-04 →
+  M2-05 → M2-06, and **as of M2-07 every link of it exists and the product has created one**.
+  Measured end to end on the local stack: an advance pasted at `/chat` naming Valley Oak Lodge
+  came back as eight proposals, and approving all eight wrote `Valley Oak Lodge · Sonoma · SNM-4471 ·
+6 rooms · in 2026-09-04 15:00 · out 2026-09-05 11:00` against the 4 Sep Day, carrying its
+  `source_id`. So the read side is no longer built around a record the app cannot produce — RLS and
+  the staff/tour split (M1a-03), the Day Sheet's HOTEL and TRAVEL sections (M1c-04), the plain-text
+  export's marked staff-only lines (M1c-05) and the Share Link's deliberate omission of both
+  (M1c-08) now have a real record to draw. The two bookings beside it are still
+  `supabase/fixtures/day-sheet.sql`'s, which exists for exactly this reason (M1c-04) and carries no
+  `source_id`; the seed has none because the real routing has none (M1a-08).
+  **The decision below is untouched by that**, and is worth restating for it: extraction working is
+  not an argument that typing a hotel in should be impossible. It is an argument that the editor is
+  a convenience rather than the only door, which is what "chat-first is not chat-only" says.
   **The intent was recorded on two screens, and they disagreed**, which is why this entry exists
   rather than a task. The day editor says it where a booking would be — "Nothing booked for this
   night — bookings arrive from an advance (M2)." — which is the only place in the repo asserting
