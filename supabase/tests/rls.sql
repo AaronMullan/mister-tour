@@ -1440,6 +1440,39 @@ begin
          case when public then 'PUBLIC' else 'private' end
   from storage.buckets where id = 'source';
 
+  /*
+   * What the bucket takes, asserted against a literal — and the direction of it is the point
+   * (M2-08).
+   *
+   * `SOURCE_MIME_TYPES` in `src/lib/tour/upload.ts` is the same list stated in TypeScript, and
+   * `npm run probe:storage` asserts that the bucket accepts every type named there by uploading one
+   * of each. What that probe cannot assert is the other direction — a bucket *widened* past the
+   * list — because a session client cannot read `storage.buckets`, and it does not run in CI at all
+   * (it needs a claimed account). This is that half, and it does run on every pull request.
+   *
+   * It matters because the list is not merely what a bucket happens to hold. JPEG, PNG, GIF and
+   * WebP are the four formats the extraction model can read, so a fifth added in a migration is a
+   * Source that uploads, stores, and can never be extracted — the failure arriving as a failed
+   * model call rather than as a refusal at the door. Changing this list is changing what the app
+   * can read, so it fails here first.
+   *
+   * The size limit is the bucket's own ceiling on what a direct POST may push in, and is
+   * deliberately larger than the app's `MAX_IMAGE_BYTES`: that one is the model's limit and lives
+   * in TypeScript, this one is storage's. Asserted so that a migration lowering it below what the
+   * app offers to send cannot land quietly.
+   */
+  insert into _writes
+  select 'the Sources bucket''s content types',
+         'application/pdf,image/gif,image/jpeg,image/png,image/webp',
+         coalesce(
+           (select string_agg(m, ',' order by m) from unnest(allowed_mime_types) as m),
+           '(any)')
+  from storage.buckets where id = 'source';
+
+  insert into _writes
+  select 'the Sources bucket''s size limit', '10485760', coalesce(file_size_limit::text, '(none)')
+  from storage.buckets where id = 'source';
+
   -- Reads, by population. The admin sees the object on the Tour they administer and not the one
   -- on the Tour nobody is on; everybody else sees neither.
   foreach pop in array array['admin', 'crew', 'stranger', 'outsider', 'anon'] loop

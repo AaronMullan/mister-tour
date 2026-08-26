@@ -3,12 +3,19 @@
  *
  *   npm run probe:storage
  *
- * **This exists because nothing in the product can put an object in that bucket yet.** M2-08 and
- * M2-09 are the uploaders; until they land, `createFileSource`, `signedSourceUrl` and the object
- * half of `deleteSource` have no caller, and a bucket nobody has written to is a set of policies
- * nobody has read back. Every claim in `20260826120000_source_storage.sql` and in
- * `src/lib/tour/source.ts` about what the bucket accepts, what a signed URL is good for and what
- * survives a delete is asserted here rather than described.
+ * **It was written because nothing in the product could put an object in that bucket**, which
+ * M2-08 changed: `/chat` calls `createFileSource` now, and the object half of `deleteSource` is
+ * pressed on `/sources`. What it still does that no screen does is read the policies back — every
+ * claim in `20260826120000_source_storage.sql` and in `src/lib/tour/upload.ts` about what the bucket
+ * accepts, what a session may read and what survives a delete is asserted here rather than
+ * described.
+ *
+ * **It does not run in CI, which is a decision M2-08 made rather than inherited.** It needs a
+ * claimed account and a live stack; `ci.yml` runs `probe:dates` and `probe:repair`, which need
+ * neither. What that leaves unguarded is not nothing, so the half that could be moved was:
+ * `supabase/tests/rls.sql` asserts the bucket's `allowed_mime_types` and `file_size_limit` against
+ * literals and runs on every pull request, which is the direction this file could never assert — a
+ * session client cannot read `storage.buckets`. See the backlog entry for what remains.
  *
  * **It runs the checked-in modules unmodified**, which is what `scripts/at-alias.mjs` is for and why
  * `npm run probe:storage` passes `--conditions=react-server`: `src/lib/tour/source.ts` opens with
@@ -25,13 +32,14 @@
 import { createClient } from "@supabase/supabase-js";
 
 import type { Database } from "@/lib/supabase/database.types";
+import { createFileSource, deleteSource } from "@/lib/tour/source";
 import {
+  MAX_IMAGE_BYTES,
   SOURCE_BUCKET,
   SOURCE_MIME_TYPES,
-  createFileSource,
-  deleteSource,
-  signedSourceUrl,
-} from "@/lib/tour/source";
+  checkUpload,
+  sourceObjectPath,
+} from "@/lib/tour/upload";
 
 import { seededTourId, signedInClient } from "./probe-session";
 
@@ -172,21 +180,17 @@ assert(
 
 const path = row.data!.storage_path!;
 
-// 5 — signed access. The URL is minted through the reader's own session, so the policy is what
-// answered; fetching it is what proves the object is really there and really the bytes we sent.
-const signed = await signedSourceUrl(supabase, { path, downloadAs: "advance.png" });
-assert(signed !== null, "signedSourceUrl mints a URL", signed ? "signed" : "null");
+// 5 — reading the object back through the reader's own session, which is what
+// `src/app/sources/[id]/file/route.ts` does and what `extractChangeset` does for the vision call.
+// Nothing here signs anything: M2-08 took the signed URL out, and this is the read that replaced it.
+{
+  const { data, error } = await supabase.storage.from(SOURCE_BUCKET).download(path);
+  assert(!error && data !== null, "the session client reads the object", error?.message ?? "read");
 
-if (signed) {
-  const response = await fetch(signed);
-  const bytes = Buffer.from(await response.arrayBuffer());
-  assert(response.ok, "the signed URL serves the object", `HTTP ${response.status}`);
-  assert(bytes.equals(PNG), "and the bytes come back unchanged", `${bytes.length} bytes`);
-  assert(
-    (response.headers.get("content-disposition") ?? "").includes("advance.png"),
-    "and names the file on the way out",
-    response.headers.get("content-disposition") ?? "(none)",
-  );
+  if (data) {
+    const bytes = Buffer.from(await data.arrayBuffer());
+    assert(bytes.equals(PNG), "and the bytes come back unchanged", `${bytes.length} bytes`);
+  }
 }
 
 // 6 — the bucket is private, so the unsigned route serves nothing. A public bucket consults no
@@ -196,18 +200,19 @@ if (signed) {
   assert(!response.ok, "the public route serves nothing", `HTTP ${response.status}`);
 }
 
-// 7 — and signed out, nothing can be signed. `source_objects_select_admin` is `to authenticated`,
-// so an `anon` caller meets a table with no policy for them at all (docs/adr/0002).
+// 7 — and signed out, nothing comes back. `source_objects_select_admin` is `to authenticated`, so
+// an `anon` caller meets a table with no policy for them at all (docs/adr/0002). Downloading rather
+// than signing, because downloading is what the app now does.
 {
   const loggedOut = createClient<Database>(SUPABASE_URL, PUBLISHABLE_KEY, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
-  const { data, error } = await loggedOut.storage.from(SOURCE_BUCKET).createSignedUrl(path, 60);
+  const { data, error } = await loggedOut.storage.from(SOURCE_BUCKET).download(path);
 
   assert(
     error !== null && !data,
-    "signed out, nothing can be signed",
-    error ? error.message : "IT SIGNED",
+    "signed out, the object cannot be read",
+    error ? error.message : "IT SERVED",
   );
 }
 
@@ -220,12 +225,48 @@ if (signed) {
   const gone = await supabase.from("source").select("id").eq("id", created.sourceId).maybeSingle();
   assert(!gone.data, "the row is gone", gone.data ? "STILL THERE" : "gone");
 
-  const orphan = await supabase.storage.from(SOURCE_BUCKET).createSignedUrl(path, 60);
+  const orphan = await supabase.storage.from(SOURCE_BUCKET).download(path);
   assert(
     orphan.error !== null,
     "and so is the object",
     orphan.error ? orphan.error.message : "STILL THERE",
   );
+}
+
+// 9 — the app's ceiling and the bucket's, which are two numbers doing different jobs (M2-08).
+//
+// `MAX_IMAGE_BYTES` is what the *model* will read: Claude's per-image limit is stated in base64, at
+// 5 MB on the strictest of the providers the gateway may route to, which is 3.75 MB of file. The
+// bucket's 10 MiB is what a stranger with a session may push into storage. So the app's number has
+// to be the smaller one, or a file lands, extracts nowhere, and is discovered as a failed model
+// call rather than as a refusal at the door — which is the HEIC argument applied to size.
+{
+  const heic = checkUpload({ type: "image/heic", size: 1_000 });
+  assert(
+    "problem" in heic && heic.problem === "heic",
+    "checkUpload names HEIC rather than refusing it generically",
+    "problem" in heic ? heic.problem : "ACCEPTED",
+  );
+
+  const big = checkUpload({ type: "image/png", size: MAX_IMAGE_BYTES + 1 });
+  assert(
+    "problem" in big && big.problem === "too-large",
+    "checkUpload refuses one byte past the ceiling",
+    "problem" in big ? big.problem : "ACCEPTED",
+  );
+
+  const atCeiling = checkUpload({ type: "image/png", size: MAX_IMAGE_BYTES });
+  assert(!("problem" in atCeiling), "and takes a file exactly at it", JSON.stringify(atCeiling));
+
+  // And the bucket takes that same size, so the app's ceiling is the one that bites rather than a
+  // number sitting uselessly above the bucket's own.
+  const ceilingPath = sourceObjectPath(tourId);
+  const { error } = await supabase.storage
+    .from(SOURCE_BUCKET)
+    .upload(ceilingPath, Buffer.alloc(MAX_IMAGE_BYTES), { contentType: "image/png" });
+
+  assert(!error, "the bucket accepts a file at the app's ceiling", error?.message ?? "uploaded");
+  if (!error) await supabase.storage.from(SOURCE_BUCKET).remove([ceilingPath]);
 }
 
 console.log(`\n${failed} failed`);

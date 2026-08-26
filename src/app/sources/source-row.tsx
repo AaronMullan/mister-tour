@@ -34,9 +34,15 @@ export function SourceRow({ source }: { source: InboxSource }) {
       <div className="flex items-start gap-2.5">
         {/*
           One mark for all three kinds, and the kind is a word underneath instead. `MailIcon` is what
-          `design/Changeset.dc.html` puts against a Source and what the review screen's own Source
-          pane uses regardless of kind, so a second glyph here would be this screen inventing a
-          distinction no artboard draws — and `src/app/icons.tsx` has nothing for a PDF anyway.
+          `design/Changeset.dc.html` puts against a Source, and no artboard draws a list of them at
+          all, so a glyph per kind here would be this screen inventing a distinction the drawings do
+          not make — with `src/app/icons.tsx` still holding nothing for a PDF, so it would be two
+          kinds marked and one not.
+
+          **The review screen does mark an image, and that is not the same decision** (M2-08). It
+          shows one Source at a time with the thing itself underneath, where the mark is a caption on
+          a picture; this is a list where every row already says `Image` or `Pasted email` in the
+          line below the name.
         */}
         <span className="text-dim mt-0.5 shrink-0">
           <MailIcon size={15} />
@@ -82,16 +88,15 @@ export function SourceRow({ source }: { source: InboxSource }) {
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pl-6">
         {/*
-          Only ever rendered for an image or a PDF, and only when the signing came back. The URL is a
-          bearer token good for five minutes and `src/lib/tour/source.ts` says why that is short.
+          Only ever rendered for an image or a PDF — `fileUrl` is null for a paste.
 
-          **It stops working while the page is still on screen, and this comment claimed the
-          opposite until a review measured it.** The URL is minted at server render, nothing
-          re-signs, and an expired one answers `HTTP 400 {"error":"InvalidJWT"}` — a new tab of raw
-          JSON. Six minutes on the page does it, and so does a back-navigation into the router
-          cache. Not fixed here: doing it properly is a route that mints a signature on demand, and
-          that is a new mechanism rather than a corrected line, so it goes to M2-08 with the rest of
-          the file surface. Recorded in docs/BACKLOG.md rather than left as a comment nobody reads.
+          **It is this app's own route since M2-08, and the paragraph that used to be here was about
+          why it broke.** M2-02 minted a signed URL per row at server render, and a review measured
+          it expiring while the page was still on screen: six minutes does it, so does a
+          back-navigation into the router cache, and an expired one answers
+          `HTTP 400 {"error":"InvalidJWT"}` — a new tab of raw JSON. `/sources/<id>/file` asks the
+          policy again on every request instead, so there is nothing to expire, nothing bearer-shaped
+          in the HTML, and the filename comes back on the response because the route reads the row.
         */}
         {source.fileUrl && (
           <a

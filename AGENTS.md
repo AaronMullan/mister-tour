@@ -428,6 +428,41 @@ allowed` unless `storage.allow_delete_query` is `'true'`. It fires before any po
   `await file.arrayBuffer()` for that reason and for a better one: the content type is validated in
   TypeScript, stored on `source.mime_type` and enforced by the bucket, and all three have to be one
   string rather than three plus whatever the browser put on the `File`.
+- **A header a Route Handler sets is replaced by a matching `headers()` entry in `next.config.ts`,
+  and the more specific config entry is how you win it back.** M2-08's `/sources/[id]/file` returned
+  `content-security-policy: default-src 'none'; sandbox` on its own `Response`; the browser was
+  served `frame-ancestors 'none'`, which is the catch-all `source: "/:path*"` entry that has been in
+  that file since M1c-07. Measured both ways against `npm run build && npx next start`, reading the
+  response headers with a session cookie rather than in a browser. Adding a second entry for
+  `source: "/sources/:id/file"` — after the catch-all, restating `frame-ancestors` so the route does
+  not lose it — serves all three directives. **So a security header written in a route is worth
+  reading back before believing**, because the failure is silent and the header that survives looks
+  deliberate.
+- **The reader's session cookie can be rebuilt outside a browser, which is how a Route Handler's
+  headers get measured.** `@supabase/ssr` stores the whole session as `sb-<ref>-auth-token` =
+  `base64-` + base64url of the session JSON, chunked at 3,180 characters into `.0`, `.1`, … and the
+  ref for the local stack is the first hostname label, so `127`. Mint a session with
+  `signedInClient` from `scripts/probe-session.ts`, build that cookie, and `fetch` the route with
+  it: response headers, status codes and byte counts all become readable from a script. Browser
+  automation cannot do this — the tooling refuses to hand back response headers — and `curl` alone
+  has no session, so a signed-out request is the proxy's `307` and tells you nothing about the route.
+- **React resets an uncontrolled form field when a Server Function answers**, which is why the paste
+  box is controlled and why M2-08's file chip has to be cleared in the same breath. Measured on a
+  production build: attach a file, submit, and when the action returns `input.files.length` is 0. A
+  file input cannot be controlled, so this is the one place the reset is observable — and it is the
+  measurement that settled a claim `src/app/chat/source-box.tsx` had been carrying as `UNVERIFIED`
+  since M2-07. The trap is a screen that contradicts itself: React state saying a file is attached
+  over a form that no longer carries one, so pressing again reads something else.
+- **The extraction model's per-image limit is stated in base64 and differs by provider, so the
+  number the app can rely on is not the one the happy path gets.** 10 MB base64 on the Claude API
+  directly, **5 MB on Amazon Bedrock and Google Cloud** — and the Vercel AI Gateway routes across a
+  model's providers on its own (M2-10 watched it report four for one model), so the strictest is the
+  one that has to hold. Base64 costs four bytes per three, so 5 MB encoded is 3.75 MB of file, which
+  is where `MAX_IMAGE_BYTES` (3.5 MB) comes from and why it is far below the bucket's 10 MiB. The
+  formats are JPEG, PNG, GIF and WebP, an animated GIF is read as its first frame, and an image is
+  scaled to at most 2,576 pixels on the long edge before it is read — so a full-resolution phone
+  photograph is the same Source as a smaller one with the extra bytes discarded on arrival. Read out
+  of the vision documentation rather than recalled; the numbers are dated 2026-08-26.
 - **`import "server-only"` throws under plain Node, so a probe cannot import a `server-only` module
   — and `--conditions=react-server` is the whole fix.** That package's `exports` map sends the
   default condition at a module whose entire body is a `throw`, and the `react-server` condition at

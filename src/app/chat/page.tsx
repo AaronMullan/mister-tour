@@ -10,16 +10,17 @@ import { canAdminTour } from "@/lib/tour/source";
 
 import { ArrowRightIcon } from "../icons";
 import { TourHeader, TourNav } from "../tour-chrome";
-import { PasteBox } from "./paste-box";
+import { SourceBox } from "./source-box";
 
 /**
- * Where an email becomes a proposal (M2-07) — the CHAT tab, and the front of the pipeline ADR 0003
- * describes.
+ * Where an email or a photograph becomes a proposal (M2-07, M2-08) — the CHAT tab, and the front of
+ * the pipeline ADR 0003 describes.
  *
  * **This is the screen that makes the rest of M2 reachable.** Every piece behind it has been built
  * and none of it had a door: `extractChangeset` had no caller in the product (M2-04),
- * `/changeset/[id]` was reachable by URL and by nothing else (M2-05), and `apply_changeset` could
- * only be pressed on a Changeset a probe script had written (M2-06). One textarea joins them up.
+ * `/changeset/[id]` was reachable by URL and by nothing else (M2-05), `apply_changeset` could
+ * only be pressed on a Changeset a probe script had written (M2-06), and M2-02's bucket had nothing
+ * that could put an object in it. One box joins them up.
  *
  * **It is also the first thing in this app that spends money**, which is worth knowing before
  * reading the rest: pressing the button makes one call to a model provider through the AI Gateway.
@@ -32,7 +33,7 @@ import { PasteBox } from "./paste-box";
  * of the Source pane on a screen that by definition already has a Source in it, and no approved
  * screen draws where the first one comes from. So the frame is the Tour view's, unchanged — the
  * same header, the same tab bar, the same band under it — and the box is the artboard's, and
- * nothing else was invented. What the drawing does not cover is written out in `paste-box.tsx`.
+ * nothing else was invented. What the drawing does not cover is written out in `source-box.tsx`.
  *
  * **Read entirely through RLS** (docs/adr/0002). The Tour query is the Tour view's own, so a reader
  * on no Tour reaches the same empty state by the same route, and `openChangesets` is scoped by
@@ -77,7 +78,7 @@ export default async function ChatPage() {
         <TourHeader />
         <Empty title="Not on a tour yet">
           <p className="text-dim text-15 text-pretty">
-            Nobody has put you on a tour yet, so there is nothing to add an email to. Ask your tour
+            Nobody has put you on a tour yet, so there is nothing to add a source to. Ask your tour
             manager, and it will be here once they have.
           </p>
         </Empty>
@@ -115,7 +116,7 @@ export default async function ChatPage() {
       </div>
 
       <div className="px-gutter flex flex-col gap-8 py-6">
-        {mayAdd === "yes" && <PasteBox tourId={tour.id} />}
+        {mayAdd === "yes" && <SourceBox tourId={tour.id} />}
 
         {/*
           A member of the tour reads every Day on it and may add to none of them — Sources are
@@ -126,7 +127,7 @@ export default async function ChatPage() {
         */}
         {mayAdd === "no" && (
           <p className="border-rule bg-panel text-ink-soft text-15 border p-4 text-pretty">
-            Only a tour admin can add an email to this tour. Ask whoever set it up — what comes out
+            Only a tour admin can add a source to this tour. Ask whoever set it up — what comes out
             of one still has to be approved line by line before anything changes.
           </p>
         )}
@@ -139,7 +140,7 @@ export default async function ChatPage() {
         {mayAdd === "unknown" && (
           <p className="border-rule bg-panel text-ink-soft text-15 border p-4 text-pretty">
             Couldn&rsquo;t check whether this tour is yours to add to. Nothing is wrong with what
-            you were about to paste — reload and try again.
+            you were about to send — reload and try again.
           </p>
         )}
 

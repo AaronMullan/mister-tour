@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database.types";
 
 import { refusalsOf } from "./changeset-review";
-import { SOURCE_BUCKET, SIGNED_URL_SECONDS } from "./source";
+import { sourceFilePath } from "./upload";
 
 /**
  * Every Source on one Tour, for the Sources inbox (M2-02).
@@ -78,8 +78,9 @@ export type InboxSource = {
   /** Who dropped it, or null: `created_by` clears when a Person is deleted (M2-01). */
   createdBy: string | null;
   /**
-   * A URL that opens the file, good for {@link SIGNED_URL_SECONDS} — null for a text Source, and
-   * null when the signing failed, which the screen draws as no link rather than a broken one.
+   * Where the file is read back from, or null for a paste. It is this app's own route rather than a
+   * signed URL (M2-08), so it is a path this function can write without a round trip and one that
+   * does not expire while somebody has the page open.
    */
   fileUrl: string | null;
   changesets: InboxChangeset[];
@@ -142,47 +143,14 @@ export async function sourceInbox(
   const rows = ((data ?? []) as unknown as Row[]).slice(0, limit);
 
   /*
-   * One request for every signature rather than one per row. `createSignedUrls` takes the whole
-   * list and is refused per path by `source_objects_select_admin`, so a Source whose object has
-   * gone missing comes back with an error beside the others' URLs instead of failing the screen.
-   * Measured: a good path alongside a missing one, a cross-Tour one and a non-uuid one returns
-   * per-path `error` strings with the good path still signed and no top-level error.
-   *
-   * **These URLs carry no filename, and the sentence here used to say they did.** A review caught
-   * it: `createSignedUrls(paths, expiresIn, options?)` takes ONE `download?: string | boolean` for
-   * the whole batch (`@supabase/storage-js` `StorageFileApi.ts:785`), so a per-row name is N
-   * requests — which is precisely what the paragraph above rejects. Measured through this function
-   * with a labelled Source: `content-disposition` came back null, so the browser names a saved file
-   * after the uuid in the path.
-   *
-   * Left that way rather than fixed, because the row already shows `source.label` beside the link
-   * and a list of ten Sources is not worth ten round trips to improve a saved filename. The
-   * single-Source form that does carry the name is `signedSourceUrl`, for the screen that shows one
-   * file at a time (M2-08).
+   * **No signing happens here any more, and that is the whole of M2-08's change to this file.**
+   * M2-02 minted a signature per row through `createSignedUrls` — one request for the page, and a
+   * batch that takes a single `download` name rather than one per path, so the filename never
+   * arrived. Both of its problems are gone rather than traded: the row now points at
+   * `/sources/<id>/file`, which costs no round trip at render, cannot have expired by the time
+   * somebody clicks it, and puts `source.label` on the response because it signs nothing and reads
+   * the row itself.
    */
-  const files = rows.filter((row) => row.storage_path !== null);
-  const signed = new Map<string, string>();
-
-  if (files.length > 0) {
-    const { data: urls, error: signingError } = await supabase.storage
-      .from(SOURCE_BUCKET)
-      .createSignedUrls(
-        files.map((row) => row.storage_path!),
-        SIGNED_URL_SECONDS,
-      );
-
-    if (signingError) {
-      console.error("[source-list] could not sign the files", signingError.message);
-    }
-
-    for (const url of urls ?? []) {
-      if (url.signedUrl && url.path) {
-        signed.set(url.path, url.signedUrl);
-      } else if (url.error) {
-        console.error("[source-list] could not sign", url.path, url.error);
-      }
-    }
-  }
 
   return {
     older: (data ?? []).length > limit,
@@ -193,7 +161,7 @@ export async function sourceInbox(
       mimeType: row.mime_type,
       createdAt: row.created_at,
       createdBy: row.person?.full_name ?? null,
-      fileUrl: row.storage_path ? (signed.get(row.storage_path) ?? null) : null,
+      fileUrl: row.storage_path ? sourceFilePath(row.id) : null,
       changesets: (row.changeset ?? []).map((changeset) => {
         const items = changeset.changeset_item ?? [];
 
@@ -206,5 +174,72 @@ export async function sourceInbox(
         };
       }),
     })),
+  };
+}
+
+/** What the file route needs to answer with: where the object is, what it is, what to call it. */
+export type SourceObject = {
+  storagePath: string;
+  mimeType: string | null;
+  label: string | null;
+};
+
+/**
+ * Three answers, because a route handler turns each of them into a different status code and
+ * "this file is gone" is not a thing to say to somebody whose database round trip blipped.
+ */
+export type SourceObjectLookup =
+  | { status: "found"; object: SourceObject }
+  /** No such Source, not this reader's, or a paste — one answer on purpose, see below. */
+  | { status: "missing" }
+  | { status: "failed" };
+
+/**
+ * The object behind one Source, for `src/app/sources/[id]/file/route.ts` (M2-08).
+ *
+ * **Here rather than in `source.ts` for that file's own stated reason**: this is a read for one
+ * surface, not a rule about writing. It is the second `from("source")` in this file and the fourth
+ * **read** in `src/` — the grep `source.ts`'s opening comment asks for returns seven call sites, of
+ * which three are `createTextSource`, `createFileSource` and `deleteSource` writing. A review
+ * counted them, which is what a claim shaped like that is for.
+ *
+ * **Under RLS, and that is the authorization** (docs/adr/0002). `source_select_admin` is
+ * `private.is_tour_admin(tour_id)`, so a member of the Tour, a reader on another Tour and a Source
+ * that does not exist all arrive here as no row — one answer, deliberately, exactly as `/day/[id]`
+ * collapses "not permitted" and "not there" into one 404, because a distinguishable refusal is an
+ * oracle for which Sources exist. The storage read that follows is refused independently by
+ * `source_objects_select_admin`, so this is not a check the route performs and then trusts.
+ *
+ * A text Source joins them. It has no object, so there is nothing for the route to answer with, and
+ * saying "that Source is a paste" would be the oracle this paragraph is about.
+ */
+export async function sourceObject(
+  supabase: SupabaseClient<Database>,
+  sourceId: string,
+): Promise<SourceObjectLookup> {
+  const { data, error } = await supabase
+    .from("source")
+    .select("storage_path, mime_type, label")
+    .eq("id", sourceId)
+    .maybeSingle();
+
+  if (error) {
+    console.error("[source-list] could not read the source", error.code, error.message);
+
+    /*
+     * `22P02` is Postgres refusing `id` as a uuid, which is a request for a Source that cannot
+     * exist rather than a blip — a path like `/sources/nonsense/file`. Answering `failed` there
+     * would offer a retry for something that will fail identically forever.
+     */
+    return { status: error.code === "22P02" ? "missing" : "failed" };
+  }
+
+  if (!data?.storage_path) {
+    return { status: "missing" };
+  }
+
+  return {
+    status: "found",
+    object: { storagePath: data.storage_path, mimeType: data.mime_type, label: data.label },
   };
 }

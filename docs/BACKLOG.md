@@ -2268,7 +2268,8 @@ diff` empty, generated types current, `npm audit` 0, `npm run build` clean. All 
       each sentence's actual content is still true. Two forward references that this task satisfied
       were updated rather than left pointing at it — `extract.ts`'s refusal message no longer says a
       file Source "needs M2-02 storage", because it has it and what it lacks is vision, and
-      `paste-box.tsx` now says which half of "paste an email, or drop an image" exists.
+      `paste-box.tsx` now says which half of "paste an email, or drop an image" exists. (M2-08 made
+      it both halves, and renamed that file `source-box.tsx`.)
       **`public/sw.js` widened again**, `NEVER_STORED` to four regexes. Same argument as M2-07's and
       one addition of its own: every signed URL on this screen is good for five minutes, which is
       shorter than any plausible gap between caching a page and reading it offline, so a cached copy
@@ -2364,14 +2365,20 @@ diff` empty, generated types current, `npm audit` 0, `npm run build` clean. All 
       Handed to M2-08 and M2-09: the path is `${tourId}/${crypto.randomUUID()}` with **no file
       extension**, because the bucket declares its content types, the upload sets the object's, and
       `source.mime_type` keeps it — an extension would be a fourth statement of one fact. What the
-      file should be called on the way out is `source.label`, passed to `createSignedUrl` as
-      `download`, which is where that column finally earns its keep. `SOURCE_MIME_TYPES` and the
-      bucket's `allowed_mime_types` are the same list stated twice and `probe:storage` is what stops
-      them drifting — it uploads one of each and one of something else. **HEIC is in neither, and it
-      is what an iPhone photograph is**: accepting a format the extraction call cannot read stores a
-      Source that can never be extracted, which is worse than a refusal at the door because it arrives
-      later as a failed model call. Converting, refusing in the browser, or widening both lists is
-      M2-08's decision.
+      file should be called on the way out is `source.label`, which is where that column finally
+      earns its keep. `SOURCE_MIME_TYPES` and the bucket's `allowed_mime_types` are the same list
+      stated twice and `probe:storage` is what stops them drifting — it uploads one of each and one
+      of something else. **HEIC is in neither, and it is what an iPhone photograph is**: accepting a
+      format the extraction call cannot read stores a Source that can never be extracted, which is
+      worse than a refusal at the door because it arrives later as a failed model call. Converting,
+      refusing in the browser, or widening both lists is M2-08's decision.
+      **Three of those sentences M2-08 answered, and one it replaced.** It refuses HEIC and names it;
+      it added `MAX_IMAGE_BYTES`, which is the model's limit and well under the bucket's; and
+      `rls.sql` now asserts `allowed_mime_types` against a literal, so the direction `probe:storage`
+      could never check fails CI. The replaced one is the filename: `createSignedUrl` is gone from
+      this app entirely, and `source.label` rides on `content-disposition` from
+      `/sources/[id]/file` instead. Everything below about signed URLs is what M2-02 built and is no
+      longer what the app does.
 - [x] **M2-03** Grounding context builder — the Tour's Days, Venues, Accommodations and People,
       shaped for the prompt. `src/lib/tour/grounding.ts`.
       **All eight `changeset_target` tables, not the four this line and ADR 0003 name.** A model
@@ -3189,8 +3196,9 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       not this one's — so it is deliberately not set. What does bound a deployed press is the
       character ceiling and one model call per press; what does not bound it is the number of presses.
       **There is no rate limit and nothing counts presses per Person**, which is a different bound
-      from the budget one and is recorded nowhere else — `pasteSource` is POST-able directly from any
-      route, and `disabled={pending}` is a UI courtesy. Raised by review; parked rather than built,
+      from the budget one and is recorded nowhere else — the Server Function behind the box (named
+      `pasteSource` here and `readSource` since M2-08) is POST-able directly from any route, and
+      `disabled={pending}` is a UI courtesy. Raised by review; parked rather than built,
       beside the ingestion gate under Parked, because a limit that counts anything is a pricing
       decision and this repo has none. AGENTS.md now says the budget half beside the key rather than
       pointing forward to this task.
@@ -3283,33 +3291,214 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       review screen.**
       Untouched here, and this task is what made it reachable — a person can paste "move it to next
       Tuesday" without a probe script.
-- [ ] **M2-08** Drop an image as a Source — vision extraction.
+- [x] **M2-08** Drop an image as a Source — vision extraction.
       The bucket, the signed read and `createFileSource` are M2-02 and this is what gives them a
-      caller; read the end of that entry before starting, because the path shape, the missing file
-      extension, `source.label` as the download name and the HEIC decision are all handed here.
-      `extract.ts` still refuses an image Source by name, and the message now says vision rather
-      than storage.
-      **Three things M2-02's review found and deferred here rather than redesigning during triage.**
-      **A signed URL expires while the page is still on screen.** `/sources` mints one per row at
-      server render, good for `SIGNED_URL_SECONDS` (300), and nothing re-signs — measured, an expired
-      one answers `HTTP 400 {"error":"InvalidJWT"}`, a new tab of raw JSON. Six minutes on the page
-      does it, and so does a back-navigation into the router cache. Doing it properly is a route that
-      mints a signature on demand, which is a new mechanism rather than a corrected line, so it waits
-      for the task that owns the file surface. Raising `SIGNED_URL_SECONDS` is not the fix — the URL
-      is a bearer token and a longer one is a worse leak.
-      **`createFileSource` buffers the whole upload before any ceiling is consulted.** `await
-file.arrayBuffer()` pulls it into server memory and the bucket's 10 MiB limit is only reached
-      after; there is no TypeScript-side constant matching it the way `MAX_SOURCE_CHARACTERS`
-      matches the paste. The uploader is where that bites, and what the browser should refuse before
-      sending is this task's call.
-      **`npm run probe:storage` does not run in CI and only asserts one direction of the mime
-      drift.** It needs a claimed account and a session client, so `ci.yml` runs `probe:dates` and
-      `probe:repair` only. Narrowing the bucket below `SOURCE_MIME_TYPES` fails the probe; widening
-      it past that list is asserted by nothing, because the refused set is a literal in the probe.
-      AGENTS.md already documents claiming an account headlessly with one RPC, so putting this in CI
-      is possible and is not free — decide it here rather than inheriting the gap silently.
+      caller. `extract.ts` refused an image Source by name and now reads one.
+      **The one design decision is that the ceiling is the model's, not the bucket's.** M2-02 left
+      "what the browser should refuse before sending" open. The answer is `MAX_IMAGE_BYTES`, 3.5 MB,
+      and it is derived rather than chosen: Claude states its per-image limit in **base64**, at 10 MB
+      on the Claude API directly and **5 MB on Amazon Bedrock and Google Cloud** — and the gateway
+      routes across a model's providers on its own, which M2-10 watched it do, so the number that has
+      to hold is the strictest. Base64 costs four bytes for three, so 5 MB encoded is 3.75 MB of
+      file. The bucket's 10 MiB is a different job — what a stranger with a session may push into
+      storage — and leaving the app's ceiling at it would admit files that upload, store, and can
+      never be extracted. That is the HEIC failure applied to size, arriving as a failed model call
+      instead of a refusal at the door.
+      **It costs less than the number reads.** The migration that made the bucket puts a phone
+      photograph of a printed itinerary at two to five megabytes, so this refuses the top of that
+      range — and what it refuses is bytes rather than detail, because an image is scaled to at most
+      2,576 pixels on the long edge before it is read. The refusal says so, and says a screenshot
+      reads just as well. **Nothing resizes to make that automatic**: a Source is kept verbatim
+      (M2-01), and a photograph this app re-encoded is not the evidence an approver is checking a
+      proposal against (ADR 0003).
+      **HEIC is refused and named**, which is M2-02's third open decision. It is what an iPhone
+      photograph is, so the generic "that isn't an image this can read" reads as a bug in the app
+      rather than as something the reader can act on — `checkUpload` gives it its own answer and the
+      sentence names Settings › Camera › Formats › Most Compatible. Converting in the browser and
+      widening both lists were the alternatives; both were rejected for the verbatim rule above.
+      **UNVERIFIED: whether an iPhone hands a web form HEIC at all**, or converts on the way — no
+      iPhone was involved in any of this, and the refusal is what happens if it does.
+      **`src/lib/tour/upload.ts` is new and is `paste.ts`'s argument for a file.** Not `server-only`,
+      because three callers need it and two of them cannot import `source.ts`: the control in the
+      browser builds its `accept` and refuses a file against the same list and number the Server
+      Function does, and `extract.ts` needs the bucket name while still running under plain `node` in
+      `probe:eval`. So `SOURCE_BUCKET`, `sourceObjectPath`, `SOURCE_MIME_TYPES` and
+      `sourceKindForMimeType` moved there out of `source.ts`, which keeps the write.
+      **The browser's copy of the check is not a courtesy, which is the difference from
+      `checkPaste`.** `experimental.serverActions.bodySizeLimit` is set from `MAX_IMAGE_BYTES` in
+      `next.config.ts` — derived, not typed out twice — so a form posting a file past the ceiling is
+      refused by the framework before `readSource` runs, and that arrives at the error boundary as
+      "something went wrong" rather than as a sentence about the photograph. The box refuses it where
+      the reader is; `readSource` refuses it again for a POST that did not come through the box; the
+      bucket refuses it for anything past that.
+      **The signed URL is gone from the whole app**, which is M2-02's first deferral and the reason
+      this task touched `/sources`. `/sources/[id]/file` is a Route Handler — the first in this app —
+      that reads the row under the reader's session and streams the object through. It cannot expire
+      while somebody reads the page, it puts nothing bearer-shaped in the HTML, and it carries
+      `source.label` as the filename, which `createSignedUrls` structurally could not: that call
+      takes one `download` for a whole batch. `signedSourceUrl` and `SIGNED_URL_SECONDS` were deleted
+      rather than left with no caller. Two mechanisms for one job would have been worse than either.
+      **Three refusals and a fourth that is not this app's.** `sourceObject` answers `found`,
+      `missing` or `failed`, and the route turns them into 200, 404 and **503** — not 404 on a failed
+      read, because telling somebody a Source is gone when the round trip merely blipped is the
+      confident wrong answer. A non-uuid id is `22P02` and is `missing`, since it will fail
+      identically forever. `src/proxy.ts` answers a signed-out request with its own 307 before any of
+      this runs.
+      **The content type is narrowed on the way out, and that is the security line.** This is the one
+      route serving bytes somebody else uploaded from this app's own origin, so the type comes off
+      the row through `sourceKindForMimeType` — five strings, none of them `image/svg+xml` or
+      `text/html` — and anything else is served as `application/octet-stream`. `nosniff` is already
+      global. The filename is RFC 6266-escaped rather than interpolated, because a label is a string
+      a browser handed us and a quote in one is a response header the reader wrote.
+      **The prompt gained a picture section, unconditionally, and the reason is the cache.** These
+      instructions plus the schema are the cached prefix M2-12 measured; the prefix is global, so two
+      variants would be two prefixes and every email extraction would pay a cache write it does not
+      today. The section says to read only what is legibly written, to leave a field out where a
+      digit is ambiguous or a line runs off the edge, and not to propose anything from what is
+      incidentally in the picture.
+      **The bytes go to the model, not a URL.** The AI SDK would accept a URL and let the provider
+      fetch it, which for this bucket means minting a signed URL and handing a bearer token for an
+      admin-only object to a third party — and it could not work anyway, because the bucket is
+      private. `extract.ts` downloads through the reader's own client, so the storage policy answers
+      exactly as it does for every other read.
+      _Measured against `npm run build && npx next start`_, on the local stack with the day-sheet
+      fixture, using a rendered "running order" for **Fri 4 Sep · Alder Creek** — a Day the seed
+      has with no Events on it. One press produced **10 items and nothing refused**: every clock time
+      right, `set` on the set and `van_call` on the van call and `kind` left out of the other seven,
+      `location` split out of two lines, the Day resolved to 4 Sep rather than invented, the site
+      contact created as a Person and linked to the Venue through `item/0`. The meter row:
+      **10,018 input, 919 output, 11,214 ms**, `status = ok` — against a text extraction's ~7,900
+      input, so the picture cost about 2,200 tokens, which is what 1000×1350 works out to in visual
+      tokens. `cache_write_tokens` was 5,268 on that call; **the difference from M2-12's 4,657 is not
+      this task's to claim** — M2-14 and M2-15 both edited the prompt in between, and the section
+      added here is about 165 tokens by character count.
+      The file route: **200 `image/png`, `content-disposition: inline; filename="advance.png";
+filename*=UTF-8''advance.png`, `cache-control: private, no-store`, 111,896 bytes** — byte-identical
+      to the file on disk — with a uuid that is not there and a non-uuid both **404**, and signed out
+      **307**. Read with a session cookie rebuilt outside the browser; AGENTS.md says how, because
+      browser automation refuses to hand back response headers.
+      The box: the picker and a simulated drop both attach, and all four refusals fire before
+      anything is sent and clear the input behind them — HEIC by name, 4.0 MB against 3.5, a PDF, and
+      a zero-byte file. Both-at-once is said live while both are on screen and again by the server.
+      **Two things the browser found that reading could not.**
+      **A `Content-Security-Policy` set on a Route Handler's `Response` never reached the browser** —
+      the catch-all `headers()` entry in `next.config.ts` replaced it with `frame-ancestors 'none'`.
+      A second, more specific entry for `/sources/:id/file` serves all three directives, and the
+      route now says where its CSP lives. In AGENTS.md, because the failure is silent and the header
+      that survives looks deliberate.
+      **React resets an uncontrolled form field when a Server Function answers**, so after any
+      refusal the file input was empty while the chip on screen still named a file — a screen
+      contradicting itself, and pressing again would have read the textarea instead. The chip is
+      cleared in the same render-phase sync that refills the text. **This is also the measurement
+      that settles a claim `source-box.tsx` has carried as `UNVERIFIED` since M2-07**: React does
+      reset the form, which is why being controlled is what refills the box rather than a preference
+      about character counts. A file input cannot be controlled, so it is the one place the reset is
+      observable.
+      **`probe:storage` stays out of CI, and the half that could move did.** It needs a claimed
+      account and a live stack; `ci.yml` runs `probe:dates` and `probe:repair`, which need neither,
+      and standing up auth, PostgREST and storage in the App job to run one probe is a lot of minutes
+      for a check nothing else needs. What the probe structurally **could not** assert is now in
+      `supabase/tests/rls.sql`, which does run on every pull request: the bucket's
+      `allowed_mime_types` and `file_size_limit` against literals, so widening the list in a migration
+      fails CI. That is the direction that matters — the four image types are exactly the four the
+      model reads, so a fifth is a Source that stores and can never be extracted. Driven rather than
+      assumed: against a list with `image/heic` added, the suite reports `refused / inserted` and
+      fails. **What is still asserted by nothing** is a widening of `SOURCE_MIME_TYPES` in TypeScript
+      with no migration behind it, whose symptom is an upload the bucket refuses — a visible failure
+      rather than a quiet one.
+      Deliberately absent. **No clipboard paste of an image** — ⌘V of a screenshot into the box is
+      the obvious next affordance and the artboard says "drop", not "paste an image"; the picker is
+      what a phone needs and the drop is what a desk needs, and a third path is a third thing to
+      verify. **No resize, no HEIC conversion**, argued above. **No progress bar on the upload**:
+      3.5 MB is the ceiling and the button already says READING for the eleven seconds that follow.
+      **No PDF**, which is M2-09 — the picker's `accept` is built by filtering `SOURCE_MIME_TYPES` to
+      the image kinds, so that filter is the line that changes, and `sourceAsPrompt` refuses a PDF by
+      name in the meantime. **No eval case for an image**, because `probe:eval` replays text through
+      `extractChangeset` and an image case needs a fixture object in the bucket plus a claimed
+      account — real work, and M2-10's instrument is the right place for it rather than this one.
+      _Review triage (PR #61)._ Eleven findings, ten fixed, one split — the narrow half fixed and the
+      rest carried to M2-09. None rejected. Every mechanism was reproduced before it was believed.
+      **The service worker stored the private file, under a comment in this same PR saying it could
+      not.** `NEVER_STORED` held `/^\/sources\/?$/`, which does not match `/sources/<id>/file` — and
+      both links to the route are `target="_blank"`, so they are top-level **navigations**, which is
+      exactly what `fromNetworkFirst` caches. The comment reasoned about the `<img>`, which really
+      does fall through to the network uncached, and stopped there. `Cache-Control: private,
+no-store` says nothing to the Cache Storage API, so an admin pressing OPEN THE FILE put an
+      admin-only photograph into a browser profile to be served back offline with no policy
+      consulted. One regex, and both comments now say what was measured. **This is the born-false
+      shape on a claim whose whole content is "this is safe"**, written in the same breath as the
+      route.
+      **`required={!attached}` made a file-only submit impossible before hydration.** `attached`
+      comes from state the browser sets, so the server always renders `required` — measured, `GET
+/chat` returns `<textarea name="text" rows="12" required="" …>` every time. On the connection the
+      `<form action>` exists for, picking a photograph and pressing the button got "Please fill out
+      this field" over an empty box. The attribute is gone; `readSource` already answers an empty
+      submission with a sentence naming both ways in.
+      **A multi-file drop posted every file and checked the first.** Assigning the `DataTransfer`'s
+      own `FileList` puts all of them on the input — `multiple` does not filter the setter, measured
+      in Chrome 149 — so three 1.5 MB photos posted 4.5 MB while the chip named one, meeting
+      `bodySizeLimit` at the framework edge, which is the failure the browser-side check exists to
+      prevent. Refused with a sentence rather than trimmed to the first: a Source is one thing, and
+      which one was theirs to choose.
+      **`sourceAsPrompt` handed the model whatever string was on the row**, where the file route
+      narrows the same column through `sourceKindForMimeType` before putting it on `content-type`.
+      An asymmetry rather than a hole, and the fix is one guard: a row stored as something no vision
+      call reads now fails by name before the download, instead of as an opaque provider rejection
+      on a call already paid for in latency. Driven — a row flipped to `application/pdf` throws
+      `is stored as application/pdf, which no vision call can read`.
+      **Carried to M2-09: nothing checks that the content type is true of the bytes.** Storage
+      validates the _declared_ type and does not sniff, so a `.HEIC` renamed `.png` is waved through
+      the picker, `checkUpload`, the bucket and the row, and fails at the provider — the precise
+      shape the HEIC decision above says must not happen after the upload. Reading the magic number
+      before the upload is what would settle it, and that is a new mechanism rather than a corrected
+      line. M2-09 inherits the same gap for PDFs and is where both belong.
+      **Two stale sentences in the storage migration, and the grep's known blind spot is why.**
+      It still said everything is "reached by a signed URL minted for a reader the policies below
+      have already admitted", and still pointed at `src/lib/tour/source.ts` for `sourceObjectPath`.
+      The widening grep filters any file the diff touched, and this PR had touched that file one
+      comment lower down — the caveat AGENTS.md states, biting on the first PR after it was written.
+      Both corrected in place.
+      **Four smaller ones.** `encodeURIComponent` is not an RFC 5987 `ext-value` — it leaves `'`,
+      `(`, `)`, `!` and `*` raw, so `O'Brien (final).png` put an apostrophe inside the value after
+      the two delimiters; not exploitable, and the comment claimed RFC escaping, so the encoding was
+      made true rather than the comment made vaguer. The `frame-ancestors` doc block in
+      `next.config.ts` had been orphaned onto the new `experimental` key and was moved back.
+      `source-list.ts` said `sourceObject` was "the fourth `from("source")` in `src/`" when the grep
+      it invites returns seven call sites — it is the fourth _read_, which is a claim shaped as
+      mechanically checkable that the mechanical check contradicted. And the probe's new step built
+      a path inline instead of calling `sourceObjectPath`, which is the exact born-false bug that
+      function exists because of.
+      **One accessibility fix.** The `sr-only` file input keeps focus once a file is attached, and
+      its `<label>` is only rendered while nothing is — so it was a control announced as nothing.
+      Named on the element.
+      **Not pushed to production**, because nothing in this task is a migration: the bucket, its
+      policies and its limits went out with M2-02 and are unchanged, and the only SQL edited here is
+      `rls.sql`, which is a test. The comment in `20260826120000_source_storage.sql` that said the
+      HEIC decision was M2-08's was updated in place to say what M2-08 decided — a comment, not a
+      schema change, which is the same call M2-10 made about a dated line in an applied migration.
 - [ ] **M2-09** Drop a PDF as a Source.
-      Same handoff as M2-08, and the bucket already accepts `application/pdf`.
+      Same handoff as M2-08, and the bucket already accepts `application/pdf`. The picker's `accept`
+      is `IMAGE_MIME_TYPES` in `src/lib/tour/upload.ts`, built by filtering `SOURCE_MIME_TYPES` to
+      the image kinds — that filter is the line that changes — and `sourceAsPrompt` in `extract.ts`
+      refuses a PDF by name in the meantime.
+      **Two things M2-08's review found and handed here rather than redesigning during triage.**
+      **Nothing checks that the content type is true of the bytes.** `File.type` is the browser's
+      word, `createFileSource` uploads with it and stores it on `source.mime_type`, and Supabase
+      Storage validates the _declared_ type without sniffing — so a `.HEIC` renamed `.png` passes
+      the picker, `checkUpload`, the bucket and the row, and fails at the provider on a call already
+      paid for in latency. That is the failure the HEIC and `MAX_IMAGE_BYTES` decisions exist to
+      move to the door. Reading the magic number before the upload is what would settle it, in
+      `createFileSource`, which already holds the `ArrayBuffer` — a new mechanism, so it waits for
+      the task that adds the second format rather than being bolted on during a triage.
+      **A PDF served inline from this app's own origin is a scriptable viewer.** `/sources/[id]/file`
+      answers `content-disposition: inline` because M2-08 draws images, and the CSP entry for that
+      route in `next.config.ts` (`default-src 'none'; sandbox`) was put there with this in mind and
+      is not measured against a PDF. Decide `inline` versus `attachment` here, and measure the
+      sandbox rather than trusting the sentence.
+      **The size ceiling is an image ceiling.** `MAX_IMAGE_BYTES` is 3.5 MB, derived from the vision
+      call's per-image base64 limit; a PDF goes to the model as a document, where the bound is the
+      32 MB request rather than 5 MB base64 per image, and the bucket stops at 10 MiB. So a second
+      constant is likely, and `checkUpload` currently refuses everything that is not an image.
 - [x] **M2-10** Extraction eval set — eight real emails with expected output, so changes to the
       prompt are measurable rather than vibes. `npm run probe:eval`.
       **Eight cases, three runs each, and the repetition is the point rather than thoroughness.**

@@ -3,6 +3,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { Database } from "@/lib/supabase/database.types";
+import { SOURCE_BUCKET, sourceKindForMimeType, sourceObjectPath } from "@/lib/tour/upload";
 
 /**
  * Creating a Source (M2-07), reaching the file behind one, and deleting it (M2-02) — and the one
@@ -17,19 +18,22 @@ import type { Database } from "@/lib/supabase/database.types";
  * where the gate belongs when it exists (on `source_insert_admin`, not here).
  *
  * The check is mechanical and belongs in this task's review triage: `grep -rn 'from("source")' src/`
- * should return this file, `extractChangeset`'s read and `sourceInbox`'s, and nothing else.
+ * should return this file, `extractChangeset`'s read, and the two in `source-list.ts` — the inbox's
+ * and the one the file route reads a path with — and nothing else. All but the first are reads.
  * **M2-02 added the second creation path here rather than beside its own screen**, which is what
- * M2-07 asked for; `createFileSource` is it, and M2-08 and M2-09 call it rather than inserting for
- * themselves.
+ * M2-07 asked for; `createFileSource` is it, and M2-08 is its first caller in the product
+ * (`readSource`) rather than inserting for itself. M2-09 is the same call with a PDF.
  *
  * **Nothing here re-derives who may write.** `source_insert_admin` is `private.is_tour_admin`, and
  * a caller who does not administer the Tour is refused by Postgres with `42501` (docs/adr/0002).
  * `public.can_admin_tour` exists so a screen can decide what to *draw*; it is not consulted here,
  * because a control that is merely absent from the HTML is not a control that cannot be invoked.
  *
- * **What a paste may be** — the ceiling and the trim — is `src/lib/tour/paste.ts`, which is not
- * `server-only` because the box in the browser counts against the same number. **What Sources a
- * Tour already has** is `src/lib/tour/source-list.ts`, apart for the same reason
+ * **What a paste may be** — the ceiling and the trim — is `src/lib/tour/paste.ts`, and **what a
+ * dropped file may be** — the content types, the byte ceiling, the bucket and the path convention —
+ * is `src/lib/tour/upload.ts` (M2-08). Neither is `server-only`, because the controls in the browser
+ * refuse against the same numbers these do, and a second copy of a number is the drift. **What
+ * Sources a Tour already has** is `src/lib/tour/source-list.ts`, apart for the same reason
  * `changeset-list.ts` is: a read for one screen, not a rule about writing.
  */
 
@@ -171,102 +175,25 @@ export async function canAdminTour(
 }
 
 /**
- * The private bucket an image or PDF Source lives in (M2-02), and the shape of a path inside it.
+ * Where the bucket, its path convention and its content-type list live now — `src/lib/tour/upload.ts`,
+ * which is not `server-only` (M2-08).
  *
- * **The first segment of every path is the Tour's uuid, and that is load-bearing rather than
- * tidy.** `storage.objects` carries no organization and no Tour — all it has is a text path — so
- * the path is what the storage policies authorize on:
- * `private.is_tour_admin(private.source_object_tour(name))`, which is the identical question
- * `source_select_admin` asks of the row. `source_storage_path_names_its_tour` makes the row and the
- * object agree about which Tour they are on, so this constant and that CHECK are one rule.
- *
- * **There is no file extension on the path, and that is a decision.** The bucket declares its own
- * `allowed_mime_types`, the upload sets the object's content type, and `source.mime_type` keeps it
- * on the row — an extension would be a fourth statement of the same fact, kept in step by nothing.
- * What a reader downloading the file should see it called is `source.label`, which is the filename
- * it arrived as, and `createSignedUrl` takes that as `download` rather than reading it off the path.
+ * They moved because two other callers need them and neither may import this file. The control in
+ * the browser builds its `accept` from `SOURCE_MIME_TYPES` and refuses an oversized file against
+ * `MAX_IMAGE_BYTES`, and `src/lib/tour/extract.ts` reads the object out of `SOURCE_BUCKET` for the
+ * vision call while still running under plain `node` in `npm run probe:eval`. It is the same split
+ * `paste.ts` already makes for text: the rule about what a Source may be is not `server-only`, and
+ * the write is.
  */
-export const SOURCE_BUCKET = "source";
-
-/**
- * How long a signed URL is good for.
- *
- * Long enough to open a PDF on hotel wifi, short enough that a URL copied out of a page and pasted
- * into a group chat has stopped working by the time anybody taps it. The URL is a bearer token by
- * construction — anybody holding it reads the object, with no policy consulted — which is the whole
- * reason it expires rather than being a permanent link into a private bucket.
- */
-export const SIGNED_URL_SECONDS = 300;
-
-/**
- * Where one Source's file goes.
- *
- * **A function rather than a template literal at the call site, because the migration names it.**
- * `20260826120000_source_storage.sql` explains its policies by saying this builds the path, and a
- * review found that it did not exist — the path was inline and the sentence was born false. The
- * convention is load-bearing enough to have one name: `private.source_object_tour` parses what this
- * writes, and `source_storage_path_names_its_tour` refuses a row that disagrees with it.
- *
- * **Lowercase, which comes free and is required.** `uuid::text` in Postgres and `crypto.randomUUID`
- * both render lowercase, and both ends of the database agree to accept nothing else.
- *
- * **No file extension**, which is a decision: the bucket declares its content types, the upload sets
- * the object's, and `source.mime_type` keeps it on the row — an extension would be a fourth
- * statement of one fact, kept in step by nothing.
- */
-export function sourceObjectPath(tourId: string): string {
-  return `${tourId}/${crypto.randomUUID()}`;
-}
-
-/**
- * What the bucket will accept, and which `source_kind` each one is.
- *
- * **This list exists twice on purpose, and only one direction of the drift is asserted.** The
- * bucket's own `allowed_mime_types` is the enforcement — a direct POST past this app is refused by
- * Postgres and the storage API, not by TypeScript — and this is what the app checks before spending
- * an upload on something that will bounce.
- *
- * `npm run probe:storage` uploads one object of every type named here, so **narrowing the bucket
- * below this list fails**. The other direction does not: the types it expects to be refused are a
- * literal `["image/heic", "text/plain", "video/mp4"]` in that file, so widening
- * `allowed_mime_types` to anything outside those three is asserted by nothing. That is this repo's
- * own "a list, not a rule" hazard and it is stated rather than hidden, because the honest fix —
- * reading `storage.buckets` back — needs the secret key, which a session client does not have.
- *
- * **And the probe does not run in CI**, because it needs a claimed account and a session client.
- * `ci.yml` runs `probe:dates` and `probe:repair` only. So both halves of this are a thing somebody
- * has to run, which is recorded against M2-08 rather than left as an assumption.
- *
- * **HEIC is absent, which matters because it is what an iPhone photograph is.** Accepting a format
- * the extraction call cannot read would store a Source that can never be extracted — a worse failure
- * than a refusal at the door, because it arrives after the upload as a failed model call. Whether
- * M2-08 converts, refuses in the browser, or widens this, the bucket's list has to move with it.
- */
-export const SOURCE_MIME_TYPES = {
-  "image/jpeg": "image",
-  "image/png": "image",
-  "image/gif": "image",
-  "image/webp": "image",
-  "application/pdf": "pdf",
-} as const satisfies Record<string, Database["public"]["Enums"]["source_kind"]>;
-
-export type SourceMimeType = keyof typeof SOURCE_MIME_TYPES;
-
-/** The `source_kind` a content type is stored as, or null when the bucket would refuse it. */
-export function sourceKindForMimeType(
-  mimeType: string,
-): (typeof SOURCE_MIME_TYPES)[SourceMimeType] | null {
-  return SOURCE_MIME_TYPES[mimeType as SourceMimeType] ?? null;
-}
 
 /**
  * Write one dropped file into the bucket and then into `source` — the second of the two ways a
  * Source is created, and beside `createTextSource` rather than anywhere else, which is M2-07's
  * constraint and the reason this file exists.
  *
- * **No caller in the product yet.** M2-08 and M2-09 are the uploaders; this is the path they will
- * call, and `npm run probe:storage` is what has exercised it. The same shape as `extractChangeset`
- * shipping without a caller in M2-04.
+ * **Its caller in the product is `readSource` on `/chat`** (M2-08), which checks the same file
+ * against `checkUpload` before it gets here and is refused by this function again if it did not.
+ * `npm run probe:storage` is what exercised it for the milestone it had none.
  *
  * **The object is written before the row, because it has to be.** `source_content_matches_kind`
  * requires `storage_path` to be non-null for an image or a PDF, so there is no row to write until
@@ -396,39 +323,16 @@ export async function createFileSource(
 }
 
 /**
- * A URL that opens one Source's file, good for {@link SIGNED_URL_SECONDS}.
+ * **There is no signing function here any more, and its absence is a decision (M2-08).**
  *
- * **Minted through the reader's own session, so the policy is what answers.** `createSignedUrl`
- * goes to the storage API carrying the caller's JWT and is refused unless
- * `source_objects_select_admin` admits them to that object — so this is not a check this function
- * performs and then trusts, it is the check itself. Nothing here uses the secret key, exactly as no
- * read path in this app does (docs/adr/0002).
- *
- * `download` puts a filename on the response rather than leaving the browser to name the file after
- * the uuid in the path. Null when there is no signed URL to give, which the caller draws as no link
- * rather than as a broken one.
- *
- * **Nothing in `src/` calls this yet, and the inbox deliberately does not.** That screen signs a
- * whole page of rows at once through `createSignedUrls`, which takes one `download` for the batch
- * rather than one per path — `source-list.ts` says why it stays that way. This is the single-Source
- * form, for the screen that shows one file at a time, which is M2-08's. `npm run probe:storage` is
- * what exercises it in the meantime, including the filename on the way out.
+ * `signedSourceUrl` minted a URL good for five minutes, and M2-02's review measured what that costs
+ * on a page somebody reads: it expires while still on screen, and an expired one answers
+ * `HTTP 400 {"error":"InvalidJWT"}`. Every reader of a Source file now goes through
+ * `src/app/sources/[id]/file/route.ts`, which asks the policy per request under the reader's own
+ * session and so cannot go stale, cannot be pasted into a group chat as a working link, and puts the
+ * filename on the way out without a round trip per row. `sourceFilePath` in
+ * `src/lib/tour/upload.ts` is the one place that path is written.
  */
-export async function signedSourceUrl(
-  supabase: SupabaseClient<Database>,
-  { path, downloadAs }: { path: string; downloadAs?: string | null },
-): Promise<string | null> {
-  const { data, error } = await supabase.storage
-    .from(SOURCE_BUCKET)
-    .createSignedUrl(path, SIGNED_URL_SECONDS, downloadAs ? { download: downloadAs } : undefined);
-
-  if (error) {
-    console.error("[source] could not sign", path, error.message);
-    return null;
-  }
-
-  return data?.signedUrl ?? null;
-}
 
 /** Deleting a Source: gone, refused by the database, or a blip worth retrying. */
 export type SourceDeletion = { status: "deleted" } | { status: "refused" } | { status: "failed" };

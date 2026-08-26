@@ -6,9 +6,10 @@
  * and a second copy of the number is exactly the drift this repo keeps paying for. `source.ts` is
  * `server-only` because it holds a database write; a ceiling and a trim are neither.
  *
- * The client half is a courtesy and nothing more: `pasteSource` calls `checkPaste` on what actually
+ * The client half is a courtesy and nothing more: `readSource` calls `checkPaste` on what actually
  * arrives, because a control that is merely absent from the HTML is not a control that cannot be
- * invoked.
+ * invoked. `src/lib/tour/upload.ts` is the same split for a dropped file, and there the browser's
+ * half is not a courtesy — see the note on `MAX_IMAGE_BYTES`.
  */
 
 /**

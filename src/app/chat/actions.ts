@@ -5,17 +5,20 @@ import { redirect } from "next/navigation";
 import { requireSignedInPerson } from "@/lib/auth/person";
 import { extractChangeset } from "@/lib/tour/extract";
 import { MAX_SOURCE_CHARACTERS, checkPaste } from "@/lib/tour/paste";
-import { createTextSource } from "@/lib/tour/source";
+import type { SourceCreation } from "@/lib/tour/source";
+import { createFileSource, createTextSource } from "@/lib/tour/source";
+import { checkUpload } from "@/lib/tour/upload";
 
-import type { PasteState } from "./paste-state";
+import type { SourceState } from "./source-state";
+import { ONE_AT_A_TIME, uploadMessage } from "./source-state";
 
 /**
- * Paste an email, and get a proposal back (M2-07).
+ * Drop a Source in, and get a proposal back — a pasted email (M2-07) or an image (M2-08).
  *
  * **Three writes and one of them costs money**, which is what makes this different from every other
  * Server Function in the app: a `source` row, a model call through the AI Gateway, and the
  * Changeset the call produces. The middle one is the only thing in this repo that is billed per
- * invocation, and this is the first way to reach it from the product rather than from a probe
+ * invocation, and this is the only way to reach it from the product rather than from a probe
  * script.
  *
  * **A Server Function is a public endpoint**, reachable by direct POST from any route in the app,
@@ -30,6 +33,11 @@ import type { PasteState } from "./paste-state";
  * they do this is the same act as switching tours in the UI. There is nothing to gain by looking
  * the Tour up again here — the second read would be the same RLS answering the same question, one
  * request later.
+ *
+ * **Two ways in and one of everything after**, which is the shape M2-08 was careful about. The
+ * branch is one `if` deciding which of `createTextSource` and `createFileSource` writes the row;
+ * the deadline, the extraction, the `not-read` sentence and the redirect are shared, because the
+ * failure a reader can hit is the same failure in both cases and two copies of it would drift.
  */
 
 /**
@@ -41,11 +49,17 @@ import type { PasteState } from "./paste-state";
  * M2-11 measured on real extractions, which leaves room for a slow one without leaving somebody
  * watching a spinner for the length of a phone call.
  *
+ * **An image is a bigger request and this number did not move for it** (M2-08). The bytes are
+ * uploaded before the clock starts — the deadline is around the gateway call and nothing else — and
+ * what an image adds to that call is visual tokens rather than round trips. If a photograph turns
+ * out to run past sixty seconds, that is a measurement and this is the line to change.
+ *
  * The abort does not un-write the Source. See `not-read` below.
  */
 const EXTRACTION_TIMEOUT_MS = 60_000;
 
-const EMPTY = "There's nothing in the box yet. Paste an email or a message and this will read it.";
+const EMPTY =
+  "There's nothing to read yet. Paste an email, or choose an image of a schedule or an advance.";
 
 const TOO_LONG =
   `That's longer than one source can be (${MAX_SOURCE_CHARACTERS.toLocaleString("en-GB")} ` +
@@ -68,16 +82,53 @@ const FAILED = "That didn't send. Check your signal and try again.";
  * way turns up, which is the other half of why it is there.
  */
 const NOT_READ =
-  "Your text is saved, but reading it didn't finish. Anything it proposed will be in the list " +
-  "below — otherwise paste it again.";
+  "It's saved, but reading it didn't finish. Anything it proposed will be in the list below — " +
+  "otherwise send it again.";
 
-export async function pasteSource(_previous: PasteState, formData: FormData): Promise<PasteState> {
+export async function readSource(_previous: SourceState, formData: FormData): Promise<SourceState> {
   const raw = String(formData.get("text") ?? "");
   const tourId = String(formData.get("tour") ?? "");
 
-  const paste = checkPaste(raw);
+  /*
+   * An empty file input still posts a part: a `File` with an empty name and zero bytes. So the
+   * presence of a `File` is not the question — whether it carries anything is. A file the reader
+   * genuinely chose that has zero bytes is caught by `checkUpload` and told so, which is a
+   * different sentence from "you chose nothing".
+   */
+  const picked = formData.get("file");
+  const file = picked instanceof File && picked.name !== "" ? picked : null;
+  const pasted = raw.trim() !== "";
 
-  if ("problem" in paste) {
+  if (file && pasted) {
+    return { status: "invalid", message: ONE_AT_A_TIME, text: raw };
+  }
+
+  if (!file && !pasted) {
+    return { status: "invalid", message: EMPTY, text: raw };
+  }
+
+  /*
+   * Checked here as well as in the browser, because a control that is merely absent from the HTML
+   * is not a control that cannot be invoked — and neither of these is the enforcement. The paste
+   * ceiling is enforced nowhere else and is this function's own; the file's type and size are
+   * enforced by the bucket, and this is what stops an upload being spent on something it will
+   * refuse.
+   */
+  if (file) {
+    const checked = checkUpload(file);
+
+    if ("problem" in checked) {
+      return {
+        status: "invalid",
+        message: uploadMessage(checked.problem, file.size),
+        text: raw,
+      };
+    }
+  }
+
+  const paste = pasted ? checkPaste(raw) : null;
+
+  if (paste && "problem" in paste) {
     return {
       status: "invalid",
       message: paste.problem === "empty" ? EMPTY : TOO_LONG,
@@ -93,12 +144,27 @@ export async function pasteSource(_previous: PasteState, formData: FormData): Pr
     return { status: "refused", message: REFUSED, text: raw };
   }
 
-  const created = await createTextSource(who.supabase, {
-    tourId,
-    text: paste.text,
-    // Who dropped this — the Person the session resolved to, not anything the form posted.
-    createdBy: who.personId,
-  });
+  let created: SourceCreation;
+
+  if (file) {
+    created = await createFileSource(who.supabase, {
+      tourId,
+      file,
+      mimeType: file.type,
+      // The filename it arrived as, which is what `source.label` is for (M2-01) and what the file
+      // route puts on the response. Capped and trimmed: it is a string a browser handed us, and a
+      // review screen is not the place to discover somebody's four-hundred-character filename.
+      label: fileLabel(file.name),
+      createdBy: who.personId,
+    });
+  } else {
+    created = await createTextSource(who.supabase, {
+      tourId,
+      text: paste && "text" in paste ? paste.text : raw.trim(),
+      // Who dropped this — the Person the session resolved to, not anything the form posted.
+      createdBy: who.personId,
+    });
+  }
 
   if (created.status !== "created") {
     return {
@@ -139,7 +205,7 @@ export async function pasteSource(_previous: PasteState, formData: FormData): Pr
     return {
       status: "not-read",
       message: timedOut
-        ? "Your text is saved, but reading it took too long and was stopped. Try again in a moment."
+        ? "It's saved, but reading it took too long and was stopped. Try again in a moment."
         : NOT_READ,
       text: raw,
     };
@@ -150,4 +216,10 @@ export async function pasteSource(_previous: PasteState, formData: FormData): Pr
   // Outside the try, because `redirect` works by throwing and a `catch` around it would report the
   // one path that succeeded as the one that failed.
   redirect(`/changeset/${changesetId}`);
+}
+
+/** As much of a filename as is worth keeping, or null when there is nothing left of it. */
+function fileLabel(name: string): string | null {
+  const trimmed = name.trim().slice(0, 200);
+  return trimmed === "" ? null : trimmed;
 }

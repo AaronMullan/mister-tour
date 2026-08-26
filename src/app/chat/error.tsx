@@ -12,17 +12,17 @@ import { PanelButton } from "@/components/panel-button";
  *
  * `useActionState` has no rejection path. The dispatch returns nothing to catch, so a Server
  * Function whose `fetch` never lands — the venue with no signal, which is docs/adr/0004 — surfaces
- * here rather than as a `PasteState`. `pasteSource`'s own `FAILED` covers a call that *reached* the
+ * here rather than as a `SourceState`. `readSource`'s own `FAILED` covers a call that *reached* the
  * server and went wrong; a dispatch that never arrived reaches none of that code, so without this
  * file it was Next's full-page error and the paste went with it.
  *
- * **The wait is what makes this sharper than the editor's.** A save is a round trip; a paste holds
- * the connection for the eight seconds an extraction takes and up to the sixty the deadline allows,
+ * **The wait is what makes this sharper than the editor's.** A save is a round trip; a Source holds
+ * the connection for an upload and then the eight to eleven seconds an extraction takes and up to the sixty the deadline allows,
  * on the connection the offline cache exists for. `public/sw.js` returns early for anything that is
  * not a GET, deliberately, so offline this fails at the network rather than being queued.
  *
  * **What it must not claim is that the text was lost, or that it was saved.** Neither is knowable
- * from here: a boundary is handed an error and no idea which of `createTextSource`, the gateway or
+ * from here: a boundary is handed an error and no idea which of the Source write, the gateway or
  * the Changeset write it came after. The Source may exist with no proposal hanging off it, which is
  * exactly the `not-read` state, and the way to find out is the list on the screen this links back
  * to. So the copy points there rather than guessing, and nothing here re-presses anything —
@@ -47,13 +47,13 @@ export default function ChatError({
           That didn&rsquo;t send
         </h1>
         <p className="text-dim text-15 max-w-125 text-pretty">
-          The email did not reach the tour, or it did and the answer did not come back. Nothing has
-          been approved and nothing has been written to the tour either way — that only happens when
-          you say so, item by item.
+          It did not reach the tour, or it did and the answer did not come back. Nothing has been
+          approved and nothing has been written to the tour either way — that only happens when you
+          say so, item by item.
         </p>
         <p className="text-dim text-15 max-w-125 text-pretty">
-          Reload and check the list of proposals still to decide. If what you pasted is not there,
-          paste it again.
+          Reload and check the list of proposals still to decide. If what you sent is not there,
+          send it again.
         </p>
       </div>
 

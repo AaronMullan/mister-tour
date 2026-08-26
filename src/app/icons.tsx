@@ -189,3 +189,30 @@ export function ArrowRightIcon(props: IconProps) {
     </Icon>
   );
 }
+
+/**
+ * The mark on the paste box in `design/Changeset.dc.html` — a tray with an arrow going up out of
+ * it. The artboard draws it beside "Paste an email, or drop an image…", so it is the glyph for
+ * putting something in rather than for a file, and M2-08 uses it on the control that chooses one.
+ */
+export function UploadIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M21 12v7H3v-7" />
+      <path d="M12 16V3M7 8l5-5 5 5" />
+    </Icon>
+  );
+}
+
+/**
+ * A framed picture, traced to `MailIcon`'s weight rather than taken from an icon set — no artboard
+ * draws a Source that is an image, because none of the six has one in it (M2-08).
+ */
+export function ImageIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <rect x="3" y="5" width="18" height="14" />
+      <path d="M3 16l5-5 4 4 3-3 6 6" />
+    </Icon>
+  );
+}

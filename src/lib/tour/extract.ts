@@ -1,4 +1,4 @@
-import type { LanguageModelUsage } from "ai";
+import type { LanguageModelUsage, UserContent } from "ai";
 import { NoObjectGeneratedError, NoOutputGeneratedError, Output, generateText } from "ai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -7,6 +7,12 @@ import type { Database, Json } from "@/lib/supabase/database.types";
 import type { ChangesetTarget, ModelCallStatus } from "@/lib/supabase/types";
 import type { GroundingIndex } from "@/lib/tour/grounding";
 import { groundingContext, groundingRows } from "@/lib/tour/grounding";
+import {
+  MAX_IMAGE_BYTES,
+  SOURCE_BUCKET,
+  fileSizeLabel,
+  sourceKindForMimeType,
+} from "@/lib/tour/upload";
 
 /**
  * One grounded model call, from a Source to a Changeset nobody has approved yet (M2-04,
@@ -48,10 +54,18 @@ import { groundingContext, groundingRows } from "@/lib/tour/grounding";
  * context does grow, so a 60-date run is roughly eight times its share and still cents, and `usage`
  * comes back on the result so a caller can log it rather than estimate.
  *
+ * **An image Source is read out of the bucket here** (M2-08), by `sourceAsPrompt`, through the same
+ * client and therefore the same policy as the row above it. The alternative was a signed URL for the
+ * provider to fetch, which is a bearer token for an admin-only object handed to a third party; the
+ * argument is written out on that function.
+ *
  * **No `server-only`, matching `grounding.ts`.** Both are pure enough to run under plain `node`
  * against the real database, which is how the measurement in the backlog entry was taken and how
- * M2-10's eval set will replay a dozen real emails. The thing that keeps this off a browser is
- * that it needs gateway credentials and a session cookie, neither of which exists there.
+ * M2-10's eval set replays a dozen real emails. The thing that keeps this off a browser is
+ * that it needs gateway credentials and a session cookie, neither of which exists there. It is also
+ * why the bucket name and the byte ceiling are imported from `src/lib/tour/upload.ts` rather than
+ * from `source.ts`: that file is `server-only`, and importing it would break `npm run probe:eval`
+ * and `npm run probe:extract` on their first line.
  */
 
 /* The call ---------------------------------------------------------------------------------------- */
@@ -499,6 +513,14 @@ export function repairDoubleEncodedProposals(text: string | undefined): Proposal
  * and a model that has read "hotel" in an email will write Hotel unless told the word is
  * Accommodation. The field names are already the column names in the data block (M2-03's triage),
  * so nothing has to be translated back.
+ *
+ * **The picture section is here unconditionally rather than added when the Source is one**, and
+ * that is about the cache rather than about the prompt. These instructions plus the schema are the
+ * cached prefix M2-12 measured at 4,657 tokens, and the prefix is global — any two calls anywhere in
+ * the app share it. Two variants would be two prefixes, so an image extraction and the email
+ * extraction before it would each pay a cache write. The cost of stating it always is the handful
+ * of tokens an email pays to be told what to do with a photograph it is not; the cost of stating it
+ * sometimes is every call.
  */
 const INSTRUCTIONS = [
   "You read one Source — a forwarded email, a tour advance, an itinerary — and propose the changes",
@@ -509,6 +531,17 @@ const INSTRUCTIONS = [
   "",
   "Below is every record already on this Tour, plus the Venues and Accommodations this",
   "organisation knows from earlier Tours, followed by the Source itself.",
+  "",
+  "# when the Source is a picture",
+  "",
+  "A Source may arrive as a photograph or a screenshot rather than as text — a printed running",
+  "order, a whiteboard, a confirmation on somebody's phone. Read what is legibly written and",
+  "nothing else. Where a digit is ambiguous, a line runs off the edge or something covers part of",
+  "it, leave that field out: a set time guessed at from a blurred digit reads exactly like a right",
+  "one and is discovered at the venue.",
+  "",
+  "Do not describe the picture, and do not propose anything from what is incidentally in it. A",
+  "venue's name on a poster behind a schedule is not a change to this Tour.",
   "",
   "# the words for things",
   "",
@@ -824,6 +857,8 @@ type SourceRow = {
   id: string;
   kind: Database["public"]["Enums"]["source_kind"];
   content: string | null;
+  storage_path: string | null;
+  mime_type: string | null;
   tour_id: string;
   organization_id: string;
 };
@@ -875,6 +910,106 @@ async function requireSessionClient(supabase: SupabaseClient<Database>): Promise
 }
 
 /**
+ * The Source as the model receives it — the whole difference between reading an email and reading a
+ * photograph of one (M2-08).
+ *
+ * **The grounding context is a text part either way, and the Source is what changes shape.** A text
+ * Source is one string, identical to what M2-04 through M2-15 sent. An image Source is the same
+ * context and heading followed by the bytes themselves as a file part, which the gateway hands the
+ * provider as an image block. The `# the source` heading stays in both, so `INSTRUCTIONS` can say
+ * one sentence about what follows it rather than two.
+ *
+ * **The bytes rather than a URL, and that is a decision with two halves.** The AI SDK will accept a
+ * URL and let the provider fetch it, which for this bucket would mean minting a signed URL and
+ * handing a bearer token for a private object to a third party — the object is admin-only (ADR
+ * 0003) and a URL that fetches it is that permission, detached from any session. It also could not
+ * work without one: the bucket is private, so an unsigned URL answers 400. Downloaded here, under
+ * the reader's own client, the storage policy answers exactly as it does for every other read
+ * (docs/adr/0002) and nothing leaves this process but the image.
+ *
+ * **The size is checked again here, after `checkUpload` already refused it in the browser and in
+ * `readSource`.** Not belt and braces for its own sake: a row can predate `MAX_IMAGE_BYTES`, and the
+ * bucket's own ceiling is 10 MiB, so an object bigger than the model will read is reachable by a
+ * POST that never met this app's controls. Refusing here costs nothing and turns a provider-side
+ * rejection — which arrives as an opaque failure after the request has been paid for in latency —
+ * into a sentence naming the file and the number.
+ *
+ * A PDF is refused by name. The bucket has taken `application/pdf` since M2-02 and `IMAGE_MIME_TYPES`
+ * does not offer it, so nothing in the product can produce one yet; M2-09 is the task, and its work
+ * is this function gaining a branch rather than a second call site.
+ */
+async function sourceAsPrompt(
+  supabase: SupabaseClient<Database>,
+  source: SourceRow,
+  contextText: string,
+): Promise<UserContent> {
+  if (source.kind === "text") {
+    if (!source.content) {
+      // `source_content_matches_kind` makes this unreachable through the database, which is the
+      // argument for saying so rather than for sending an empty prompt to a model.
+      throw new Error(`[extract] text source ${source.id} has no content`);
+    }
+
+    return [contextText, "# the source", "", source.content].join("\n\n");
+  }
+
+  if (source.kind !== "image") {
+    throw new Error(
+      `[extract] source ${source.id} is a ${source.kind}, which needs M2-09 vision extraction`,
+    );
+  }
+
+  if (!source.storage_path || !source.mime_type) {
+    // Also unreachable through `source_content_matches_kind`, and `mime_type` is nullable in the
+    // schema rather than checked — so this is the one of the two that a row could actually be in.
+    throw new Error(`[extract] image source ${source.id} has no object behind it`);
+  }
+
+  /*
+   * **Narrowed on the way out, the same way the file route narrows it on the way to a browser.**
+   * `source.mime_type` is `text` holding whatever was declared at upload, and this hands it to a
+   * provider as `mediaType` — so a row carrying something the model has no reader for should fail
+   * here, named, rather than as an opaque rejection on a call that has already been paid for in
+   * latency. Raised by review, which pointed out that `route.ts` did this and this did not.
+   *
+   * It does not make the string true of the bytes. Storage validates the *declared* type and does
+   * not sniff, so a file renamed to get past the picker is still declared wrong at every layer that
+   * looks. What would settle that is reading the magic number before the upload, which is a new
+   * mechanism rather than a corrected line — recorded against M2-09, which inherits the same gap
+   * for PDFs.
+   */
+  if (sourceKindForMimeType(source.mime_type) !== "image") {
+    throw new Error(
+      `[extract] image source ${source.id} is stored as ${source.mime_type}, which no vision ` +
+        `call can read`,
+    );
+  }
+
+  const { data, error } = await supabase.storage.from(SOURCE_BUCKET).download(source.storage_path);
+
+  if (error || !data) {
+    throw new Error(
+      `[extract] could not read the image behind source ${source.id}: ` +
+        (error?.message ?? "no body"),
+    );
+  }
+
+  const bytes = new Uint8Array(await data.arrayBuffer());
+
+  if (bytes.byteLength > MAX_IMAGE_BYTES) {
+    throw new Error(
+      `[extract] source ${source.id} is ${fileSizeLabel(bytes.byteLength)}, past the ` +
+        `${fileSizeLabel(MAX_IMAGE_BYTES)} an extraction can carry`,
+    );
+  }
+
+  return [
+    { type: "text", text: [contextText, "# the source"].join("\n\n") },
+    { type: "file", mediaType: source.mime_type, data: bytes },
+  ];
+}
+
+/**
  * Extract one Source into a proposed Changeset, and write it.
  *
  * Everything here throws rather than degrading, for the reason `groundingRows` does: a half-built
@@ -893,7 +1028,7 @@ export async function extractChangeset(
 
   const { data, error } = await supabase
     .from("source")
-    .select("id, kind, content, tour_id, organization_id")
+    .select("id, kind, content, storage_path, mime_type, tour_id, organization_id")
     .eq("id", sourceId)
     .maybeSingle();
 
@@ -909,23 +1044,9 @@ export async function extractChangeset(
 
   const source = data as SourceRow;
 
-  if (source.kind !== "text" || !source.content) {
-    /*
-     * **The bucket exists now and the vision call does not**, which is the half of this that
-     * changed. M2-02 built the private bucket, the signed read and `createFileSource`, so a Source
-     * of this shape can be stored and looked at; what is missing is a model call that can read an
-     * image or a PDF, which is M2-08 and M2-09. Refusing by name is more use than a generic failure
-     * to whoever hits this first — and nothing in the product can reach it yet, because nothing
-     * uploads.
-     */
-    throw new Error(
-      `[extract] source ${sourceId} is a ${source.kind}, which needs ` +
-        `${source.kind === "image" ? "M2-08" : "M2-09"} vision extraction`,
-    );
-  }
-
   const rows = await groundingRows(supabase, source.tour_id);
   const context = groundingContext(rows, now);
+  const content = await sourceAsPrompt(supabase, source, context.text);
 
   let proposals: Proposals;
   let usage: LanguageModelUsage | undefined;
@@ -980,7 +1101,15 @@ export async function extractChangeset(
         content: INSTRUCTIONS,
         providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
       },
-      prompt: [context.text, "# the source", "", source.content].join("\n\n"),
+      /*
+       * **`messages` rather than `prompt`, and the text path is unchanged by it.** A `prompt` that
+       * is a string is turned into exactly `[{role: "user", content: prompt}]` by
+       * `standardizePrompt` (`ai/dist/index.js`), and a string `content` is turned into a single
+       * text part by `convertToLanguageModelPrompt` — so the request an email produces is the same
+       * request it produced before M2-08, which matters because `npm run probe:eval`'s baseline was
+       * measured against it. An image is the case that cannot be said as a string.
+       */
+      messages: [{ role: "user", content }],
       /*
        * The SDK defaults neither of these, and both defaults are wrong here. A long advance
        * against a long tour can run past the model's own stopping point, which is what makes

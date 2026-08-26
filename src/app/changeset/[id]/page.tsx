@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { PastedAt } from "@/components/pasted-at";
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { sourceFilePath } from "@/lib/tour/upload";
 import {
   CHANGESET_REVIEW_COLUMNS,
   type ItemDescription,
@@ -20,7 +21,7 @@ import {
   refusalsOf,
 } from "@/lib/tour/changeset-review";
 
-import { ArrowRightIcon, MailIcon, WarningIcon } from "../../icons";
+import { ArrowRightIcon, ImageIcon, MailIcon, WarningIcon } from "../../icons";
 import { ApplyChangeset, ItemDecision, RejectRemaining } from "./decision";
 
 /**
@@ -226,12 +227,20 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
 }
 
 /**
- * The Source, down the left — the email the proposals came out of.
+ * The Source, down the left — the email, or the photograph, the proposals came out of.
  *
- * **Kept verbatim, and rendered as text.** `source.content` is somebody else's writing arriving
+ * **Kept verbatim, and shown as what it is.** `source.content` is somebody else's writing arriving
  * through a forward, and the whole reason the pane exists is that an approver can check a proposal
- * against it (ADR 0003: "any field can be traced back to the email"). `whitespace-pre-wrap` keeps
- * the line breaks a pasted email carries, which are frequently the only structure it has.
+ * against it (ADR 0003: "any field can be traced back to the email or image behind it").
+ * `whitespace-pre-wrap` keeps the line breaks a pasted email carries, which are frequently the only
+ * structure it has; an image Source is drawn as the image, which is M2-08 and is the sentence the
+ * ADR has been carrying since it was written.
+ *
+ * **The three kinds are three branches and not a fallback**, which is worth stating because the
+ * first version was a ternary on `content` and would have drawn a PDF as an image. A text Source has
+ * content and no object, an image has an object and no content — `source_content_matches_kind`
+ * guarantees exactly that — and a PDF is the third case, which has an object this screen cannot draw
+ * and offers in a tab instead until M2-09.
  *
  * **The artboard highlights the phrases each proposal came from and this does not.** That would
  * need character offsets from the extraction call back into the Source, and the model returns
@@ -273,19 +282,63 @@ function SourcePane({ source }: { source: ReviewSource | null }) {
       <div className="flex flex-col gap-3.5 px-5 py-4.5">
         <div className="flex items-center gap-2">
           <span className="text-dim">
-            <MailIcon size={15} />
+            {source.kind === "image" ? <ImageIcon size={15} /> : <MailIcon size={15} />}
           </span>
           <p className="text-ink-soft text-14">{source.label ?? "Pasted text"}</p>
         </div>
 
-        {source.content ? (
+        {source.content && (
           <div className="bg-ground border-rule-soft text-ink-soft text-14 border px-4.5 py-4 leading-relaxed whitespace-pre-wrap">
             {source.content}
           </div>
-        ) : (
+        )}
+
+        {/*
+          **The picture, which until M2-08 was a sentence saying it was not built.** ADR 0003's last
+          promise is that any field traces back to "the email or image behind it", and an approver
+          deciding a set time read off a photograph of a running order cannot do that against a
+          filename. So it is drawn, at whatever height the pane leaves it, with a link to the full
+          thing for the line somebody needs to squint at.
+
+          `/sources/<id>/file` and not a signed URL: it is served under the reader's own session, so
+          it neither expires while this screen is open — an approval queue is a screen somebody sits
+          on — nor puts a bearer token for an admin-only object into the HTML. The route is where the
+          rest of that argument is written.
+
+          `<img>` rather than `next/image`, and that is a decision. The optimizer's whole job is
+          serving a resized copy from a cache, and this is a private object whose bytes are the
+          evidence: a re-encoded, cached copy of somebody's Source is the wrong thing to check a
+          proposal against, and it would be cached by a layer that never asked `source_select_admin`
+          anything.
+        */}
+        {source.kind === "image" && (
+          <a
+            href={sourceFilePath(source.id)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="bg-ground border-rule-soft focus-visible:border-blue block border p-2"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={sourceFilePath(source.id)}
+              alt={source.label ?? "The image these changes were read from"}
+              className="max-h-140 w-full object-contain"
+            />
+          </a>
+        )}
+
+        {source.kind === "pdf" && (
           <p className="text-dim border-rule-soft text-14 border px-4.5 py-4 text-pretty">
-            This source is {source.kind === "pdf" ? "a PDF" : "an image"}, held in private storage.
-            Showing it here is not built yet.
+            This source is a PDF, held in private storage.{" "}
+            <a
+              href={sourceFilePath(source.id)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-blue underline"
+            >
+              Open it in a tab
+            </a>{" "}
+            — showing it in here is not built yet (M2-09).
           </p>
         )}
 

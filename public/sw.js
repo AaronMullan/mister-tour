@@ -104,10 +104,19 @@ const DAY_LINK = /\/day\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
  *     whenever it was last online — an approval queue is a thing somebody else may have finished in
  *     the meantime, so a stale one invites a reader to decide items that have already been applied.
  *   - **The Sources inbox** (M2-02), where the only control is a delete with no undo. Cached, it
- *     would list Sources somebody has since deleted and offer to delete them again — and every
- *     signed URL on it has expired, so OPEN THE FILE is a link that has stopped working. Five
- *     minutes is the whole life of one (`src/lib/tour/source.ts`), which is shorter than any
- *     plausible gap between caching a page and reading it offline.
+ *     would list Sources somebody has since deleted and offer to delete them again.
+ *     **The second half of this bullet used to be about expiring signed URLs and is gone**: M2-08
+ *     replaced them with `/sources/<id>/file`, a route of this app's own, so OPEN THE FILE no longer
+ *     stops working while a page sits open.
+ *   - **The file behind a Source** (M2-08), which is the one entry here that is not about a stale
+ *     screen. It is a private object, admin-only in full (ADR 0003), and a cached copy is those
+ *     bytes sitting in a browser profile where no policy is ever consulted again —
+ *     `Cache-Control: private, no-store` says nothing to the Cache Storage API. **Both links to it
+ *     are `target="_blank"`, which is a top-level navigation**, so it reaches `fromNetworkFirst`
+ *     below and would be stored; a review caught this against a first version of this bullet that
+ *     said the file "is never stored" because an `<img>` is not a navigation. The `<img>` half was
+ *     right and is not the whole of it: the inbox's OPEN THE FILE and the review screen's link both
+ *     open a tab.
  *
  * A copy already in `PAGES` from before this rule is pruned by the crawl below, which keeps only
  * `/`, `/offline` and the Days the Tour view links to.
@@ -117,6 +126,7 @@ const NEVER_STORED = [
   /^\/chat\/?$/,
   /^\/changeset\/[^/]+\/?$/,
   /^\/sources\/?$/,
+  /^\/sources\/[^/]+\/file\/?$/,
 ];
 
 /** True for a path no cached copy of which could tell the truth — see `NEVER_STORED`. */

@@ -26,8 +26,14 @@
 
 -- The bucket ---------------------------------------------------------------------------------
 -- `public = false`, which is the point: a public bucket serves every object to anybody who guesses
--- the path, with no policy consulted at all. Everything here is reached by a signed URL minted for
--- a reader the policies below have already admitted.
+-- the path, with no policy consulted at all. Everything here is read through a client carrying the
+-- reader's own session, so the policies below are what answer.
+--
+-- This said "reached by a signed URL" until M2-08, which was true of M2-02 and stopped being true
+-- when `/sources/[id]/file` replaced signing with a route that asks per request. Nothing in the app
+-- signs anything now. Recorded because a stale sentence in an applied migration is the shape
+-- AGENTS.md is organised around, and because the widening grep that is meant to catch it filters
+-- any file the diff touched — which this file was, one comment lower down.
 --
 -- `file_size_limit` is 10 MiB and is a bound rather than a considered number, in the same spirit as
 -- `MAX_SOURCE_CHARACTERS` (src/lib/tour/paste.ts). What is known is the shape of the alternative: a
@@ -39,8 +45,14 @@
 -- `allowed_mime_types` is the vision-capable set plus PDF, and HEIC is deliberately NOT in it even
 -- though it is what an iPhone photograph arrives as. Accepting a format the extraction call cannot
 -- read would store a Source that can never be extracted — worse than a refusal at the door, because
--- the refusal would arrive after the upload and be recorded as a failed model call. Whether M2-08
--- converts, refuses, or widens this list is M2-08's decision, and this is the one line to change.
+-- the refusal would arrive after the upload and be recorded as a failed model call.
+--
+-- M2-08 made the decision this line was left open for: it refuses HEIC and says the word, rather
+-- than converting in the browser or widening this list, because a Source is kept verbatim and a
+-- re-encoded photograph is not the thing that arrived. `supabase/tests/rls.sql` now asserts this
+-- array against a literal, so widening it fails CI — the four image types here are exactly the four
+-- the extraction model reads, which makes this list a statement about the app and not only about
+-- storage.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'source',
@@ -59,8 +71,9 @@ values (
 -- raised inside a policy expression is not a refusal: it is a failed statement, and on a `select`
 -- over a bucket holding one such object it fails the whole query for a reader who was entitled to
 -- the others. Null is the fail-closed answer — `private.is_tour_admin(null)` is false — and every
--- object this app writes matches, because `sourceObjectPath` in src/lib/tour/source.ts builds the
--- path and `source_storage_path_names_its_tour` refuses a row that disagrees with it.
+-- object this app writes matches, because `sourceObjectPath` in src/lib/tour/upload.ts builds the
+-- path and `source_storage_path_names_its_tour` refuses a row that disagrees with it. (It was in
+-- `source.ts` until M2-08 moved it, so that the browser and the probes could read the same rule.)
 --
 -- **LOWERCASE ONLY, and the first draft was `[0-9a-fA-F]`, which put this function and that CHECK
 -- into disagreement.** Postgres renders `uuid::text` lowercase always, so the CHECK — plain

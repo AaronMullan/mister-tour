@@ -1,5 +1,7 @@
 import type { NextConfig } from "next";
 
+import { MAX_IMAGE_BYTES } from "./src/lib/tour/upload";
+
 const nextConfig: NextConfig = {
   /*
    * Let `next dev` serve `/_next/*` to a browser sitting on `127.0.0.1` (M1c-05).
@@ -31,6 +33,29 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1"],
 
   /**
+   * How big a Server Function's request body may be (M2-08).
+   *
+   * Next caps it at 1 MB by default, which is smaller than a photograph of a running order — so
+   * without this the image half of `/chat` would fail at the framework edge, before `readSource`
+   * ran, and the reader would meet the error boundary rather than a sentence about their file.
+   *
+   * **Derived from `MAX_IMAGE_BYTES` rather than written beside it**, because two numbers that must
+   * stay in a fixed relationship and are typed out separately are two numbers that drift. That
+   * constant is what the browser and the Server Function both refuse against; this is the framework
+   * ceiling above it, with room for what `multipart/form-data` adds — Next's own guidance puts the
+   * boundaries, part headers and field metadata at 10–20 KB for a typical upload, and this leaves
+   * an order of magnitude more than that.
+   *
+   * It is a ceiling and not a permission. A body under it still meets `checkUpload` in `readSource`,
+   * and past that the bucket's own 10 MiB `file_size_limit` and `allowed_mime_types`.
+   */
+  experimental: {
+    serverActions: {
+      bodySizeLimit: MAX_IMAGE_BYTES + 500_000,
+    },
+  },
+
+  /**
    * Nothing in this app may be put in a frame (M1c-07).
    *
    * The sign-in callback is why. It used to establish a session from a bare `GET`, which is a
@@ -59,6 +84,29 @@ const nextConfig: NextConfig = {
           // the reader clicks next.
           { key: "Referrer-Policy", value: "same-origin" },
           { key: "X-Content-Type-Options", value: "nosniff" },
+        ],
+      },
+      {
+        /*
+         * The one route that serves bytes somebody else uploaded, from this app's own origin
+         * (M2-08). `default-src 'none'; sandbox` on top of the closed content-type list in
+         * `src/app/sources/[id]/file/route.ts` and the `nosniff` above: three separate reasons a
+         * Source cannot execute in this app's security context, and the one that will still hold
+         * when M2-09 serves a PDF, which is a format with a scriptable viewer.
+         *
+         * **It is here and not on the route's own `Response`, because a header set there does not
+         * survive.** Measured against `next start`: the route returned
+         * `content-security-policy: default-src 'none'; sandbox` and the browser was served
+         * `frame-ancestors 'none'` — the catch-all above wins over a header a Route Handler sets
+         * for the same key. A second, more specific entry here does not lose that way, and
+         * `frame-ancestors` is restated so this route keeps it too.
+         */
+        source: "/sources/:id/file",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value: "frame-ancestors 'none'; default-src 'none'; sandbox",
+          },
         ],
       },
     ];
