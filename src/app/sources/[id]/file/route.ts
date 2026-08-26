@@ -38,7 +38,17 @@ import { SOURCE_BUCKET, sourceKindForMimeType } from "@/lib/tour/upload";
  * written.** A `content-security-policy` set on this `Response` was measured being replaced by the
  * catch-all `frame-ancestors 'none'` that config already applies to every path — so the sandbox this
  * route wants is a second, more specific entry over there. The comment beside it has the
- * measurement.
+ * measurement, and a second one M2-09 took: **that `sandbox` does not apply to a PDF at all.** What
+ * keeps a PDF from executing here is the content type below, `nosniff`, and PDFium's script engine
+ * not being the web platform's — not the directive that was written believing it would cover this.
+ *
+ * **`inline` for a PDF as well as for an image, which M2-09 had to decide rather than inherit.**
+ * `attachment` was the alternative and it moves the file rather than making it safer: the bytes land
+ * on a disk and open in Preview or Acrobat, which are more capable readers of a PDF than Chrome's
+ * viewer is, under no policy of ours at all. A tab is also what an approver actually needs — the
+ * Changeset screen's whole job is checking a proposal against the document it came from, and a
+ * download interrupts that with a file manager. The bytes are already only reachable by a Tour admin
+ * who put them there.
  */
 export async function GET(_request: Request, context: RouteContext<"/sources/[id]/file">) {
   const { id } = await context.params;
@@ -89,10 +99,11 @@ export async function GET(_request: Request, context: RouteContext<"/sources/[id
     headers: {
       "content-type": served,
       /*
-       * `inline` because the review screen draws this in an `<img>` and the inbox opens it in a
-       * tab, and `source.label` because that column's whole job is being the filename it arrived
-       * as (M2-01) — which is what M2-02's batch signing could not do, one `download` per request
-       * rather than per path.
+       * `inline` because the review screen draws an image in an `<img>` and both screens open a
+       * file in a tab, and `source.label` because that column's whole job is being the filename it
+       * arrived as (M2-01) — which is what M2-02's batch signing could not do, one `download` per
+       * request rather than per path. The argument for keeping `inline` once a PDF could arrive is
+       * at the top of this file.
        *
        * **Encoded, not interpolated.** A label is a filename somebody's browser handed us, and a
        * quote or a newline in one is a response header the reader wrote. `filename*` is RFC 6266's

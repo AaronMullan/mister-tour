@@ -3,7 +3,8 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { Database } from "@/lib/supabase/database.types";
-import { SOURCE_BUCKET, sourceKindForMimeType, sourceObjectPath } from "@/lib/tour/upload";
+import type { UploadProblem } from "@/lib/tour/upload";
+import { SOURCE_BUCKET, checkBytes, maxBytesForKind, sourceObjectPath } from "@/lib/tour/upload";
 
 /**
  * Creating a Source (M2-07), reaching the file behind one, and deleting it (M2-02) — and the one
@@ -47,6 +48,18 @@ export type SourceCreation =
   | { status: "created"; sourceId: string; tourId: string }
   | { status: "refused" }
   | { status: "failed" };
+
+/**
+ * What `createFileSource` answers, which is the above plus one a paste cannot produce (M2-09).
+ *
+ * `unreadable` is the file being wrong rather than the database saying no — the declared content
+ * type disagrees with the file's first bytes, or the bytes that arrived are past the ceiling for
+ * their kind. Separate from `refused` because they are different sentences to a reader, and separate
+ * from `SourceCreation` because saying so in the type is what stops the shared tail of `readSource`
+ * from having to answer for a state it cannot reach. The `problem` is `uploadMessage`'s, so the box
+ * and the Server Function say the same thing about the same file whichever of them caught it.
+ */
+export type FileSourceCreation = SourceCreation | { status: "unreadable"; problem: UploadProblem };
 
 /**
  * Write one pasted email into `source`, and answer with the row.
@@ -180,8 +193,10 @@ export async function canAdminTour(
  *
  * They moved because two other callers need them and neither may import this file. The control in
  * the browser builds its `accept` from `SOURCE_MIME_TYPES` and refuses an oversized file against
- * `MAX_IMAGE_BYTES`, and `src/lib/tour/extract.ts` reads the object out of `SOURCE_BUCKET` for the
- * vision call while still running under plain `node` in `npm run probe:eval`. It is the same split
+ * `maxBytesForKind` — `MAX_IMAGE_BYTES` for a photograph and `MAX_PDF_BYTES` for a document since
+ * M2-09, which is a distinction this sentence did not have until a review put it back — and
+ * `src/lib/tour/extract.ts` reads the object out of `SOURCE_BUCKET` for the vision call while still
+ * running under plain `node` in `npm run probe:eval`. It is the same split
  * `paste.ts` already makes for text: the rule about what a Source may be is not `server-only`, and
  * the write is.
  */
@@ -191,9 +206,14 @@ export async function canAdminTour(
  * Source is created, and beside `createTextSource` rather than anywhere else, which is M2-07's
  * constraint and the reason this file exists.
  *
- * **Its caller in the product is `readSource` on `/chat`** (M2-08), which checks the same file
- * against `checkUpload` before it gets here and is refused by this function again if it did not.
- * `npm run probe:storage` is what exercised it for the milestone it had none.
+ * **Its caller in the product is `readSource` on `/chat`** (M2-08, and a PDF since M2-09), which
+ * checks the same file against `checkUpload` before it gets here and is refused by this function
+ * again if it did not. `npm run probe:storage` is what exercised it for the milestone it had none.
+ *
+ * **What this asks that no caller can** is whether the file *is* what it says: `checkUpload` reads a
+ * `{type, size}` a browser filled in, and `checkBytes` here reads the first bytes of the thing
+ * itself. That is why the two are separate functions in `upload.ts` and why the answer to the second
+ * one is a `status` of its own rather than a `refused`.
  *
  * **The object is written before the row, because it has to be.** `source_content_matches_kind`
  * requires `storage_path` to be non-null for an image or a PDF, so there is no row to write until
@@ -223,13 +243,45 @@ export async function createFileSource(
     label: string | null;
     createdBy: string;
   },
-): Promise<SourceCreation> {
-  const kind = sourceKindForMimeType(mimeType);
+): Promise<FileSourceCreation> {
+  /*
+   * **The bytes, not the declaration, and this is the one place that difference is settled**
+   * (M2-09). `mimeType` is `File.type` — on most platforms a lookup of the filename's extension —
+   * and the bucket validates the *declared* type without sniffing, so a HEIC photograph renamed
+   * `.png` is agreed on by the picker, this function, the storage API and `source.mime_type`, and is
+   * first contradicted by the provider on a model call already paid for in latency. M2-08's review
+   * named that gap and handed it here.
+   *
+   * Reading the whole file rather than the head, because the upload needs the buffer anyway — this
+   * is the same `arrayBuffer()` that used to sit inline in the `upload` call below, moved up so
+   * there is something to look at before anything is written.
+   *
+   * `checkBytes` subsumes the content-type check that was here: an unrecognised or disagreeing file
+   * cannot be one of the five, so there is no separate `sourceKindForMimeType` branch left to fail.
+   * The kind written on the row is the one the *bytes* resolved to, which is the same string as the
+   * declaration by the time this passes.
+   */
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const checked = checkBytes(mimeType, bytes);
 
-  if (!kind) {
-    // Refused rather than failed: the bucket will say no to this content type every time, and
-    // that is the distinction the two words carry everywhere else in this app.
-    return { status: "refused" };
+  if ("problem" in checked) {
+    return { status: "unreadable", problem: checked.problem };
+  }
+
+  const { kind } = checked;
+
+  /*
+   * The byte ceiling again, after `checkUpload` refused it in the browser and in `readSource`
+   * (M2-09). `checkUpload` reads `File.size`, which is what the browser said; this is what arrived.
+   * They are the same number for every honest caller and this is the one that the upload is spent
+   * on — and past it sits the bucket's own 10 MiB, which is a bound on storage rather than on what a
+   * model will read.
+   */
+  if (bytes.byteLength > maxBytesForKind(kind)) {
+    return {
+      status: "unreadable",
+      problem: kind === "pdf" ? "pdf-too-large" : "image-too-large",
+    };
   }
 
   // The same read `createTextSource` makes, for the same reason: `organization_id` comes off the
@@ -252,29 +304,27 @@ export async function createFileSource(
   const path = sourceObjectPath(tour.data.id);
 
   /*
-   * **An ArrayBuffer and not the Blob, and the probe is what found this.** supabase-js sends a Blob
-   * as `multipart/form-data` and lets the part carry the Blob's own `type`, so the `contentType`
-   * option below is ignored for that body shape — measured: `new Blob([png])` with
+   * **The bytes and not the Blob, and the probe is what found this.** supabase-js sends a Blob as
+   * `multipart/form-data` and lets the part carry the Blob's own `type`, so the `contentType` option
+   * below is ignored for that body shape — measured: `new Blob([png])` with
    * `contentType: "image/png"` was refused by the bucket as `application/octet-stream`, which is the
    * Blob's type when nothing sets one. Any other body is sent raw with `contentType` as the header.
    *
    * That is not merely a bug to route around, it is the shape this function needs. The content type
-   * is validated above, stored on the row below, and enforced by the bucket, and all three have to
-   * be the same string — with a Blob they would instead be whatever the browser happened to put on
-   * the `File`, which is a fourth value nothing checked.
+   * is checked against the file's first bytes above, stored on the row below, and enforced by the
+   * bucket, and all of those have to be the same string — with a Blob it would instead be whatever
+   * the browser happened to put on the `File`, which is a value nothing agreed to.
    */
-  const uploaded = await supabase.storage
-    .from(SOURCE_BUCKET)
-    .upload(path, await file.arrayBuffer(), {
-      contentType: mimeType,
-      /*
-       * Never an upsert, and there is no storage `update` policy that would let one through anyway.
-       * Every path here carries a fresh uuid, so an upload landing on an existing object would mean
-       * two Sources were about to claim one file — and a Source is kept verbatim (M2-01), so
-       * overwriting one is the one thing this bucket must not do.
-       */
-      upsert: false,
-    });
+  const uploaded = await supabase.storage.from(SOURCE_BUCKET).upload(path, bytes, {
+    contentType: mimeType,
+    /*
+     * Never an upsert, and there is no storage `update` policy that would let one through anyway.
+     * Every path here carries a fresh uuid, so an upload landing on an existing object would mean
+     * two Sources were about to claim one file — and a Source is kept verbatim (M2-01), so
+     * overwriting one is the one thing this bucket must not do.
+     */
+    upsert: false,
+  });
 
   if (uploaded.error) {
     console.error("[source] could not upload the file", uploaded.error.message);

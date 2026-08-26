@@ -11,8 +11,8 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 # Mister Tour
 
 A simplified tour-management app for live music. Chat-first data entry — paste an email or drop
-an image and an AI proposes structured changes you approve — plus a filtered read-only view so
-crew, the artist and outside parties see what they should.
+an image or a PDF and an AI proposes structured changes you approve — plus a filtered read-only
+view so crew, the artist and outside parties see what they should.
 
 Single-tenant for now. Every table carries `organization_id` so multi-tenancy is a migration
 rather than a rewrite.
@@ -498,6 +498,32 @@ allowed` unless `storage.allow_delete_query` is `'true'`. It fires before any po
   scaled to at most 2,576 pixels on the long edge before it is read — so a full-resolution phone
   photograph is the same Source as a smaller one with the extra bytes discarded on arrival. Read out
   of the vision documentation rather than recalled; the numbers are dated 2026-08-26.
+- **A PDF is bounded by the whole request and not per image, which is a different number, a
+  different provider ceiling and a limit the app cannot enforce at all.** The request cap is 32 MB on
+  the Claude API, **20 MB on Amazon Bedrock and 30 MB on Google Cloud**, so the gateway's routing
+  makes 20 MB the one that has to hold — the same argument as the image bullet above, landing
+  somewhere else, which is why `MAX_PDF_BYTES` (8 MB) and `MAX_IMAGE_BYTES` (3.5 MB) are two
+  constants rather than one. **The limit that actually bites is pages**: at most 600 per request, or
+  **100 when the request's context window is under 1M tokens**, and the documentation warns that a
+  dense document fills the context before either, because every page is read as text _and_ as an
+  image at roughly 1,500–3,000 text tokens plus the image cost. Nothing in this repo counts pages —
+  it would mean parsing the document, since a page tree in a compressed object stream is not
+  greppable — so a long PDF is refused by the provider rather than at the door, which is the one
+  place the door-not-the-provider rule is knowingly broken (M2-09, recorded in its backlog entry).
+  A PDF must be unencrypted and carry no password. Read out of the PDF-support and API-overview
+  documentation rather than recalled; the numbers are dated 2026-08-26.
+- **CSP `sandbox` is honoured for an HTML document and is not applied to a PDF**, so a comment
+  claiming it defends a PDF served from your own origin is false. Measured in Chrome 149 (M2-09) by
+  serving one 20 KB PDF and one HTML page from the same local server with the identical
+  `frame-ancestors 'none'; default-src 'none'; sandbox`: the HTML document reads `origin` as
+  `"null"` and does not run its inline `<script>`; the PDF reads the real origin, has
+  `document.contentType` of `application/pdf`, and Chrome instantiates its viewer (it injects
+  `pdf_embedder.css`). `next.config.ts` said that directive was "the one that will still hold when
+  M2-09 serves a PDF" — written a milestone before anything could run it, which is the born-false
+  shape. What does hold is that PDFium's script engine is not the web platform's, plus `nosniff` and
+  an explicit content type off a closed list. **Screenshots cannot settle this**: the tooling's
+  capture of a PDF tab is blank grey whether or not a CSP is present, because it does not capture
+  plugin content — the DOM is what answers, not a picture.
 - **`import "server-only"` throws under plain Node, so a probe cannot import a `server-only` module
   — and `--conditions=react-server` is the whole fix.** That package's `exports` map sends the
   default condition at a module whose entire body is a `throw`, and the `react-server` condition at

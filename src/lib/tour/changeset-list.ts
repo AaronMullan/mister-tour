@@ -47,7 +47,7 @@ import type { Database } from "@/lib/supabase/database.types";
  * by construction. If either bound stops holding, the aggregate form above is the move and it works.
  */
 const OPEN_CHANGESET_COLUMNS =
-  "id, created_at, source!inner(id, label, tour_id), changeset_item(status)";
+  "id, created_at, source!inner(id, kind, label, tour_id), changeset_item(status)";
 
 /**
  * The list, and whether it is all of it.
@@ -70,6 +70,12 @@ export type OpenChangeset = {
   createdAt: string;
   /** What the Source was called, or null for a paste — the review screen calls that "Pasted text". */
   label: string | null;
+  /**
+   * Which of the three a Source is, carried for one word: the row says "pasted" for a paste and
+   * "added" for a file, which is `PastedAt`'s own prop and the same call `/sources` makes. It was
+   * "pasted" over every row until M2-09, including the ones naming a photograph.
+   */
+  kind: Database["public"]["Enums"]["source_kind"];
   items: number;
   undecided: number;
 };
@@ -77,7 +83,12 @@ export type OpenChangeset = {
 type Row = {
   id: string;
   created_at: string;
-  source: { id: string; label: string | null; tour_id: string };
+  source: {
+    id: string;
+    kind: Database["public"]["Enums"]["source_kind"];
+    label: string | null;
+    tour_id: string;
+  };
   changeset_item: { status: Database["public"]["Enums"]["changeset_item_status"] }[] | null;
 };
 
@@ -127,6 +138,7 @@ export async function openChangesets(
         id: row.id,
         createdAt: row.created_at,
         label: row.source.label,
+        kind: row.source.kind,
         items: items.length,
         undecided: items.filter((item) => item.status === "proposed").length,
       };

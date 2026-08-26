@@ -13,7 +13,8 @@ import type { SourceState } from "./source-state";
 import { ONE_AT_A_TIME, uploadMessage } from "./source-state";
 
 /**
- * Drop a Source in, and get a proposal back — a pasted email (M2-07) or an image (M2-08).
+ * Drop a Source in, and get a proposal back — a pasted email (M2-07), an image (M2-08) or a PDF
+ * (M2-09).
  *
  * **Three writes and one of them costs money**, which is what makes this different from every other
  * Server Function in the app: a `source` row, a model call through the AI Gateway, and the
@@ -54,12 +55,19 @@ import { ONE_AT_A_TIME, uploadMessage } from "./source-state";
  * what an image adds to that call is visual tokens rather than round trips. If a photograph turns
  * out to run past sixty seconds, that is a measurement and this is the line to change.
  *
+ * **A PDF is the case most likely to make that measurement** (M2-09), and it did not move the number
+ * either. Every page of one is read as text *and* as an image, so a twenty-page advance is twenty
+ * times the visual work of a photograph in a single call. What was measured is below sixty seconds
+ * — see the backlog entry — and a long document is the shape that would run past it, so a raised
+ * deadline here should follow a timing rather than a worry.
+ *
  * The abort does not un-write the Source. See `not-read` below.
  */
 const EXTRACTION_TIMEOUT_MS = 60_000;
 
 const EMPTY =
-  "There's nothing to read yet. Paste an email, or choose an image of a schedule or an advance.";
+  "There's nothing to read yet. Paste an email, or choose an image or a PDF of a schedule or an " +
+  "advance.";
 
 const TOO_LONG =
   `That's longer than one source can be (${MAX_SOURCE_CHARACTERS.toLocaleString("en-GB")} ` +
@@ -173,10 +181,15 @@ export async function readSource(_previous: SourceState, formData: FormData): Pr
     return { status: "refused", message: REFUSED, text: raw };
   }
 
+  /*
+   * `SourceCreation` and not `FileSourceCreation`, which is the type saying what the shape of this
+   * function is: the file branch answers its own fourth state and returns, so everything past the
+   * `if` is the three answers both ways in share (M2-09).
+   */
   let created: SourceCreation;
 
   if (file) {
-    created = await createFileSource(who.supabase, {
+    const written = await createFileSource(who.supabase, {
       tourId,
       file,
       mimeType: file.type,
@@ -186,6 +199,20 @@ export async function readSource(_previous: SourceState, formData: FormData): Pr
       label: fileLabel(file.name),
       createdBy: who.personId,
     });
+
+    /*
+     * **The one answer that is only reachable from this half, so it is answered inside it**
+     * (M2-09). `createFileSource` compares the declared content type against the file's first bytes
+     * and re-checks its size against what actually arrived; `unreadable` is what it says when
+     * either disagrees, and it is not `refused` — the sentence is about the file rather than about
+     * the Tour. Handled here rather than below because the message needs `file.size`, which nothing
+     * after this branch still knows is there.
+     */
+    if (written.status === "unreadable") {
+      return { status: "invalid", message: uploadMessage(written.problem, file.size), text: raw };
+    }
+
+    created = written;
   } else {
     created = await createTextSource(who.supabase, {
       tourId,

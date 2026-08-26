@@ -8,9 +8,9 @@ import type { ChangesetTarget, ModelCallStatus } from "@/lib/supabase/types";
 import type { GroundingIndex } from "@/lib/tour/grounding";
 import { groundingContext, groundingRows } from "@/lib/tour/grounding";
 import {
-  MAX_IMAGE_BYTES,
   SOURCE_BUCKET,
   fileSizeLabel,
+  maxBytesForKind,
   sourceKindForMimeType,
 } from "@/lib/tour/upload";
 
@@ -54,8 +54,8 @@ import {
  * context does grow, so a 60-date run is roughly eight times its share and still cents, and `usage`
  * comes back on the result so a caller can log it rather than estimate.
  *
- * **An image Source is read out of the bucket here** (M2-08), by `sourceAsPrompt`, through the same
- * client and therefore the same policy as the row above it. The alternative was a signed URL for the
+ * **An image or PDF Source is read out of the bucket here** (M2-08, M2-09), by `sourceAsPrompt`,
+ * through the same client and therefore the same policy as the row above it. The alternative was a signed URL for the
  * provider to fetch, which is a bearer token for an admin-only object handed to a third party; the
  * argument is written out on that function.
  *
@@ -910,14 +910,14 @@ async function requireSessionClient(supabase: SupabaseClient<Database>): Promise
 }
 
 /**
- * The Source as the model receives it — the whole difference between reading an email and reading a
- * photograph of one (M2-08).
+ * The Source as the model receives it — the whole difference between reading an email, a photograph
+ * of one and a PDF advance (M2-08, M2-09).
  *
  * **The grounding context is a text part either way, and the Source is what changes shape.** A text
- * Source is one string, identical to what M2-04 through M2-15 sent. An image Source is the same
- * context and heading followed by the bytes themselves as a file part, which the gateway hands the
- * provider as an image block. The `# the source` heading stays in both, so `INSTRUCTIONS` can say
- * one sentence about what follows it rather than two.
+ * Source is one string, identical to what M2-04 through M2-15 sent. An image or a PDF Source is the
+ * same context and heading followed by the bytes themselves as a file part, which the gateway hands
+ * the provider as an image block or a document block. The `# the source` heading stays in all three,
+ * so `INSTRUCTIONS` can say one sentence about what follows it rather than three.
  *
  * **The bytes rather than a URL, and that is a decision with two halves.** The AI SDK will accept a
  * URL and let the provider fetch it, which for this bucket would mean minting a signed URL and
@@ -928,15 +928,22 @@ async function requireSessionClient(supabase: SupabaseClient<Database>): Promise
  * (docs/adr/0002) and nothing leaves this process but the image.
  *
  * **The size is checked again here, after `checkUpload` already refused it in the browser and in
- * `readSource`.** Not belt and braces for its own sake: a row can predate `MAX_IMAGE_BYTES`, and the
- * bucket's own ceiling is 10 MiB, so an object bigger than the model will read is reachable by a
- * POST that never met this app's controls. Refusing here costs nothing and turns a provider-side
- * rejection — which arrives as an opaque failure after the request has been paid for in latency —
- * into a sentence naming the file and the number.
+ * `readSource`.** Not belt and braces for its own sake: a row can predate `MAX_IMAGE_BYTES` or
+ * `MAX_PDF_BYTES`, and the bucket's own ceiling is 10 MiB and above both, so an object bigger than
+ * the model will read is reachable by a POST that never met this app's controls. Refusing here costs
+ * nothing and turns a provider-side rejection — which arrives as an opaque failure after the request
+ * has been paid for in latency — into a sentence naming the file and the number.
  *
- * A PDF is refused by name. The bucket has taken `application/pdf` since M2-02 and `IMAGE_MIME_TYPES`
- * does not offer it, so nothing in the product can produce one yet; M2-09 is the task, and its work
- * is this function gaining a branch rather than a second call site.
+ * **A PDF is read here too since M2-09, and the ceiling it meets is a different number for a
+ * different reason.** An image is bounded per image in base64, at 5 MB on the strictest provider the
+ * gateway routes to; a PDF is bounded by the whole request, at 20 MB on the strictest. Both are on
+ * `maxBytesForKind`, with the arithmetic written out in `src/lib/tour/upload.ts`.
+ *
+ * **What is NOT bounded here is pages, and it is the limit a real advance is likeliest to meet.**
+ * Claude reads at most 600 pages in a request (100 under a 1M context), and a dense document can
+ * fill the context before either. Counting them means parsing the PDF, which this app does not do —
+ * so a document past the limit is refused by the provider rather than by this function, which is a
+ * known gap recorded against M2-09 rather than a decision that it does not matter.
  */
 async function sourceAsPrompt(
   supabase: SupabaseClient<Database>,
@@ -953,35 +960,36 @@ async function sourceAsPrompt(
     return [contextText, "# the source", "", source.content].join("\n\n");
   }
 
-  if (source.kind !== "image") {
-    throw new Error(
-      `[extract] source ${source.id} is a ${source.kind}, which needs M2-09 vision extraction`,
-    );
-  }
-
   if (!source.storage_path || !source.mime_type) {
     // Also unreachable through `source_content_matches_kind`, and `mime_type` is nullable in the
     // schema rather than checked — so this is the one of the two that a row could actually be in.
-    throw new Error(`[extract] image source ${source.id} has no object behind it`);
+    throw new Error(`[extract] ${source.kind} source ${source.id} has no object behind it`);
   }
 
   /*
    * **Narrowed on the way out, the same way the file route narrows it on the way to a browser.**
    * `source.mime_type` is `text` holding whatever was declared at upload, and this hands it to a
-   * provider as `mediaType` — so a row carrying something the model has no reader for should fail
-   * here, named, rather than as an opaque rejection on a call that has already been paid for in
-   * latency. Raised by review, which pointed out that `route.ts` did this and this did not.
+   * provider as `mediaType` — so a row carrying something the model has no reader for fails here,
+   * named, rather than as an opaque rejection on a call that has already been paid for in latency.
+   * Raised by M2-08's review, which pointed out that `route.ts` did this and this did not.
    *
-   * It does not make the string true of the bytes. Storage validates the *declared* type and does
-   * not sniff, so a file renamed to get past the picker is still declared wrong at every layer that
-   * looks. What would settle that is reading the magic number before the upload, which is a new
-   * mechanism rather than a corrected line — recorded against M2-09, which inherits the same gap
-   * for PDFs.
+   * **It is the row's own kind that is checked against, which is what makes this an assertion rather
+   * than a restatement** (M2-09). `source.kind` was written by the database from the content type at
+   * insert time and `source_content_matches_kind` holds it there; this asks whether the content type
+   * on the row *still* resolves to that kind. A row whose two columns disagree — hand-edited, or
+   * written by something that predates one of them — is refused before the download.
+   *
+   * It does not make the string true of the bytes, and that is now checked somewhere else rather
+   * than nowhere: `checkBytes` compares the declaration against the first bytes in
+   * `createFileSource`, before anything is stored (M2-09). A row written before that existed, or by
+   * a path that never met it, still reaches here declared wrong — so this stays.
    */
-  if (sourceKindForMimeType(source.mime_type) !== "image") {
+  const kind = sourceKindForMimeType(source.mime_type);
+
+  if (kind !== source.kind) {
     throw new Error(
-      `[extract] image source ${source.id} is stored as ${source.mime_type}, which no vision ` +
-        `call can read`,
+      `[extract] ${source.kind} source ${source.id} is stored as ${source.mime_type}, which is ` +
+        `${kind === null ? "not a type this can send" : `a ${kind}`}`,
     );
   }
 
@@ -989,20 +997,31 @@ async function sourceAsPrompt(
 
   if (error || !data) {
     throw new Error(
-      `[extract] could not read the image behind source ${source.id}: ` +
+      `[extract] could not read the file behind source ${source.id}: ` +
         (error?.message ?? "no body"),
     );
   }
 
   const bytes = new Uint8Array(await data.arrayBuffer());
+  const ceiling = maxBytesForKind(kind);
 
-  if (bytes.byteLength > MAX_IMAGE_BYTES) {
+  if (bytes.byteLength > ceiling) {
     throw new Error(
       `[extract] source ${source.id} is ${fileSizeLabel(bytes.byteLength)}, past the ` +
-        `${fileSizeLabel(MAX_IMAGE_BYTES)} an extraction can carry`,
+        `${fileSizeLabel(ceiling)} an extraction can carry for a ${kind}`,
     );
   }
 
+  /*
+   * **One part shape for both kinds, which is the AI SDK's own answer and not a simplification.** A
+   * `file` part with a `mediaType` is what the SDK documents for a PDF as well as for an image, and
+   * the provider decides what to make of it — an image block or a document block. So the PDF branch
+   * M2-08 said this function would gain is a wider guard rather than a second return.
+   *
+   * `filename` is an optional third field on a file part and is deliberately left off: it is "not
+   * used by all providers", `source.label` is a string somebody's browser handed us, and the model
+   * has the whole document. Nothing about the extraction improves by sending it.
+   */
   return [
     { type: "text", text: [contextText, "# the source"].join("\n\n") },
     { type: "file", mediaType: source.mime_type, data: bytes },

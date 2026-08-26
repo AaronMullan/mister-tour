@@ -3509,29 +3509,114 @@ no-store` says nothing to the Cache Storage API, so an admin pressing OPEN THE F
       `rls.sql`, which is a test. The comment in `20260826120000_source_storage.sql` that said the
       HEIC decision was M2-08's was updated in place to say what M2-08 decided — a comment, not a
       schema change, which is the same call M2-10 made about a dated line in an applied migration.
-- [ ] **M2-09** Drop a PDF as a Source.
-      Same handoff as M2-08, and the bucket already accepts `application/pdf`. The picker's `accept`
-      is `IMAGE_MIME_TYPES` in `src/lib/tour/upload.ts`, built by filtering `SOURCE_MIME_TYPES` to
-      the image kinds — that filter is the line that changes — and `sourceAsPrompt` in `extract.ts`
-      refuses a PDF by name in the meantime.
-      **Two things M2-08's review found and handed here rather than redesigning during triage.**
-      **Nothing checks that the content type is true of the bytes.** `File.type` is the browser's
-      word, `createFileSource` uploads with it and stores it on `source.mime_type`, and Supabase
-      Storage validates the _declared_ type without sniffing — so a `.HEIC` renamed `.png` passes
-      the picker, `checkUpload`, the bucket and the row, and fails at the provider on a call already
-      paid for in latency. That is the failure the HEIC and `MAX_IMAGE_BYTES` decisions exist to
-      move to the door. Reading the magic number before the upload is what would settle it, in
-      `createFileSource`, which already holds the `ArrayBuffer` — a new mechanism, so it waits for
-      the task that adds the second format rather than being bolted on during a triage.
-      **A PDF served inline from this app's own origin is a scriptable viewer.** `/sources/[id]/file`
-      answers `content-disposition: inline` because M2-08 draws images, and the CSP entry for that
-      route in `next.config.ts` (`default-src 'none'; sandbox`) was put there with this in mind and
-      is not measured against a PDF. Decide `inline` versus `attachment` here, and measure the
-      sandbox rather than trusting the sentence.
-      **The size ceiling is an image ceiling.** `MAX_IMAGE_BYTES` is 3.5 MB, derived from the vision
-      call's per-image base64 limit; a PDF goes to the model as a document, where the bound is the
-      32 MB request rather than 5 MB base64 per image, and the bucket stops at 10 MiB. So a second
-      constant is likely, and `checkUpload` currently refuses everything that is not an image.
+- [x] **M2-09** Drop a PDF as a Source.
+      The picker offers all five content types now — `ACCEPTED_MIME_TYPES` replaced
+      `IMAGE_MIME_TYPES`, which was the filter this entry said would change — `checkUpload` has a
+      second ceiling, and `sourceAsPrompt` sends a PDF as the same file part it sends an image as.
+      **The three questions handed here, answered.**
+      **The bytes are checked against the declaration, in `createFileSource`.** `sniffMimeType`
+      reads the first bytes and `checkBytes` compares them, so a HEIC renamed `.png` is refused
+      before anything is uploaded and gets the sentence naming HEIC rather than a generic one.
+      Measured on the real screen against a production build: a 4 KB file with `ftypheic` at offset 4
+      and a `.png` name attached cleanly, and pressing READ THIS came back with "That's a HEIC photo,
+      which this can't read", no `source` row and no object. **It needed a fourth answer from
+      `createFileSource`**, because `refused` renders as "this tour isn't yours to add to" — a
+      sentence about permission for a file that was simply wrong. `FileSourceCreation` is
+      `SourceCreation` plus `unreadable`, carrying the same `UploadProblem` the box would have shown.
+      **`inline`, and the sandbox was measured and does not do what the comment said.** In Chrome
+      149, serving one 20 KB PDF and one HTML page from the same local server under the identical
+      `frame-ancestors 'none'; default-src 'none'; sandbox`: the HTML document reads `origin` as
+      `"null"` and its inline `<script>` does not run, and the PDF reads the real origin with
+      `document.contentType` of `application/pdf` and Chrome's viewer instantiated. **CSP `sandbox`
+      is not applied to a PDF at all**, so M2-08's "the one that will still hold when M2-09 serves a
+      PDF" was born false — written a milestone before anything could run it. `inline` stays anyway,
+      and the argument is that `attachment` moves the file rather than making it safer: the bytes
+      land on a disk and open in Preview or Acrobat, which read more of a PDF than Chrome's viewer
+      does, under no policy of ours. What actually holds is PDFium's script engine not being the web
+      platform's, plus `nosniff` and a closed content-type list. In AGENTS.md with the measurement,
+      **including that a screenshot cannot settle it** — the tooling's capture of a PDF tab is blank
+      grey with or without a CSP, because it does not capture plugin content, and the DOM is what
+      answers.
+      **`MAX_PDF_BYTES` is 8 MB and is a second constant for a second reason.** An image is bounded
+      per image in base64 (5 MB on the strictest provider); a PDF is bounded by the whole request, at
+      32 MB on the Claude API, **20 MB on Bedrock and 30 MB on Google Cloud** — so 20 MB is what has
+      to hold, and 8 MB of file is 10.7 MB encoded with room for the context. `bodySizeLimit` is
+      derived from this one now rather than from `MAX_IMAGE_BYTES`, **which is a behaviour change
+      worth naming**: an oversized image used to meet the framework and now reaches `readSource` and
+      gets a sentence about itself, which is the better failure and is why the re-check there is not
+      decoration.
+      **What is not bounded is pages, and that is the one place the door-not-the-provider rule is
+      knowingly broken.** Claude reads at most 600 pages a request, or 100 under a 1M context, and
+      the documentation warns a dense document fills the context before either — every page is read
+      as text _and_ as an image, at 1,500–3,000 text tokens plus the image cost. Counting them means
+      parsing the PDF, and this app carries no parser; a page-count guard is M2-18. So a
+      long document is refused by the provider after the upload, which is exactly the shape the HEIC
+      and byte-ceiling decisions exist to avoid, and it is a gap rather than a decision that it does
+      not matter. Also unenforced: a password-protected PDF, which the documentation refuses and
+      nothing here detects.
+      _Measured end to end, one run each, on the same advance as text and as a one-page PDF._ Text:
+      4 items, 8,567 input tokens, 5.8s. PDF: 6 items, 10,160 input tokens, 8.8s — the same core
+      proposals plus a load-out time and the accommodation booking, so a page costs roughly 1,600
+      input tokens over its own text and three seconds. One run each and the model is not
+      deterministic (M2-04), so that is a cost measurement and **not** a claim that a PDF extracts
+      better. The 60-second deadline in `readSource` did not move: 8.8s for one page is well inside
+      it, and a twenty-page advance is the shape that would test it and was not measured.
+      _Measured on the real screens_, production build, signed in as the seeded Tour admin.
+      `/chat` says CHOOSE AN IMAGE OR PDF, takes `advance.pdf`, shows the chip at 20 KB with the
+      textarea read-only, and redirects to a Changeset of 6. The review pane draws the PDF branch —
+      "This source is a PDF… Open it in a tab to read it beside these changes" — and the route serves
+      it back with `content-type: application/pdf`, `content-disposition: inline` carrying the
+      filename, `cache-control: private, no-store` and all 20,427 bytes unchanged. `/sources` lists
+      it as `PDF · Rae Okafor`, added.
+      **A PDF is not drawn in the review pane, which M2-09 decided rather than deferred.** An
+      `<object>` needs `frame-ancestors` relaxed from `'none'` — a defence M1c-07 put there for
+      clickjacking and nothing to do with Sources — and the measurement above says the `sandbox` that
+      would sit under such a frame does not apply to a PDF, so the viewer would run with this app's
+      origin around it. What a reader loses is the side by side; twenty pages do not fit in a
+      448-pixel rail anyway. The argument is on the branch.
+      **Three small things found while driving it.** The review pane said "pasted" over a filename
+      and now says "added", which is `PastedAt`'s own prop being passed at last; `/chat`'s still-to-
+      decide list did the same and now carries `source.kind` for that one word. And a PDF takes
+      `MailIcon` — the artboard's Source mark — because `src/app/icons.tsx` is traced from the
+      artboards and none draws a document, which is the call `/sources` already made.
+      **The widening grep earned its place.** Widening what a Source may be falsified two sentences
+      outside the diff: `paste.ts` said the file half of the browser check "is not a courtesy"
+      because `bodySizeLimit` came from `MAX_IMAGE_BYTES`, and `rls.sql` explained the bucket's size
+      limit against that one constant when there are two. Both corrected in place.
+      _Review triage (PR #62)._ Six findings, five fixed, one accepted and recorded. None rejected,
+      and no correctness defect in the shipped behaviour — the PDF path, the byte sniff, the two
+      ceilings and the CSP change all do what the diff says.
+      **Three stale sentences, two of them in files the widening grep cannot reach.** The
+      `MAX_IMAGE_BYTES` docblock still ended "`bodySizeLimit` is set from this number, so the
+      framework's own ceiling and this one cannot drift apart" — false as of this task, in the
+      constant's own docblock, which is the one place a grep filtered on changed files can never
+      help. `source.ts` still said the browser refuses against `MAX_IMAGE_BYTES` where it now
+      refuses against `maxBytesForKind`. And `probe-storage.mts` cross-referenced "the loop in
+      section 1" where section 1 has two loops and the second asserts the opposite.
+      **`checkBytes` could not answer `empty`**, though its docstring said it answered
+      `checkUpload`'s questions in `checkUpload`'s words. Reproduced against the checked-in module:
+      zero bytes sniff as nothing, fall to the disagreement branch, and come back "That file's name
+      says one thing and its contents say another" — false about an empty file and useless advice
+      for one. Unreachable from `/chat`, reachable from every other caller of `createFileSource`,
+      which is what that function is for. A guard, and an assertion in the probe.
+      **The claim that an oversized image now gets a sentence about itself was true only in a range,
+      and unmeasured.** Both measured on a production build by attaching a file without dispatching
+      `change`, so the browser's own check never runs: **5 MB** reaches `readSource` and comes back
+      "That image is 5.0 MB, and the most one can be is 3.5 MB…"; **9 MB** never reaches it and
+      `/chat`'s error boundary renders instead, which is honest and says nothing about the size. The
+      four places that carried the claim now carry the range, and `next.config.ts` carries the
+      measurement.
+      **Accepted: raising `bodySizeLimit` doubled what a signed-out caller can make this process
+      buffer.** It is global rather than per action, and Next parses the body before any of our code
+      — so moving `requireSignedInPerson` earlier does not help, which is the tempting wrong fix.
+      Named on the config entry and recorded as **M2-19**, because the honest scope is that this app
+      rate-limits nothing anywhere rather than that this one number is wrong.
+      **No migration, so nothing was pushed to production.** The bucket has taken `application/pdf`
+      since M2-02 and its limits are unchanged; `supabase db diff` is empty and the generated types
+      are current. `rls.sql` 152 read + 173 write, `constraints.sql` 103, `probe:storage` 46 (18
+      new), `probe:dates` 47, `probe:repair` 14, build clean, `npm audit` 0. **M2-08's entry records
+      171 writes and the file gives 173 unchanged** — re-run on a clean checkout of its own merge
+      commit to be sure, so that number was mis-transcribed rather than moved by anything here.
 - [x] **M2-10** Extraction eval set — eight real emails with expected output, so changes to the
       prompt are measurable rather than vibes. `npm run probe:eval`.
       **Eight cases, three runs each, and the repetition is the point rather than thoroughness.**
@@ -4276,6 +4361,44 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
       **The instrument is ready**, which is most of why these are cheap now: invariant assertions,
       the exact-bound footer, and a running-order case to hang a `visibility` assertion off.
 
+- [ ] **M2-19** Nothing in this app rate-limits anything, at any layer, and M2-09 widened one
+      number inside that gap. `experimental.serverActions.bodySizeLimit` went from roughly 4 MB to
+      8.5 MB so a scanned PDF advance can be sent, and the limit is **global rather than per action**
+      — every Server Function in the app inherits it. Combined with the fact that every Server
+      Function here is invocable **signed out** through any public route (`src/lib/auth/person.ts`
+      has the measurement), an anonymous caller can now make this process buffer 8.5 MB per request
+      instead of 4. Raised by PR #62's review.
+      **The tempting fix does not work and is worth writing down before somebody tries it.** Moving
+      `requireSignedInPerson` earlier in `readSource` changes nothing: Next parses the multipart body
+      before any of the function's own code runs, so the buffering has already happened by the time
+      any line of ours could refuse. There is no per-action body limit to reach for either.
+      **So the real question is not this number**, which is why it was accepted rather than
+      mitigated: shrinking it back refuses the documents M2-09 exists to accept, and leaves an app
+      with no rate limiting on any of its writes — the extraction path, which costs money per call,
+      included. Vercel's WAF is the layer this belongs in rather than the app, and M2-07's entry
+      already records that the production extraction path is uncapped for the same reason. Whoever
+      takes this should decide the whole shape rather than one constant.
+- [ ] **M2-18** A PDF past the model's page limit is refused by the provider, not at the door.
+      M2-09 shipped the byte ceilings and left this one, and it is the only place in the ingestion
+      path where the refusal happens after the upload and after a call has been paid for in latency.
+      Claude reads at most **600 pages a request, or 100 when the request's context window is under
+      1M tokens**, and the documentation is explicit that a dense document fills the context before
+      either — every page is read as text _and_ as an image, at roughly 1,500–3,000 text tokens plus
+      the image cost. **`EXTRACTION_MODEL` has a 1M context and UNVERIFIED is whether a request
+      through the gateway is served with it**, which is what decides between 600 and 100, so
+      establishing that is the first half of the task.
+      **The reason it was not done is that counting pages honestly means parsing the PDF.** A page
+      tree in a compressed object stream is not greppable, so a regex over the bytes is a number that
+      is right on the documents somebody made in Word and wrong on the ones a production office
+      exports — which is worse than no check, because it would refuse real advances by name. The
+      options are a parser dependency (`pdf-lib` reads a page count without rendering), a byte
+      heuristic stated as one, or leaving it and making the provider's refusal legible instead —
+      which `readSource` currently renders as `not-read`, "it's saved, but reading it didn't finish".
+      **Two smaller things belong with it.** A **password-protected PDF** is refused by the
+      documentation and detected by nothing here; its header is ordinary, so `sniffMimeType` accepts
+      it and the provider is again what says no. And a PDF whose page count is fine but whose
+      extraction runs past `EXTRACTION_TIMEOUT_MS` — 60 seconds, unchanged since M2-08 — is the
+      shape M2-09 measured one page of (8.8s) and no more.
 - [x] **M2-20** The Changeset screen grew to its Source's height and had no way off it. Two defects
       on one screen, both reported from real use on production within an hour of the first tour data
       going in — which is the return on dogfooding rather than a coincidence.

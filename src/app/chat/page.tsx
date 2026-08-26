@@ -164,7 +164,16 @@ export default async function ChatPage() {
                         {changeset.items === 1 ? "change" : "changes"} undecided
                       </span>
                     </span>
-                    <PastedAt at={changeset.createdAt} />
+                    {/*
+                      "added" for a file, as `/sources` and the review screen both say it — the word
+                      is about how the Source arrived and a photograph of a running order was not
+                      pasted (M2-09). The instant is the Changeset's rather than the Source's, which
+                      is within a second of it and is what this list is ordered by.
+                    */}
+                    <PastedAt
+                      at={changeset.createdAt}
+                      verb={changeset.kind === "text" ? "pasted" : "added"}
+                    />
                     <span className="text-blue shrink-0">
                       <ArrowRightIcon size={16} />
                     </span>

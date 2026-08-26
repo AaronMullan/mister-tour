@@ -5,21 +5,28 @@ import { useActionState, useEffect, useRef, useState } from "react";
 import { PanelButton } from "@/components/panel-button";
 import { cn } from "@/lib/cn";
 import { MAX_SOURCE_CHARACTERS } from "@/lib/tour/paste";
-import { IMAGE_MIME_TYPES, checkUpload, fileSizeLabel } from "@/lib/tour/upload";
+import { ACCEPTED_MIME_TYPES, checkUpload, fileSizeLabel } from "@/lib/tour/upload";
 
 import { UploadIcon, WarningIcon } from "../icons";
 import { readSource } from "./actions";
 import { IDLE, ONE_AT_A_TIME, uploadMessage } from "./source-state";
 
 /**
- * The box (M2-07, and the image half M2-08) — `design/Changeset.dc.html` draws it as the footer of
- * the Source pane, "Paste an email, or drop an image…".
+ * The box (M2-07, the image half M2-08, the PDF half M2-09) — `design/Changeset.dc.html` draws it as
+ * the footer of the Source pane, "Paste an email, or drop an image…".
  *
- * **It says both halves now, and it did not until this task.** M2-07 shipped the sentence with the
+ * **It says both halves now, and it did not until M2-08.** M2-07 shipped the sentence with the
  * image taken out of it, because dropping a file needs a private bucket to put it in and a vision
- * call to read it; M2-02 built the first and this is the second. An affordance that does nothing is
- * worse than an absent one, which is why the placeholder was the artboard's sentence minus a clause
- * for a milestone — and why it is the whole sentence now.
+ * call to read it; M2-02 built the first and M2-08 was the second. An affordance that does nothing
+ * is worse than an absent one, which is why the box said only "Paste an email…" for a milestone.
+ *
+ * **The artboard's one line is two controls here, so the drawing's second clause lives on the
+ * button.** "Paste an email…" is the placeholder and "Choose an image or PDF" is the label of the
+ * file control — between them they are the sentence, and the button is where the formats can be
+ * named at all. **It names one the drawing does not**: M2-09 takes a PDF, and a control that says
+ * "image" over an `accept` holding five types is the affordance-that-does-nothing failure with the
+ * halves swapped — the reader with an advance in their downloads folder never tries. The deviation
+ * is the word, and it is written here rather than absorbed.
  *
  * **It is one line in the artboard and a textarea plus a control here**, which is the deviation
  * worth naming. The drawing is the footer of a screen that already has a Source in it, where the box
@@ -35,7 +42,7 @@ import { IDLE, ONE_AT_A_TIME, uploadMessage } from "./source-state";
  *
  * **One Source at a time, said rather than silently resolved.** `source_content_matches_kind` makes
  * a Source exactly one of a paste and a file, so a form carrying both is a question this screen
- * cannot answer. Attaching an image makes the textarea read-only and says why, rather than clearing
+ * cannot answer. Attaching a file makes the textarea read-only and says why, rather than clearing
  * what somebody wrote; `readSource` refuses the pair as well, for a POST that did not come through
  * here.
  *
@@ -55,11 +62,18 @@ import { IDLE, ONE_AT_A_TIME, uploadMessage } from "./source-state";
  *
  * **A file cannot be handed back the same way**, which is why the checks on one happen here rather
  * than only on the server. A `File` does not survive a Server Function's return value — the state
- * that comes back is serialized, and a refused image therefore has to be chosen again — and past
- * `MAX_IMAGE_BYTES` the POST would not even reach `readSource`, because
- * `experimental.serverActions.bodySizeLimit` is set from that number and the framework refuses the
- * body. `checkUpload` runs at the moment of choosing, so the reader is told about the file while
- * they are still looking at where it came from.
+ * that comes back is serialized, so a refused file has to be chosen again. `checkUpload` runs at the
+ * moment of choosing, so the reader is told about it while they are still looking at where it came
+ * from, rather than after a round trip that ends in the same answer.
+ *
+ * **The stronger version of that reason was true of an image and is now true only in a range**
+ * (M2-09). `experimental.serverActions.bodySizeLimit` used to be derived from `MAX_IMAGE_BYTES`, so
+ * any photograph past the ceiling met the framework first. It is derived from `MAX_PDF_BYTES` now,
+ * so between 3.5 and 8.5 MB an oversized image reaches the Server Function and gets a sentence about
+ * itself — and past 8.5 MB, image or PDF, it still meets the framework and this screen's error
+ * boundary, which says the submission did not arrive and cannot say why. Both measured; the
+ * numbers and the two answers are written out on that config entry. This check is what keeps
+ * anybody from finding out either way.
  *
  * A client component for three things and no more: the character count, saying what is happening
  * during the seconds the model takes, and the file the reader picked. The `<form action>` is a
@@ -81,8 +95,12 @@ const COUNT_FROM = Math.floor(MAX_SOURCE_CHARACTERS * 0.8);
 /**
  * What the picker offers, built from the same object the bucket's list and the server check are
  * built from (`src/lib/tour/upload.ts`) — never typed out here, which would be a fourth copy.
+ *
+ * All five since M2-09, where this was the image kinds only. It is an `accept` and not a rule: a
+ * picker's filter is a convenience on some platforms and a suggestion on others, which is why
+ * `checkUpload` runs on what was actually chosen.
  */
-const ACCEPT = IMAGE_MIME_TYPES.join(",");
+const ACCEPT = ACCEPTED_MIME_TYPES.join(",");
 
 export function SourceBox({ tourId }: { tourId: string }) {
   const [state, formAction, pending] = useActionState(readSource, IDLE);
@@ -127,7 +145,7 @@ export function SourceBox({ tourId }: { tourId: string }) {
      * attached, and when the action answers `input.files.length` is **0** — React resets an
      * uncontrolled form field after a `<form action>` submission completes, and a file input is
      * uncontrollable by construction. Without this the chip goes on naming a file that is no longer
-     * in the form, and pressing again would quietly read the textarea instead of the image the
+     * in the form, and pressing again would quietly read the textarea instead of the file the
      * screen says is attached.
      *
      * That measurement is also what settles the paragraph above about the textarea: React does
@@ -229,7 +247,7 @@ export function SourceBox({ tourId }: { tourId: string }) {
       /*
        * `preventDefault` on the dragover as well as the drop, and both are load-bearing: without
        * the first the browser refuses the drop, and without the second it navigates away from this
-       * screen to display the image on its own — losing whatever is in the box.
+       * screen to display the file on its own — losing whatever is in the box.
        */
       onDragOver={(event) => {
         event.preventDefault();
@@ -278,12 +296,12 @@ export function SourceBox({ tourId }: { tourId: string }) {
            * review. `readOnly` rather than `disabled` because the text stays selectable, which is
            * the one thing somebody might reasonably want to do with it while waiting.
            *
-           * Read-only with an image attached for a different reason: a Source is one thing, and a
+           * Read-only with a file attached for a different reason: a Source is one thing, and a
            * box that takes typing it will refuse is worse than one that says why it will not.
            */
           readOnly={pending || attached}
           placeholder={
-            attached ? "One at a time — remove the image to paste instead." : "Paste an email…"
+            attached ? "One at a time — remove the file to paste instead." : "Paste an email…"
           }
           className={cn(
             "bg-panel border-rule focus:border-blue text-ink-soft text-15 placeholder:text-faint",
@@ -311,7 +329,7 @@ export function SourceBox({ tourId }: { tourId: string }) {
          * name at all, which is a control announced as nothing. Raised by review. It is still
          * reachable on purpose: replacing the attached file is the reasonable thing to want.
          */
-        aria-label="Choose an image"
+        aria-label="Choose an image or PDF"
         className="sr-only"
         onChange={(event) => take(event.target.files?.[0] ?? null)}
       />
@@ -327,7 +345,7 @@ export function SourceBox({ tourId }: { tourId: string }) {
           )}
         >
           <UploadIcon size={16} />
-          {dragging ? "Drop it here" : "Choose an image"}
+          {dragging ? "Drop it here" : "Choose an image or PDF"}
         </label>
       )}
 

@@ -35,9 +35,12 @@ import type { Database } from "@/lib/supabase/database.types";
 import { createFileSource, deleteSource } from "@/lib/tour/source";
 import {
   MAX_IMAGE_BYTES,
+  MAX_PDF_BYTES,
   SOURCE_BUCKET,
   SOURCE_MIME_TYPES,
+  checkBytes,
   checkUpload,
+  sniffMimeType,
   sourceObjectPath,
 } from "@/lib/tour/upload";
 
@@ -54,6 +57,33 @@ const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
   "base64",
 );
+
+/**
+ * A PDF as far as everything in this file is concerned, which is a narrower claim than "a valid PDF"
+ * (M2-09).
+ *
+ * Nothing here parses a document: the bucket validates a declared content type, `checkBytes` reads
+ * the first five bytes, and `createFileSource` writes a row. The one thing that would parse it is
+ * the model, and reaching that is `npm run probe:extract`'s job against a real file. So this is a
+ * header and a plausible body rather than a base64 blob of something Preview drew — and it is said
+ * out loud, because a constant called `PDF` invites the stronger reading.
+ */
+const PDF = Buffer.from(
+  "%PDF-1.7\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n",
+  "latin1",
+);
+
+/**
+ * The first bytes of a HEIC, which is the file the whole byte check exists for.
+ *
+ * `ftypheic` at offset 4, inside an ISO base media box header — the shape an iPhone writes and the
+ * one `sniffMimeType` looks for. Twelve bytes is all any of this reads.
+ */
+const HEIC = Buffer.concat([
+  Buffer.from([0x00, 0x00, 0x00, 0x18]),
+  Buffer.from("ftypheic", "latin1"),
+  Buffer.from("mif1heic", "latin1"),
+]);
 
 let failed = 0;
 
@@ -123,6 +153,11 @@ for (const mimeType of ["image/heic", "text/plain", "video/mp4"]) {
 }
 
 // 3 — an unsupported type never reaches the bucket at all, and writes no row on the way.
+//
+// **The answer changed shape in M2-09 and the change is the point.** This used to be `refused`,
+// which `/chat` renders as "this tour isn't yours to add to" — a sentence about permission for a
+// file that was simply the wrong format. `unreadable` carries the `UploadProblem` instead, so the
+// Server Function says the same thing the box would have said about the same file.
 {
   const before = await supabase.from("source").select("id", { count: "exact", head: true });
   const created = await createFileSource(supabase, {
@@ -134,7 +169,83 @@ for (const mimeType of ["image/heic", "text/plain", "video/mp4"]) {
   });
   const after = await supabase.from("source").select("id", { count: "exact", head: true });
 
-  assert(created.status === "refused", "createFileSource refuses HEIC", created.status);
+  assert(
+    created.status === "unreadable" && created.problem === "heic",
+    "createFileSource names a declared HEIC",
+    created.status === "unreadable" ? created.problem : created.status,
+  );
+  assert(
+    before.count === after.count,
+    "and writes no source row",
+    `${before.count} -> ${after.count}`,
+  );
+}
+
+/*
+ * 3a — the bytes have to be what the file said they were, which is what M2-08's review handed to
+ * M2-09 and is the one direction nothing else in this repo can assert.
+ *
+ * **The bucket is the reason this is needed rather than a belt on top of it.** Storage validates the
+ * *declared* content type and does not sniff — section 1's **first** loop, the one over
+ * `SOURCE_MIME_TYPES`, proves it: four of its five uploads are a PNG declared as something it is
+ * not, and all five are accepted. (Its second loop asserts the opposite for types the bucket does
+ * not hold, so naming "section 1" without saying which was a cross-reference to a contradiction —
+ * raised by review.) So the declaration is agreed on by the picker, this function, the storage API
+ * and `source.mime_type`, and the first thing that reads the bytes is the provider, after the
+ * upload.
+ */
+{
+  assert(sniffMimeType(PNG) === "image/png", "a PNG sniffs as a PNG", String(sniffMimeType(PNG)));
+  assert(sniffMimeType(PDF) === "application/pdf", "a PDF as a PDF", String(sniffMimeType(PDF)));
+  assert(sniffMimeType(HEIC) === "image/heic", "a HEIC as a HEIC", String(sniffMimeType(HEIC)));
+  assert(
+    sniffMimeType(Buffer.from("just some text")) === null,
+    "and anything else as nothing",
+    String(sniffMimeType(Buffer.from("just some text"))),
+  );
+
+  const renamed = checkBytes("image/png", HEIC);
+  assert(
+    "problem" in renamed && renamed.problem === "heic",
+    "a HEIC renamed .png is named as a HEIC",
+    "problem" in renamed ? renamed.problem : "ACCEPTED",
+  );
+
+  /*
+   * An empty file is `empty` and not a disagreement, which is the correction a review earned: zero
+   * bytes sniff as nothing, so it fell through to `not-what-it-says` and was told to re-export a
+   * file that has nothing in it. Unreachable from `/chat`, where `checkUpload` answers first, and
+   * reachable from every other caller of `createFileSource`.
+   */
+  const nothing = checkBytes("image/png", new Uint8Array(0));
+  assert(
+    "problem" in nothing && nothing.problem === "empty",
+    "an empty file is empty rather than a disagreement",
+    "problem" in nothing ? nothing.problem : "ACCEPTED",
+  );
+
+  const notPdf = checkBytes("application/pdf", PNG);
+  assert(
+    "problem" in notPdf && notPdf.problem === "not-what-it-says",
+    "a PNG declared as a PDF is refused",
+    "problem" in notPdf ? notPdf.problem : "ACCEPTED",
+  );
+
+  const before = await supabase.from("source").select("id", { count: "exact", head: true });
+  const created = await createFileSource(supabase, {
+    tourId,
+    file: new Blob([HEIC]),
+    mimeType: "image/png",
+    label: LABEL,
+    createdBy: me.data.id,
+  });
+  const after = await supabase.from("source").select("id", { count: "exact", head: true });
+
+  assert(
+    created.status === "unreadable" && created.problem === "heic",
+    "createFileSource refuses it before the upload",
+    created.status === "unreadable" ? created.problem : created.status,
+  );
   assert(
     before.count === after.count,
     "and writes no source row",
@@ -250,23 +361,108 @@ const path = row.data!.storage_path!;
 
   const big = checkUpload({ type: "image/png", size: MAX_IMAGE_BYTES + 1 });
   assert(
-    "problem" in big && big.problem === "too-large",
-    "checkUpload refuses one byte past the ceiling",
+    "problem" in big && big.problem === "image-too-large",
+    "checkUpload refuses one byte past the image ceiling",
     "problem" in big ? big.problem : "ACCEPTED",
   );
 
   const atCeiling = checkUpload({ type: "image/png", size: MAX_IMAGE_BYTES });
-  assert(!("problem" in atCeiling), "and takes a file exactly at it", JSON.stringify(atCeiling));
+  assert(!("problem" in atCeiling), "and takes an image exactly at it", JSON.stringify(atCeiling));
 
-  // And the bucket takes that same size, so the app's ceiling is the one that bites rather than a
-  // number sitting uselessly above the bucket's own.
-  const ceilingPath = sourceObjectPath(tourId);
-  const { error } = await supabase.storage
-    .from(SOURCE_BUCKET)
-    .upload(ceilingPath, Buffer.alloc(MAX_IMAGE_BYTES), { contentType: "image/png" });
+  /*
+   * **The two ceilings are different numbers and this is what says so** (M2-09). An image is bounded
+   * per image in base64 at the strictest provider the gateway routes to; a PDF is bounded by the
+   * whole request at the same provider, which is a larger number. A single ceiling would have to be
+   * the smaller one, and would refuse an ordinary scanned advance for a reason that is about
+   * photographs.
+   */
+  const bigPdf = checkUpload({ type: "application/pdf", size: MAX_PDF_BYTES + 1 });
+  assert(
+    "problem" in bigPdf && bigPdf.problem === "pdf-too-large",
+    "checkUpload refuses one byte past the PDF ceiling",
+    "problem" in bigPdf ? bigPdf.problem : "ACCEPTED",
+  );
 
-  assert(!error, "the bucket accepts a file at the app's ceiling", error?.message ?? "uploaded");
-  if (!error) await supabase.storage.from(SOURCE_BUCKET).remove([ceilingPath]);
+  const pdfAtCeiling = checkUpload({ type: "application/pdf", size: MAX_PDF_BYTES });
+  assert(
+    !("problem" in pdfAtCeiling),
+    "and takes a PDF exactly at it",
+    JSON.stringify(pdfAtCeiling),
+  );
+
+  const pdfAtImageCeiling = checkUpload({ type: "application/pdf", size: MAX_IMAGE_BYTES + 1 });
+  assert(
+    !("problem" in pdfAtImageCeiling),
+    "a PDF past the image ceiling is not past its own",
+    JSON.stringify(pdfAtImageCeiling),
+  );
+
+  // And the bucket takes both of those sizes, so the app's ceilings are what bite rather than
+  // numbers sitting uselessly above the bucket's own.
+  for (const [what, size, mimeType] of [
+    ["an image", MAX_IMAGE_BYTES, "image/png"],
+    ["a PDF", MAX_PDF_BYTES, "application/pdf"],
+  ] as const) {
+    const ceilingPath = sourceObjectPath(tourId);
+    const { error } = await supabase.storage
+      .from(SOURCE_BUCKET)
+      .upload(ceilingPath, Buffer.alloc(size), { contentType: mimeType });
+
+    assert(
+      !error,
+      `the bucket accepts ${what} at the app's ceiling`,
+      error?.message ?? `uploaded ${size} bytes`,
+    );
+    if (!error) await supabase.storage.from(SOURCE_BUCKET).remove([ceilingPath]);
+  }
+}
+
+/*
+ * 10 — a PDF all the way through `createFileSource`, which is the whole of M2-09's storage half.
+ *
+ * The row it writes is a `pdf` rather than an `image`, and that is the database's own doing:
+ * `source_content_matches_kind` requires an object and no content for both kinds, and `kind` comes
+ * off `sourceKindForMimeType`. Asserted rather than assumed, because the two kinds have been one
+ * code path since M2-08 and a wrong `kind` would show up first as a review screen drawing an
+ * `<img>` at a PDF.
+ */
+{
+  const created = await createFileSource(supabase, {
+    tourId,
+    file: new Blob([PDF]),
+    mimeType: "application/pdf",
+    label: `${LABEL}.pdf`,
+    createdBy: me.data.id,
+  });
+
+  assert(created.status === "created", "createFileSource writes a PDF Source", created.status);
+
+  if (created.status === "created") {
+    const pdfRow = await supabase
+      .from("source")
+      .select("id, kind, mime_type, content, storage_path")
+      .eq("id", created.sourceId)
+      .single();
+
+    assert(pdfRow.data?.kind === "pdf", "the row is a PDF Source", String(pdfRow.data?.kind));
+    assert(
+      pdfRow.data?.mime_type === "application/pdf",
+      "and keeps its content type",
+      String(pdfRow.data?.mime_type),
+    );
+    assert(
+      pdfRow.data?.content === null,
+      "and holds no content",
+      JSON.stringify(pdfRow.data?.content),
+    );
+
+    const back = await supabase.storage.from(SOURCE_BUCKET).download(pdfRow.data!.storage_path!);
+    const bytes = back.data ? Buffer.from(await back.data.arrayBuffer()) : Buffer.alloc(0);
+    assert(bytes.equals(PDF), "and the bytes come back unchanged", `${bytes.length} bytes`);
+
+    const deleted = await deleteSource(supabase, created.sourceId);
+    assert(deleted.status === "deleted", "and it deletes like any other Source", deleted.status);
+  }
 }
 
 console.log(`\n${failed} failed`);

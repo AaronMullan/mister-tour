@@ -1,5 +1,5 @@
 import type { UploadProblem } from "@/lib/tour/upload";
-import { MAX_IMAGE_BYTES, fileSizeLabel } from "@/lib/tour/upload";
+import { MAX_IMAGE_BYTES, MAX_PDF_BYTES, fileSizeLabel } from "@/lib/tour/upload";
 
 /**
  * What dropping a Source in answers, and the resting value of one (M2-07, widened by M2-08).
@@ -16,7 +16,7 @@ import { MAX_IMAGE_BYTES, fileSizeLabel } from "@/lib/tour/upload";
  *
  * **`text` rides back and the file does not, which is a real asymmetry rather than an oversight.** A
  * `File` cannot go back through a Server Function's return value, and a file input cannot be set
- * from script either — so a failed image has to be chosen again, and the messages that follow one
+ * from script either — so a refused file has to be chosen again, and the messages that follow one
  * say so where it matters. The paste is the case that must never be lost: the email it came from is
  * in another app on a phone in a dark room, where the photograph is still in the camera roll.
  */
@@ -54,7 +54,7 @@ export const IDLE: SourceState = { status: "idle" };
  * empty file carries no Source, so there was never a second thing to read.
  */
 export const ONE_AT_A_TIME =
-  "One at a time: this reads either the text or the image, and it can't tell which you meant. " +
+  "One at a time: this reads either the text or the file, and it can't tell which you meant. " +
   "Remove one and press again.";
 
 /**
@@ -62,10 +62,16 @@ export const ONE_AT_A_TIME =
  *
  * **The browser's copy of this check is not a courtesy, which is the difference from
  * `checkPaste`.** `experimental.serverActions.bodySizeLimit` in `next.config.ts` is set just above
- * `MAX_IMAGE_BYTES`, so a form that posted a file past the ceiling would be refused by the
- * framework before `readSource` ran at all — and that failure arrives at the error boundary as
- * "something went wrong", not as a sentence about the photograph. So the box refuses it where the
- * reader is, and `readSource` refuses it again for anything that did not come through the box.
+ * `MAX_PDF_BYTES`, the larger of the two ceilings, so a form that posted a file past *it* is refused
+ * by the framework before `readSource` runs at all — and that failure arrives at this screen's error
+ * boundary, which says the submission did not arrive and cannot say why. Measured on a production
+ * build at 9 MB; the config entry has both sides of it. So the box refuses it where the reader is,
+ * and `readSource` refuses it again for anything that did not come through the box.
+ *
+ * **One of these six is not answerable in the browser** (M2-09). `not-what-it-says` compares the
+ * declared type against the first bytes, which `createFileSource` does with the buffer it is already
+ * holding — so that one costs a round trip and arrives as the action's notice rather than beside the
+ * control. Everything above it is refused at the moment of choosing.
  *
  * **`empty` is the one of these the Server Function cannot answer**, which follows from the same
  * measurement: a zero-byte file is no file to `readSource`, so it never reaches `checkUpload` there.
@@ -93,13 +99,36 @@ export function uploadMessage(problem: UploadProblem, size: number): string {
       );
     case "empty":
       return "That file is empty — nothing came across. Choose it again.";
-    case "too-large":
+    case "image-too-large":
       return (
         `That image is ${fileSizeLabel(size)}, and the most one can be is ` +
         `${fileSizeLabel(MAX_IMAGE_BYTES)}. A screenshot, or a photo taken at a smaller size, reads ` +
         "just as well — anything wider than about 2,600 pixels is scaled down before it's read."
       );
+    /*
+     * A different ceiling and a different piece of advice, which is why it is a second case rather
+     * than one sentence with the number substituted (M2-09). Nothing about scaling an image down
+     * applies to a document, and the thing to do with an advance too big to send is send the part
+     * of it that changed — which is the same advice the paste ceiling gives.
+     */
+    case "pdf-too-large":
+      return (
+        `That PDF is ${fileSizeLabel(size)}, and the most one can be is ` +
+        `${fileSizeLabel(MAX_PDF_BYTES)}. Send the pages that changed rather than the whole book.`
+      );
     case "unsupported-type":
-      return "That isn't an image this can read. JPEG, PNG, GIF and WebP work.";
+      return "That isn't a file this can read. JPEG, PNG, GIF, WebP and PDF work.";
+    /*
+     * **The only message about the bytes rather than the declaration** (M2-09). It happens when a
+     * file's name says one thing and its first bytes say another — most often a photograph renamed
+     * by hand — and the reader cannot see any of that, so the sentence has to say what was compared.
+     * A HEIC that arrives this way never reaches here: `checkBytes` recognises it and answers with
+     * the HEIC sentence above, which is the one that helps.
+     */
+    case "not-what-it-says":
+      return (
+        "That file's name says one thing and its contents say another, so this can't tell what it " +
+        "is. Re-save or re-export it, and send that."
+      );
   }
 }

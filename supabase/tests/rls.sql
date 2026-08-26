@@ -1451,15 +1451,17 @@ begin
    * (it needs a claimed account). This is that half, and it does run on every pull request.
    *
    * It matters because the list is not merely what a bucket happens to hold. JPEG, PNG, GIF and
-   * WebP are the four formats the extraction model can read, so a fifth added in a migration is a
-   * Source that uploads, stores, and can never be extracted — the failure arriving as a failed
-   * model call rather than as a refusal at the door. Changing this list is changing what the app
-   * can read, so it fails here first.
+   * WebP are the four formats the extraction model can read as images and `application/pdf` is the
+   * one it reads as a document (M2-09), so a sixth added in a migration is a Source that uploads,
+   * stores, and can never be extracted — the failure arriving as a failed model call rather than as
+   * a refusal at the door. Changing this list is changing what the app can read, so it fails here
+   * first.
    *
    * The size limit is the bucket's own ceiling on what a direct POST may push in, and is
-   * deliberately larger than the app's `MAX_IMAGE_BYTES`: that one is the model's limit and lives
-   * in TypeScript, this one is storage's. Asserted so that a migration lowering it below what the
-   * app offers to send cannot land quietly.
+   * deliberately larger than **both** of the app's ceilings — `MAX_IMAGE_BYTES` and `MAX_PDF_BYTES`,
+   * which are two numbers because the model bounds an image per image in base64 and a PDF by the
+   * whole request. Those live in TypeScript and are the model's; this one is storage's. Asserted so
+   * that a migration lowering it below what the app offers to send cannot land quietly.
    */
   insert into _writes
   select 'the Sources bucket''s content types',

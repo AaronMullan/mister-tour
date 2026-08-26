@@ -343,8 +343,8 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
  * **The three kinds are three branches and not a fallback**, which is worth stating because the
  * first version was a ternary on `content` and would have drawn a PDF as an image. A text Source has
  * content and no object, an image has an object and no content — `source_content_matches_kind`
- * guarantees exactly that — and a PDF is the third case, which has an object this screen cannot draw
- * and offers in a tab instead until M2-09.
+ * guarantees exactly that — and a PDF is the third case, which has an object this screen offers in a
+ * tab rather than drawing. The argument for that is on the branch itself (M2-09).
  *
  * **The artboard highlights the phrases each proposal came from and this does not.** That would
  * need character offsets from the extraction call back into the Source, and the model returns
@@ -390,7 +390,13 @@ function SourcePane({ source }: { source: ReviewSource | null }) {
           Source
         </h2>
         <div className="flex-1" />
-        <PastedAt at={source.created_at} />
+        {/*
+          "added" for a file and "pasted" for a paste, which is the same call the inbox makes and the
+          reason `PastedAt` has the prop at all — a photograph of an itinerary was not pasted, and
+          nor was an advance. This screen kept the default through M2-08 and said "pasted" over a
+          filename; M2-09 noticed it while driving a PDF through the same pane.
+        */}
+        <PastedAt at={source.created_at} verb={source.kind === "text" ? "pasted" : "added"} />
       </div>
 
       <div
@@ -405,6 +411,13 @@ function SourcePane({ source }: { source: ReviewSource | null }) {
         className="flex flex-col gap-3.5 px-5 py-4.5 lg:min-h-0 lg:overflow-y-auto"
       >
         <div className="flex items-center gap-2">
+          {/*
+            A PDF takes `MailIcon`, which is the mark `design/Changeset.dc.html` puts against a
+            Source and not a claim that it is an email (M2-09). `src/app/icons.tsx` is traced from
+            the artboards and no artboard draws a document, so the alternative was inventing a glyph
+            for one kind of Source — the same call `src/app/sources/source-row.tsx` made for the
+            inbox. The kind is said in words directly below, in the box that offers the file.
+          */}
           <span className="text-dim">
             {source.kind === "image" ? <ImageIcon size={15} /> : <MailIcon size={15} />}
           </span>
@@ -451,6 +464,21 @@ function SourcePane({ source }: { source: ReviewSource | null }) {
           </a>
         )}
 
+        {/*
+          **A PDF opens in a tab rather than being drawn in this pane, and M2-09 decided that rather
+          than deferring it.** An `<object>` or an `<iframe>` here is the obvious alternative and it
+          costs more than it looks: `next.config.ts` sets `frame-ancestors 'none'` on every path
+          since M1c-07, for a clickjacking reason that has nothing to do with Sources, so embedding
+          one means relaxing that for the route serving somebody else's bytes. And the defence that
+          would sit under such a frame turns out not to exist — measured in Chrome 149, the CSP
+          `sandbox` directive on this route is honoured for an HTML document and **not applied to a
+          PDF at all**, so an embedded viewer would run with the app's own origin around it.
+
+          What a reader loses is the side-by-side: an approver checking a set time against a
+          photograph sees both at once, and against a PDF they see one and then the other. That is
+          the trade, and a tab is where a document is legible anyway — twenty pages do not fit in a
+          448-pixel rail. `target="_blank"` keeps this screen and its undecided queue where they are.
+        */}
         {source.kind === "pdf" && (
           <p className="text-dim border-rule-soft text-14 border px-4.5 py-4 text-pretty">
             This source is a PDF, held in private storage.{" "}
@@ -462,7 +490,7 @@ function SourcePane({ source }: { source: ReviewSource | null }) {
             >
               Open it in a tab
             </a>{" "}
-            — showing it in here is not built yet (M2-09).
+            to read it beside these changes.
           </p>
         )}
 

@@ -8,8 +8,17 @@
  *
  * The client half is a courtesy and nothing more: `readSource` calls `checkPaste` on what actually
  * arrives, because a control that is merely absent from the HTML is not a control that cannot be
- * invoked. `src/lib/tour/upload.ts` is the same split for a dropped file, and there the browser's
- * half is not a courtesy — see the note on `MAX_IMAGE_BYTES`.
+ * invoked. `src/lib/tour/upload.ts` is the same split for a dropped file.
+ *
+ * **That sentence used to say the file half was different, and M2-09 narrowed it to a range.** The
+ * claim was that a file past the ceiling never reaches `readSource`, because
+ * `experimental.serverActions.bodySizeLimit` was derived from `MAX_IMAGE_BYTES` — true while an
+ * image was the only thing that could be dropped. It is derived from the larger `MAX_PDF_BYTES` now,
+ * so an oversized image under *that* arrives and is refused with a sentence about itself, and only
+ * past it does the framework refuse the request outright. Measured both ways at 5 and 9 MB;
+ * `next.config.ts` has the two answers.
+ * The browser's copy of that check is still worth having, for the reason this one is: it answers
+ * where the reader is standing.
  */
 
 /**
