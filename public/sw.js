@@ -77,7 +77,7 @@ const WARM_INTERVAL = 10 * 60 * 1000;
 const DAY_LINK = /\/day\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 /**
- * The routes that are served but never stored (M1d-05, widened by M2-07).
+ * The routes that are served but never stored (M1d-05, widened by M2-07 and again by M2-02).
  *
  * `warm()` has never crawled any of these, and until M1d-05 that was mistaken for them never being
  * cached. It is not the same thing: `fromNetworkFirst` below stores **every** successful navigation
@@ -103,11 +103,21 @@ const DAY_LINK = /\/day\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
  *     N CHANGES are all writes, and a cached copy would also show item statuses and a Source from
  *     whenever it was last online — an approval queue is a thing somebody else may have finished in
  *     the meantime, so a stale one invites a reader to decide items that have already been applied.
+ *   - **The Sources inbox** (M2-02), where the only control is a delete with no undo. Cached, it
+ *     would list Sources somebody has since deleted and offer to delete them again — and every
+ *     signed URL on it has expired, so OPEN THE FILE is a link that has stopped working. Five
+ *     minutes is the whole life of one (`src/lib/tour/source.ts`), which is shorter than any
+ *     plausible gap between caching a page and reading it offline.
  *
  * A copy already in `PAGES` from before this rule is pruned by the crawl below, which keeps only
  * `/`, `/offline` and the Days the Tour view links to.
  */
-const NEVER_STORED = [/^\/day\/[^/]+\/edit\/?$/, /^\/chat\/?$/, /^\/changeset\/[^/]+\/?$/];
+const NEVER_STORED = [
+  /^\/day\/[^/]+\/edit\/?$/,
+  /^\/chat\/?$/,
+  /^\/changeset\/[^/]+\/?$/,
+  /^\/sources\/?$/,
+];
 
 /** True for a path no cached copy of which could tell the truth — see `NEVER_STORED`. */
 function neverStored(pathname) {

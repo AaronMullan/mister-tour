@@ -14,10 +14,12 @@ import { IDLE } from "./paste-state";
  * The box (M2-07) — `design/Changeset.dc.html` draws it as the footer of the Source pane, "Paste an
  * email, or drop an image…".
  *
- * **It says email and not image.** Dropping a file needs the private bucket (M2-02) and a vision
- * call (M2-08, M2-09), none of which exist, and an affordance that does nothing is worse than an
- * absent one — the same call M1c-03 made on two dead tabs and M1c-07 on ADD DAY. The placeholder is
- * the artboard's sentence with the half that is not built taken out.
+ * **It says email and not image.** Dropping a file needs a private bucket to put it in and a vision
+ * call to read it; M2-02 built the first — the bucket, the signed read and `createFileSource` — and
+ * the second is M2-08 and M2-09. So a dropped image would be stored and never read, and an
+ * affordance that does nothing is worse than an absent one — the same call M1c-03 made on two dead
+ * tabs and M1c-07 on ADD DAY. The placeholder is the artboard's sentence with the half that is not
+ * built taken out, and this line is what changes when it is.
  *
  * **It is one line in the artboard and a textarea here**, which is the one deviation worth naming.
  * The drawing is the footer of a screen that already has a Source in it, where the box is a

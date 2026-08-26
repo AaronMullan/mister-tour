@@ -392,6 +392,32 @@ begin
   end;
   insert into _results values ('Image Source held as text', 'refused', outcome);
 
+  -- The row and the object have to agree about which Tour they are on (M2-02). The storage policies
+  -- authorize on the object PATH — `storage.objects` carries no Tour, so its first segment is the
+  -- claim — and this is what stops a row making a claim the object never backed. Nothing would leak
+  -- if it were missing: the policies read the path and not the row, so the read would simply be
+  -- refused. What would exist is a `source` row pointing at a folder it has no business in, which
+  -- looks exactly like evidence and is not.
+  begin
+    insert into public.source (organization_id, tour_id, kind, storage_path, mime_type)
+      values (org_a, (select v from _fx where k = 'tour_a'), 'image',
+              tour_b::text || '/borrowed', 'image/png');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Image Source held under another Tour', 'refused', outcome);
+
+  -- And the shape that is right, so the refusal above is about the path rather than about image
+  -- Sources being unwritable at all.
+  begin
+    insert into public.source (organization_id, tour_id, kind, storage_path, mime_type)
+      values (org_a, (select v from _fx where k = 'tour_a'), 'image',
+              (select v from _fx where k = 'tour_a')::text || '/its-own', 'image/png');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Image Source held under its own Tour', 'accepted', outcome);
+
   -- An item's operation and its target have to agree, or M2-06 has to guess.
   begin
     insert into public.changeset_item
@@ -631,10 +657,18 @@ begin
   insert into _results values ('Share Link with no minter', 'accepted', outcome);
 
   -- Ingestion, the shapes the pipeline actually writes (M2-01).
+  --
+  -- **The path was `org_a || '/advance.pdf'` until M2-02 and is the Tour's now**, which is worth a
+  -- line because it is what this repo means by preferring an assertion to a claim. When this
+  -- assertion was written nothing had chosen a path convention, so it picked one that looked
+  -- plausible and no code disagreed — the bucket did not exist. M2-02 made the first segment name
+  -- the Tour, because that is the only thing `storage.objects` has to authorize on, and
+  -- `source_storage_path_names_its_tour` turned the convention into a CHECK. This line failed on the
+  -- next run.
   begin
     insert into public.source (organization_id, tour_id, kind, label, storage_path, mime_type)
       values (org_a, (select v from _fx where k = 'tour_a'), 'pdf', 'advance.pdf',
-              org_a::text || '/advance.pdf', 'application/pdf');
+              (select v from _fx where k = 'tour_a')::text || '/advance.pdf', 'application/pdf');
     outcome := 'accepted';
   exception when others then outcome := 'refused (' || sqlstate || ')';
   end;

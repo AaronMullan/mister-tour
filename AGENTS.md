@@ -304,8 +304,9 @@ model_call_status`, because the Supabase CLI runs a file in one transaction and 
   statement with `returning id` fails with `new row violates row-level security policy for table
 "person"` — the message for the WITH CHECK that in fact passed, which is why this reads for an hour
   as a broken `is_org_admin`. `public.apply_changeset` generates the `id` before inserting and
-  counts rows with `get diagnostics` instead (M2-06). Anything else that creates a Person — M2-02's
-  screen, a contacts import — needs the same shape.
+  counts rows with `get diagnostics` instead (M2-06). Anything else that creates a Person — the
+  PEOPLE screen nothing has built, a contacts import — needs the same shape. (This named M2-02,
+  which is the private Sources bucket and creates no Person.)
 - **A `security invoker` function cannot reach `private`, where a stored policy expression can.**
   `revoke usage on schema private from public` (M1a-01) is re-checked when a function _body_ runs
   and is not re-checked when a policy Postgres stored earlier runs — which is the whole reason the
@@ -394,6 +395,48 @@ server is already running`, with the holder's PID and directory, **exit 1**. Bar
   every command, against `supabase/config.toml`. Harmless today, not yet changed — the rename wants
   a stack restart to verify and local email is what `npm run invite` is read through.
 
+- **The `storage` schema is outside every gate this repo runs, and that is four separate holes.**
+  M2-02 put a private bucket and three `storage.objects` policies in
+  `20260826120000_source_storage.sql`, and each of these was measured rather than assumed.
+  - **`db diff` never looks at it.** CI's command is `supabase db diff --local --schema
+public,private`, so a storage policy edited by hand on a live local stack is invisible to the
+    drift check — the one thing that would otherwise catch a migration and a database disagreeing.
+    Compare `pg_policies` for `schemaname = 'storage'` by hand, which is what `rls.sql` now does.
+  - **A direct `delete from storage.objects` is refused for everybody**, by a BEFORE STATEMENT
+    trigger (`storage.protect_delete`) that raises `42501 Direct deletion from storage tables is not
+allowed` unless `storage.allow_delete_query` is `'true'`. It fires before any policy is consulted,
+    so an assertion that "a member may not delete an object" passes against a policy letting the
+    whole world through. `rls.sql` sets the GUC with `set_config(…, true)` first, and the pair that
+    means something is the admin's delete removing a row in the same block.
+  - **`create policy` on `storage.objects` works as `postgres` even though it owns nothing there.**
+    `supabase_storage_admin` owns the table and `postgres` is neither its owner nor a member —
+    checked on the deployed project, where `postgres` is not a superuser either — and the policy is
+    created anyway. Measured on both, in a transaction that was rolled back. So a migration is the
+    right place for these and needs no dashboard trip; do not spend an afternoon on the ownership
+    error you are expecting.
+  - **`postgres` holds `bypassrls` on production and locally, and is a superuser on neither** —
+    `rolsuper` is false on both, read out of `pg_roles`. That is what lets `rls.sql` write its
+    `storage.objects` fixtures before dropping into a restricted role, and it is worth stating
+    because the obvious explanation for the bullet above is "it is superuser locally", which a
+    review measured and it is not.
+- **supabase-js sends a `Blob` as multipart and takes the content type from the Blob, ignoring the
+  `contentType` option.** Any other body — an `ArrayBuffer`, a `Buffer` — goes raw with
+  `contentType` as the header. Measured by `npm run probe:storage` on its first run:
+  `upload(path, new Blob([png]), { contentType: "image/png" })` was refused by the bucket as
+  `mime type application/octet-stream is not supported`, because that is what a Blob's `type` is
+  when nothing sets one. It reads as the bucket rejecting a PNG. `createFileSource` passes
+  `await file.arrayBuffer()` for that reason and for a better one: the content type is validated in
+  TypeScript, stored on `source.mime_type` and enforced by the bucket, and all three have to be one
+  string rather than three plus whatever the browser put on the `File`.
+- **`import "server-only"` throws under plain Node, so a probe cannot import a `server-only` module
+  — and `--conditions=react-server` is the whole fix.** That package's `exports` map sends the
+  default condition at a module whose entire body is a `throw`, and the `react-server` condition at
+  an empty file, which is the resolution Next uses for a Server Component. Without the flag a probe
+  dies on its first import with "This module cannot be imported from a Client Component module",
+  which reads as a bug in the probe. `npm run probe:storage` passes it; nothing before M2-02 needed
+  to, because `extract.ts`, `grounding.ts` and `changeset-review.ts` are all plain modules. This is
+  what lets a probe measure the checked-in file rather than a rewritten copy of it, which is the
+  same thing `scripts/at-alias.mjs` exists for.
 - A `supabase db diff` that is interrupted can leave its shadow database running on `shadow_port`
   (54320), and every later diff then fails with "Try stopping the running project". It is an
   unnamed container carrying `com.supabase.cli.project=mister-tour`; remove it and retry.

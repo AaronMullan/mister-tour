@@ -2159,8 +2159,207 @@ testing it against an empty database flatters it badly (ADR 0003).
       column-level grant to hide `source_id` from Share Link holders (narrowing a table grant to a
       column list makes every future column silently unreadable — a worse trade than an opaque
       uuid with no readable row behind it).
-- [ ] **M2-02** Private storage bucket for Sources, signed access, admin-only, per-Source delete.
+- [x] **M2-02** Private storage bucket for Sources, signed access, admin-only, per-Source delete.
       Creates Sources, so the one-writer constraint under M2-07 applies here too.
+      **The path is the authorization claim, and that is the one design decision in the migration.**
+      `storage.objects` carries no organization and no Tour — all it has is a text path — so
+      `20260826120000_source_storage.sql` makes the first segment the Tour's uuid and the three
+      policies resolve it and ask `private.is_tour_admin`, which is the identical question
+      `source_select_admin` asks of the row. Two statements of one rule would be two rules.
+      `private.source_object_tour` does the resolving and matches the strict uuid shape rather than
+      splitting on the first slash and casting, which matters more than it looks: a cast of
+      `'not-a-uuid/x'` raises `22P02`, and an error raised inside a policy expression is not a
+      refusal — it fails the whole SELECT, so one oddly-named object would take down a legitimate
+      reader's entire list. Null is the fail-closed answer, `is_tour_admin(null)` is false, and
+      `rls.sql` asserts that path shape refuses rather than raises.
+      **`source_storage_path_names_its_tour` makes the row agree with the object, and it caught
+      something on its first run.** Nothing leaks without it — the policies read the path and not
+      the row, so a `source` row naming another Tour's folder would simply be unreadable — but the
+      row would be a dangling pointer that looks exactly like evidence, which is what M2-01's
+      `source_content_matches_kind` exists to prevent. The CHECK immediately failed an assertion in
+      `constraints.sql` that had written a PDF Source under `org_a::text || '/advance.pdf'`. Nothing
+      was wrong with that line when it was written: the bucket did not exist, no convention had been
+      chosen, and no code disagreed. That is the argument for the CHECK rather than a comment,
+      restated in the fixture.
+      **Deleting is row first, object second, and the argument is asymmetry rather than tidiness.**
+      A `source` row whose `storage_path` names nothing is a Source that cannot be traced back to; an
+      object with no row is unreachable garbage, because `storage_path` is the only index into this
+      bucket and nothing in the app lists it. So the reachable half is destroyed first and the
+      removal that may be left undone is the invisible one. The object removal is best-effort and
+      logged; the reader is told the Source is gone, which is true.
+      **Three policies, and the absent fourth is the point.** There is no `update` policy, exactly as
+      there is no update grant on `source` (M2-01), so `upsert: true` on an upload fails — which is
+      right, because every path carries a fresh uuid and an upload landing on an existing object
+      would mean two Sources were about to claim one file.
+      **The screen is `/sources`, which M2-07 said in as many words it was not building.** `/chat`
+      caps its still-to-decide list at five and says "older ones aren't shown"; this is where they
+      are, along with everything applied, everything discarded, and every Source whose extraction
+      never came back. It is off the tab bar with a chevron back to `/chat`, following the day editor
+      and the Changeset review rather than drawing `TourNav` with CHAT marked `aria-current="page"`
+      on a page that is not `/chat`. `/chat` links to it, and only for `mayAdd === "yes"`: a Source is
+      admin-only in full (ADR 0003), so a member following the link would arrive at a screen whose
+      whole content is a sentence saying no.
+      **Deleting is two presses and not a `confirm()`.** A modal is the wrong shape for the thing —
+      what a reader needs before an irreversible delete is a sentence saying what survives, and a
+      modal is where that goes unread — and this app is reviewed through browser automation, which a
+      modal stops dead (AGENTS.md). The row says it in place and asks again.
+      **A Changeset with no items at all is a fourth row state, and the first guess at what it meant
+      was wrong.** The general sentence rendered it as "0 changes · all decided, none written yet",
+      which reads as a queue somebody worked through. The obvious explanation is that the resolver
+      threw every proposal out, and the twenty real ones on the local stack are the other case: zero
+      items and zero refusals, because the model was shown a Source about a day that is not on the
+      tour and proposed nothing, which is exactly the behaviour M2-14 built. Both are worth following
+      the link for and they are not one sentence, so `InboxChangeset.refusals` exists to tell them
+      apart — counted through `refusalsOf`, so what counts as a refusal worth showing is decided once,
+      in the function the review screen renders from.
+      **`npm run probe:storage` is how every claim above was measured**, because nothing in the
+      product can put an object in the bucket yet: M2-08 and M2-09 own the uploaders, so
+      `createFileSource` has no product caller, the same shape as `extractChangeset` shipping without
+      one in M2-04. Twenty-six assertions through a real session client — every content type the app
+      will send is accepted and three that it will not are refused, 11 MiB is refused, an unsupported
+      type writes no row, the row and the object agree about the Tour, a signed URL serves the bytes
+      back unchanged with the filename on it, the unsigned public route answers 400, a logged-out
+      caller cannot sign anything, and a delete takes both halves.
+      **It found a real bug on its first run, which is the return on writing it.** supabase-js sends a
+      `Blob` as multipart and takes the content type from the Blob, ignoring the `contentType`
+      option, so `new Blob([png])` was refused by the bucket as `application/octet-stream` — reading
+      as the bucket rejecting a PNG. `createFileSource` sends `await file.arrayBuffer()` instead, and
+      the better reason is not the bug: the content type is validated in TypeScript, stored on
+      `source.mime_type` and enforced by the bucket, and all three have to be one string rather than
+      three plus whatever the browser put on the `File`. In AGENTS.md, with the measurement.
+      **Running a probe against a `server-only` module needs `--conditions=react-server`**, which
+      nothing before this needed — `extract.ts`, `grounding.ts` and `changeset-review.ts` are all
+      plain modules and `source.ts` is not. Without the flag the probe dies on its first import with
+      "This module cannot be imported from a Client Component module", which reads as a bug in the
+      probe rather than as a resolution condition. Also in AGENTS.md.
+      **The `storage` schema is outside every gate this repo runs**, which is four holes and is the
+      part of this task most likely to bite somebody later. `supabase db diff --local --schema
+public,private` never looks at it, so a storage policy edited by hand is invisible to CI's drift
+      check. A direct `delete from storage.objects` is refused for everybody by
+      `storage.protect_delete` unless `storage.allow_delete_query` is set — so a delete assertion
+      written the obvious way passes against a policy letting the whole world through, which is the
+      "green for the wrong reason" hazard this repo keeps paying for; `rls.sql` sets the GUC first and
+      asserts the admin's delete removing a row in the same block, so the pair means something.
+      `create policy` on `storage.objects` works as `postgres` on production despite it owning
+      nothing there and not being a superuser, measured in a rolled-back transaction on the deployed
+      project, so a migration is the right place and no dashboard trip is needed. And `postgres` holds
+      `bypassrls` on production too, which is what lets `rls.sql` write its fixtures. All four in
+      AGENTS.md.
+      **`rls.sql` 152 read + 170 write** (14 new, all of them storage), **`constraints.sql` 103**
+      (two new plus the corrected fixture), `probe:storage` 26, `probe:dates` 47, `probe:repair` 14,
+      `supabase db diff` empty, `npm run build` clean.
+      _Measured in a browser against the local stack_, on a Tour holding sixty real eval Sources.
+      The admin path: the list, an image Source created by hand through `createFileSource` showing
+      `Image · Rae Okafor`, OPEN THE FILE and DELETE, and the two-press delete removing the `source`
+      row and the `storage.objects` row together — checked in the database after, both zero. The cap
+      boundary both ways: at a limit of 5 the list showed five rows and the line, and at a limit of
+      exactly 60 it showed sixty and no line, so it fires at `limit + 1` and not at `limit`. The
+      member path, by demoting the account in `tour_person` and restoring it: the sentence and an
+      empty list, which is `source_select_admin` answering and not a filter on the screen. Both
+      zero-item sentences, the second by writing one refusal onto a Changeset and taking it off again.
+      The empty state, by pointing the query at a Tour with no Sources.
+      **The widening grep found three sentences naming M2-02 as something it is not**, and all three
+      were wrong on the facts rather than merely stale. `apply_changeset.sql` and AGENTS.md both said
+      "M2-02's Person screen" — M2-02 is the bucket and creates no Person; the trap they describe is
+      waiting for the PEOPLE screen nothing has built. `source_and_changeset.sql` said M2-02 added
+      `venue_person` to `changeset_target`; M1c-07 did. Corrected in place rather than deleted, since
+      each sentence's actual content is still true. Two forward references that this task satisfied
+      were updated rather than left pointing at it — `extract.ts`'s refusal message no longer says a
+      file Source "needs M2-02 storage", because it has it and what it lacks is vision, and
+      `paste-box.tsx` now says which half of "paste an email, or drop an image" exists.
+      **`public/sw.js` widened again**, `NEVER_STORED` to four regexes. Same argument as M2-07's and
+      one addition of its own: every signed URL on this screen is good for five minutes, which is
+      shorter than any plausible gap between caching a page and reading it offline, so a cached copy
+      offers OPEN THE FILE links that have all stopped working — beside a delete with no undo, listing
+      Sources somebody may have deleted since.
+      Deliberately absent. **No preview of an image or a PDF on the Changeset review screen**; that
+      pane still says "held in private storage. Showing it here is not built yet", which is still
+      true and is M2-08's to change, because until something uploads there is nothing to preview and
+      the layout question is the vision task's. **No pagination on the inbox** — no artboard draws
+      this screen, page controls are chrome to invent, and a Tour reaching a hundred Sources is the
+      evidence to build them with; the cap says when it has dropped rows. **No orphan sweep.** The two
+      windows that can leave an object with no row are both best-effort removals that log, and a
+      sweep would need to list the bucket, which nothing else in the app does. **No de-duplication**,
+      for `createTextSource`'s reason restated: the same photograph dropped twice is two Sources.
+      **The migration has not been pushed to production**, so the bucket exists locally only —
+      `supabase db push` after this merges, and there is nothing to verify there beyond the bucket
+      row and three policies, because no deployed screen uploads.
+      _Review triage (PR #59)._ Eleven findings, eight fixed, three deferred to M2-08, none rejected.
+      Every mechanism was reproduced against the local stack before being believed, and two of the
+      eight were the exact shape this repo keeps producing.
+      **The download filename was never applied, under a comment saying it was.** `source-list.ts`
+      said "the filename goes on as `download` so the browser names the file what it arrived as", and
+      `createSignedUrls(paths, expiresIn)` two lines below passes no third argument. Measured through
+      the real function with a labelled Source: `content-disposition` null. It cannot be made true as
+      written either — `createSignedUrls` takes ONE `download` for the whole batch
+      (`@supabase/storage-js` `StorageFileApi.ts:785`), so per-row names are N requests, which is
+      exactly what the paragraph above it rejects. The comment now says that, and `signedSourceUrl` —
+      which does carry the name and has no caller in `src/` — says so about itself rather than
+      implying one. The probe's "names the file on the way out" assertion was passing against a path
+      the product never runs.
+      **The CHECK and the policy disagreed about uuid case, and the gap was writable.**
+      `private.source_object_tour` matched `[0-9a-fA-F]` while
+      `source_storage_path_names_its_tour` is a plain `starts_with` against `tour_id::text`, which
+      Postgres renders lowercase. Measured: for `B1A5E000-…/x` the CHECK is false and the function
+      resolved the Tour — so a Tour admin posting past the app could write an object the policies
+      admit and then never record a `source` row for it. A readable object nothing points at, which
+      is the one orphan class this design tolerates only because it is unreachable. Narrowed to
+      `[0-9a-f]`, which is the fail-closed direction since `uuid::text` and `crypto.randomUUID` both
+      render lowercase. `rls.sql` gained the assertion, and it was driven: against the old pattern it
+      reports `refused / inserted` and fails.
+      **`storage.remove()` reports nothing when it removes nothing, so both orphan logs were dead.**
+      Measured three ways — a path that never existed, one in a Tour the caller does not administer,
+      and one naming no Tour — all `{ error: null, data: [] }`, against `data.length === 1` for a
+      real removal. `if (removed.error)` was therefore false in exactly the cases the log exists to
+      catch. This is the same defect `deleteSource` corrects for the row delete three paragraphs
+      above it in the same file, and the one M1c-07 found in the day editor. Counted now.
+      **`sourceObjectPath` did not exist.** The migration explains its policies by saying that
+      function builds the path; it was an inline template literal. Written rather than deleted,
+      because the convention is load-bearing enough to have one name and both the migration and the
+      CHECK point at it.
+      **"is a superuser locally" is false, and it was the stated reason a fixture works.** `rolsuper`
+      is FALSE for `postgres` on the local stack as well as on production — `rolbypassrls` and
+      inherited role membership are what let `rls.sql` write its `storage.objects` rows. Corrected in
+      `rls.sql` and in the AGENTS.md bullet, which said "not a superuser **either**" and so implied
+      the opposite locally.
+      **Two sentences on `/chat` were false on `unknown`, which is the state they exist to serve.**
+      The comment said the inbox was "linked below whether or not this line appears" and the
+      `open.older` copy said "all of them are in the sources below", while the link rendered for
+      `mayAdd === "yes"` alone — so an admin whose `can_admin_tour` RPC blipped still saw the
+      still-to-decide list, because `changeset_select_admin` had answered, and had no route to the
+      rest. The link is drawn for `unknown` now and withheld only from a member, which is a real
+      distinction rather than a wording fix: the box is withheld because it is a **write** that would
+      be refused, and a navigation is not, and `/sources` answers all three states for itself.
+      **`describe()` short-circuited on an empty Changeset before consulting its status**, so one
+      somebody had deliberately discarded rendered "Read, and nothing to change" — losing the only
+      decision anybody had made about it. Status first now.
+      **The probe's mime-drift claim overstated itself**, saying it fails if the bucket disagrees
+      "with either half". Narrowing below `SOURCE_MIME_TYPES` fails; widening past it is asserted by
+      nothing, because the refused set is a literal in the probe. And the probe does not run in CI at
+      all, needing a claimed account. Both stated where the list is, and handed to M2-08.
+      **The stale `/chat` sentence in this file that the widening grep cannot see.** M2-07's entry
+      still said "not a Sources inbox — that is M2-02 and needs the bucket", after the equivalent
+      sentence in `changeset-list.ts` had been updated. `docs/BACKLOG.md` is in almost every commit
+      here, so it is filtered out of the grep on almost every run — which AGENTS.md names as the
+      known blind spot and which this is the first recorded instance of it actually hiding something.
+      **Deferred to M2-08, all three because the fix is a new mechanism rather than a corrected
+      line** — the expiring signed URL, the unbounded buffer before the bucket's ceiling, and
+      `probe:storage` being outside CI. Written out in that entry.
+      **Raised first by the review and still open: this PR is stacked on PR #58.** It targets `main`
+      and carries M2-14's three commits, so GitHub's diff for it includes the extraction-prompt work
+      that already had its own review and triage. The M2-02 slice is `974053a..HEAD`. Merge order is
+      a decision, not a defect, and it is not this task's to make.
+      Handed to M2-08 and M2-09: the path is `${tourId}/${crypto.randomUUID()}` with **no file
+      extension**, because the bucket declares its content types, the upload sets the object's, and
+      `source.mime_type` keeps it — an extension would be a fourth statement of one fact. What the
+      file should be called on the way out is `source.label`, passed to `createSignedUrl` as
+      `download`, which is where that column finally earns its keep. `SOURCE_MIME_TYPES` and the
+      bucket's `allowed_mime_types` are the same list stated twice and `probe:storage` is what stops
+      them drifting — it uploads one of each and one of something else. **HEIC is in neither, and it
+      is what an iPhone photograph is**: accepting a format the extraction call cannot read stores a
+      Source that can never be extracted, which is worse than a refusal at the door because it arrives
+      later as a failed model call. Converting, refusing in the browser, or widening both lists is
+      M2-08's decision.
 - [x] **M2-03** Grounding context builder — the Tour's Days, Venues, Accommodations and People,
       shaped for the prompt. `src/lib/tour/grounding.ts`.
       **All eight `changeset_target` tables, not the four this line and ADR 0003 name.** A model
@@ -2875,8 +3074,9 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       this task in as many words, and the redirect after a paste answers only half of it: a Changeset
       is decided item by item over minutes, applying needs _every_ item decided (M2-06), and an
       approver who does three of nine and takes a phone call had no route back to the other six. Six
-      lines of query and a list. It is deliberately **not** a Sources inbox — that is M2-02 and needs
-      the bucket, the signed reads and the per-Source delete — and it filters `status = 'proposed'`
+      lines of query and a list. It is deliberately **not** a Sources inbox — that was M2-02, which
+      built `/sources` once it had the bucket, the signed reads and the per-Source delete — and it
+      filters `status = 'proposed'`
       only, because an applied Changeset is a record rather than a task. Both directions measured:
       the eight-item Changeset appeared as `8 of 8 changes undecided` and vanished the moment it was
       applied.
@@ -3072,7 +3272,32 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       Untouched here, and this task is what made it reachable — a person can paste "move it to next
       Tuesday" without a probe script.
 - [ ] **M2-08** Drop an image as a Source — vision extraction.
+      The bucket, the signed read and `createFileSource` are M2-02 and this is what gives them a
+      caller; read the end of that entry before starting, because the path shape, the missing file
+      extension, `source.label` as the download name and the HEIC decision are all handed here.
+      `extract.ts` still refuses an image Source by name, and the message now says vision rather
+      than storage.
+      **Three things M2-02's review found and deferred here rather than redesigning during triage.**
+      **A signed URL expires while the page is still on screen.** `/sources` mints one per row at
+      server render, good for `SIGNED_URL_SECONDS` (300), and nothing re-signs — measured, an expired
+      one answers `HTTP 400 {"error":"InvalidJWT"}`, a new tab of raw JSON. Six minutes on the page
+      does it, and so does a back-navigation into the router cache. Doing it properly is a route that
+      mints a signature on demand, which is a new mechanism rather than a corrected line, so it waits
+      for the task that owns the file surface. Raising `SIGNED_URL_SECONDS` is not the fix — the URL
+      is a bearer token and a longer one is a worse leak.
+      **`createFileSource` buffers the whole upload before any ceiling is consulted.** `await
+file.arrayBuffer()` pulls it into server memory and the bucket's 10 MiB limit is only reached
+      after; there is no TypeScript-side constant matching it the way `MAX_SOURCE_CHARACTERS`
+      matches the paste. The uploader is where that bites, and what the browser should refuse before
+      sending is this task's call.
+      **`npm run probe:storage` does not run in CI and only asserts one direction of the mime
+      drift.** It needs a claimed account and a session client, so `ci.yml` runs `probe:dates` and
+      `probe:repair` only. Narrowing the bucket below `SOURCE_MIME_TYPES` fails the probe; widening
+      it past that list is asserted by nothing, because the refused set is a literal in the probe.
+      AGENTS.md already documents claiming an account headlessly with one RPC, so putting this in CI
+      is possible and is not free — decide it here rather than inheriting the gap silently.
 - [ ] **M2-09** Drop a PDF as a Source.
+      Same handoff as M2-08, and the bucket already accepts `application/pdf`.
 - [x] **M2-10** Extraction eval set — eight real emails with expected output, so changes to the
       prompt are measurable rather than vibes. `npm run probe:eval`.
       **Eight cases, three runs each, and the repetition is the point rather than thoroughness.**

@@ -21,10 +21,16 @@ import { useSyncExternalStore } from "react";
  * the same zone, so formatting during render is a hydration mismatch, and doing it in an effect
  * trades that for a cascading render. `false` is the server snapshot, so the first paint carries no
  * clock time and the client's next paint adds it.
+ *
+ * **`verb` is a prop rather than something a caller overrides from outside**, which is the rule for
+ * every primitive here (AGENTS.md): `cn` does not merge conflicting classes, so a caller passing its
+ * own copy of the word would be a second string to keep in step. It exists because M2-02's Sources
+ * inbox lists images and PDFs beside pastes, and a photograph of an itinerary was not pasted. The
+ * default is the artboard's word, so the two screens that predate this render exactly as before.
  */
 const NEVER_CHANGES = () => () => {};
 
-export function PastedAt({ at }: { at: string }) {
+export function PastedAt({ at, verb = "pasted" }: { at: string; verb?: string }) {
   const onClient = useSyncExternalStore(
     NEVER_CHANGES,
     () => true,
@@ -40,14 +46,14 @@ export function PastedAt({ at }: { at: string }) {
   return (
     <time dateTime={at} className="text-dim text-12 font-mono">
       {onClient
-        ? `pasted ${stamp.toLocaleString(undefined, {
+        ? `${verb} ${stamp.toLocaleString(undefined, {
             day: "numeric",
             month: "short",
             hour: "2-digit",
             minute: "2-digit",
             hour12: false,
           })}`
-        : "pasted"}
+        : verb}
     </time>
   );
 }

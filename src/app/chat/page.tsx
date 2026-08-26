@@ -175,7 +175,8 @@ export default async function ChatPage() {
             {/*
               Said rather than dropped. `created_at desc` puts the oldest abandoned queue off the
               bottom first, which is exactly the one somebody has forgotten — so a silent cap would
-              hide the rows this list exists for. Where the rest live is M2-02's Sources inbox.
+              hide the rows this list exists for. Where the rest live is the Sources inbox (M2-02),
+              linked at the foot of this screen for anybody the policy has not already said no to.
             */}
             {open.older && (
               <p className="text-dim text-13 text-pretty">
@@ -184,6 +185,27 @@ export default async function ChatPage() {
               </p>
             )}
           </section>
+        )}
+
+        {/*
+          The way to the Sources inbox (M2-02), withheld from a member and NOT from `unknown` — which
+          is the opposite of what the box beside it does, and the difference is worth the sentence.
+          A Source is admin-only in full (ADR 0003), so a member following this link would arrive at
+          a screen whose whole content is a sentence saying no, and that is an affordance that does
+          nothing. `unknown` is not that reader: the check did not come back, so they may well be an
+          admin, and `/sources` answers all three states honestly for itself. Withholding a
+          *navigation* on "we don't know" is the same overclaim as asserting access on it — the box
+          is withheld because it is a write that would be refused, and a link is not.
+
+          The first version drew it on `yes` alone under a comment saying the inbox was "linked below
+          whether or not this line appears", which a review caught: an admin whose RPC blipped still
+          saw the still-to-decide list, because `changeset_select_admin` had answered, and had no way
+          from there to the rest.
+        */}
+        {mayAdd !== "no" && (
+          <Link href="/sources" className="text-blue text-14">
+            Every source on this tour
+          </Link>
         )}
       </div>
 

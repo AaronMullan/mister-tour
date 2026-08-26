@@ -910,10 +910,16 @@ export async function extractChangeset(
   const source = data as SourceRow;
 
   if (source.kind !== "text" || !source.content) {
-    // The bucket, the signed read and the vision call are M2-02, M2-08 and M2-09. Refusing by name
-    // is more use than a generic failure to whoever hits this first.
+    /*
+     * **The bucket exists now and the vision call does not**, which is the half of this that
+     * changed. M2-02 built the private bucket, the signed read and `createFileSource`, so a Source
+     * of this shape can be stored and looked at; what is missing is a model call that can read an
+     * image or a PDF, which is M2-08 and M2-09. Refusing by name is more use than a generic failure
+     * to whoever hits this first — and nothing in the product can reach it yet, because nothing
+     * uploads.
+     */
     throw new Error(
-      `[extract] source ${sourceId} is a ${source.kind}, which needs M2-02 storage and ` +
+      `[extract] source ${sourceId} is a ${source.kind}, which needs ` +
         `${source.kind === "image" ? "M2-08" : "M2-09"} vision extraction`,
     );
   }

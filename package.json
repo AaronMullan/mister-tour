@@ -28,6 +28,7 @@
     "probe:grounding": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-grounding.mts",
     "probe:resolve": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-resolve.mts",
     "probe:extract": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-extract.mts",
+    "probe:storage": "node --env-file-if-exists=.env.local --conditions=react-server --import ./scripts/at-register.mjs scripts/probe-storage.mts",
     "probe:eval": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-eval.mts"
   },
   "dependencies": {

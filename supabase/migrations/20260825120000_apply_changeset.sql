@@ -53,8 +53,9 @@
 --   succeeds, and the identical statement with `returning id` fails with `new row violates
 --   row-level security policy for table "person"` — the message for the WITH CHECK that in fact
 --   passed. So a create generates its own `id` before the insert and an update takes `target_id`,
---   and both count rows with `get diagnostics`. The same trap is waiting for M2-02's Person screen
---   and for anything else that creates a contact.
+--   and both count rows with `get diagnostics`. The same trap is waiting for the PEOPLE screen
+--   nothing has built yet, and for anything else that creates a contact. (This said "M2-02's Person
+--   screen"; M2-02 is the private Sources bucket and creates no Person.)
 
 -- Two columns the model may not propose ---------------------------------------------------------
 --

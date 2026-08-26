@@ -1384,6 +1384,200 @@ begin
 end;
 $$;
 
+-- The private Sources bucket (M2-02) ---------------------------------------------------------------
+--
+-- The first assertions in this suite about a table outside `public`, and the first that cannot be
+-- read as a row count in the measure loop above: `storage.objects` has no `organization_id` and no
+-- `tour_id`, so it cannot be filtered the way every table up there is. All it has is a text path,
+-- and the whole design of `20260826120000_source_storage.sql` is that the path IS the claim — the
+-- first segment names the Tour, and the policies resolve it and ask `private.is_tour_admin`, which
+-- is the identical question `source_select_admin` asks of the row.
+--
+-- **The delete assertions need `storage.allow_delete_query` and would otherwise assert nothing.**
+-- `storage.protect_delete` is a BEFORE STATEMENT trigger on `storage.objects` that raises
+-- `42501 Direct deletion from storage tables is not allowed` unless that setting is 'true' — and it
+-- fires before any policy is consulted. So a `delete` here without it is refused for everybody, and
+-- an assertion that "crew may not delete" would go green against a policy that let the whole world
+-- through. Measured: with the setting on, the admin's delete removes the row and crew's removes
+-- nothing, which is the pair that means something.
+--
+-- Two objects, one on each Tour, exactly as the two Sources above are — so `admin` reading 1 rather
+-- than 2 is what distinguishes tour-admin from organization-admin here too.
+
+do $$
+declare
+  tour uuid := (select v from _fx where k = 'tour');
+  tour_other uuid := (select v from _fx where k = 'tour_other');
+  au_admin uuid := (select v from _fx where k = 'au_admin');
+  au_crew uuid := (select v from _fx where k = 'au_crew');
+  au_stranger uuid := (select v from _fx where k = 'au_stranger');
+  au_outsider uuid := (select v from _fx where k = 'au_outsider');
+  pop text;
+  who uuid;
+  n bigint;
+  affected int;
+  outcome text;
+begin
+  -- Written as postgres, which holds `bypassrls` — on the local stack and on the deployed project
+  -- alike, both read out of `pg_roles` — so these two rows exist regardless of the policies under
+  -- test. There is no file behind them and there does not need to be: what is being asserted is who
+  -- may see the row.
+  --
+  -- **Not "superuser", which is what this said until a review measured it.** `rolsuper` is FALSE for
+  -- `postgres` on the local stack as well as on production; it is `rolbypassrls` doing the work
+  -- here, plus the grants `postgres` inherits as a member of `authenticated`, `anon` and
+  -- `service_role`. The false half mattered because it was the stated reason the fixture works, and
+  -- CI runs the same image.
+  insert into storage.objects (bucket_id, name) values
+    ('source', tour::text || '/fixture-on-your-tour'),
+    ('source', tour_other::text || '/fixture-on-another-tour');
+
+  -- A public bucket serves every object to anybody who guesses the path with no policy consulted
+  -- at all, so every assertion below would be true and meaningless. This is the one that makes
+  -- them mean something.
+  insert into _writes
+  select 'the Sources bucket is private', 'private',
+         case when public then 'PUBLIC' else 'private' end
+  from storage.buckets where id = 'source';
+
+  -- Reads, by population. The admin sees the object on the Tour they administer and not the one
+  -- on the Tour nobody is on; everybody else sees neither.
+  foreach pop in array array['admin', 'crew', 'stranger', 'outsider', 'anon'] loop
+    who := case pop
+      when 'admin'    then au_admin
+      when 'crew'     then au_crew
+      when 'stranger' then au_stranger
+      when 'outsider' then au_outsider
+      else null end;
+
+    execute 'set local role none';
+    perform set_config('request.jwt.claims',
+      case when who is null then ''
+           else json_build_object('sub', who, 'role', 'authenticated')::text end, true);
+    execute format('set local role %I', case when who is null then 'anon' else 'authenticated' end);
+
+    select count(*) into n from storage.objects
+     where bucket_id = 'source'
+       and (name like tour::text || '/%' or name like tour_other::text || '/%');
+
+    execute 'set local role none';
+    insert into _writes values (
+      pop || ' reads Source objects',
+      case when pop = 'admin' then '1 rows' else '0 rows' end,
+      n || ' rows');
+  end loop;
+
+  -- Writes. Crew hold the same table grant on `storage.objects` that an admin does —
+  -- `supabase_storage_admin` gives `anon` and `authenticated` full DML on it and neither grant is
+  -- ours to revoke — so every refusal here is the policy and not the privilege.
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', au_crew, 'role', 'authenticated')::text, true);
+
+  set local role authenticated;
+  begin
+    insert into storage.objects (bucket_id, name) values ('source', tour::text || '/crew-tried-this');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew uploads a Source object', 'refused', outcome);
+
+  perform set_config('storage.allow_delete_query', 'true', true);
+  set local role authenticated;
+  delete from storage.objects where bucket_id = 'source' and name = tour::text || '/fixture-on-your-tour';
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew deletes a Source object', '0 rows', affected || ' rows');
+
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', au_admin, 'role', 'authenticated')::text, true);
+
+  set local role authenticated;
+  begin
+    insert into storage.objects (bucket_id, name) values ('source', tour::text || '/admin-uploaded-this');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin uploads a Source object', 'inserted', outcome);
+
+  -- The same admin, on a Tour in their own organization that they do not administer. `is_org_admin`
+  -- is true for this caller, so an organization-scoped rule would pass this.
+  set local role authenticated;
+  begin
+    insert into storage.objects (bucket_id, name)
+    values ('source', tour_other::text || '/admin-reached-across');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin uploads onto another Tour', 'refused', outcome);
+
+  -- A path whose first segment is not a uuid at all. `private.source_object_tour` answers null and
+  -- `private.is_tour_admin(null)` is false, so this is refused rather than raising `22P02` — which
+  -- is the difference between a fail-closed policy and one that fails a legitimate reader's whole
+  -- SELECT because somebody else's object has an odd name.
+  set local role authenticated;
+  begin
+    insert into storage.objects (bucket_id, name) values ('source', 'not-a-uuid/anywhere');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+    when others then outcome := sqlstate;
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a path naming no Tour', 'refused', outcome);
+
+  /*
+   * THE SAME TOUR, UPPERCASED — the assertion a review earned, and it fails against the pattern
+   * this shipped with. `private.source_object_tour` matched `[0-9a-fA-F]` in its first draft while
+   * `source_storage_path_names_its_tour` is a plain `starts_with` against `tour_id::text`, which
+   * Postgres renders lowercase — so an uppercase path was admitted to the bucket by the policy and
+   * then refused a `source` row by the CHECK, leaving a readable object nothing could ever point
+   * at. Both ends are lowercase-only now and this is what holds them there.
+   */
+  set local role authenticated;
+  begin
+    insert into storage.objects (bucket_id, name) values ('source', upper(tour::text) || '/shouted');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+    when others then outcome := sqlstate;
+  end;
+  execute 'set local role none';
+  insert into _writes values ('the same Tour in upper case', 'refused', outcome);
+
+  -- And the admin can delete their own, which is what makes crew's zero above an assertion about a
+  -- policy rather than about a table nobody may delete from.
+  perform set_config('storage.allow_delete_query', 'true', true);
+  set local role authenticated;
+  delete from storage.objects where bucket_id = 'source' and name = tour::text || '/fixture-on-your-tour';
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('admin deletes a Source object', '1 rows', affected || ' rows');
+
+  /*
+   * The closed list, asserted against the catalog. `storage.objects` carries policies for every
+   * bucket a project serves, and this app owns exactly three of them — all `to authenticated`, none
+   * `for update`, because a Source is kept verbatim and one that can be overwritten is not evidence
+   * (M2-01). A fourth policy naming this bucket, or any of these three widened to `anon` or to
+   * `public`, is the change this catches and no row count would.
+   */
+  insert into _writes
+  select 'policies on the Sources bucket', 'delete:authenticated,insert:authenticated,select:authenticated',
+         coalesce(string_agg(lower(cmd) || ':' || array_to_string(roles, '+'), ',' order by cmd), '(none)')
+  from pg_policies
+  where schemaname = 'storage' and tablename = 'objects' and policyname like 'source_objects_%';
+
+  insert into _writes
+  select 'policies on storage.objects naming other buckets', '0',
+         count(*)::text
+  from pg_policies
+  where schemaname = 'storage' and tablename = 'objects' and policyname not like 'source_objects_%';
+
+  perform set_config('request.jwt.claims', '', true);
+  perform set_config('storage.allow_delete_query', 'false', true);
+end;
+$$;
+
 -- Report -----------------------------------------------------------------------------------------
 
 -- Failures, then a summary line per kind. A clean run is two SUMMARY rows and nothing else —

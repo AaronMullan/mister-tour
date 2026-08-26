@@ -15,9 +15,9 @@ import type { Database } from "@/lib/supabase/database.types";
  * still open, and the only route to it was a URL in a tab they closed. Applying requires every item
  * decided (M2-06), so an abandoned queue stays abandoned.
  *
- * So this is deliberately not a Sources inbox, which is M2-02's screen and needs the bucket, the
- * signed reads and the per-Source delete. It is the shortest list that closes that hole: what is
- * still open, newest first.
+ * So this is deliberately not a Sources inbox. That is `src/lib/tour/source-list.ts` and `/sources`,
+ * which M2-02 built once it had the bucket, the signed reads and the per-Source delete to hang on
+ * it. This is the shortest list that closes that hole: what is still open, newest first.
  *
  * **`status = 'proposed'` and nothing else.** An applied Changeset is a record rather than a task —
  * the review screen still renders it, and a link to it belongs on whatever eventually shows a
@@ -57,7 +57,7 @@ const OPEN_CHANGESET_COLUMNS =
  * approver who left a queue half-decided, and `created_at desc` puts the *oldest* abandoned queue —
  * the one most likely to be forgotten — off the bottom first. So the query asks for one more than it
  * shows, and the screen says when there are older ones rather than pretending the list is complete.
- * Where they go when there are many of them is M2-02's inbox.
+ * Where they go when there are many of them is `/sources` (M2-02), which the same screen links to.
  */
 export type OpenChangesets = {
   changesets: OpenChangeset[];
