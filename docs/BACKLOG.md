@@ -2843,11 +2843,10 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       pointing at the wrong table's row is refused by the key rather than written. Two concurrent
       applies serialise correctly. And `update … set (one_col) = (select …)` parses on this
       Postgres version, which is a plausible-looking break that is not one.
-      **Carried from M2-05 and now owned by M2-13: `day.date` is unvalidated and not covered by the
-      review screen's time checking** — "next Tuesday" renders as ordinary text. It needs a third matcher
-      in `renderValue` and a decision about what a calendar date may look like. It is more pointed
-      now than it was: the value reaches `jsonb_populate_record`, which refuses it outright, so an
-      approver reads a plausible sentence and the whole apply fails on it.
+      **Carried from M2-05 to M2-13, which closed it: `day.date` was unvalidated and not covered by
+      the review screen's time checking** — "next Tuesday" rendered as ordinary text, and the value
+      reaches `jsonb_populate_record`, which refuses it outright, so an approver read a plausible
+      sentence and the whole apply failed on it. M2-13's entry has the decision and what it cost.
 - [x] **M2-07** Paste text as a Source. `/chat`, and the door onto everything M2 already built.
       **One function inserts `source`, and this task is where that stops being free.** Grepping
       `src/` for a write to that table returned nothing before this — `extractChangeset` reads one,
@@ -3068,10 +3067,10 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       hand-narrowed union is a second copy of the tab list that nothing keeps in step, and the cost of
       the third value is that a screen could name a tab with no `href`, which draws it dim exactly as
       it draws today.
-      **Carried from M2-05 and M2-06, and now owned by M2-13: `day.date` is unvalidated on the
+      **Carried from M2-05 and M2-06 to M2-13, which closed it: `day.date` was unvalidated on the
       review screen.**
-      Untouched here. It is more reachable now than it was, because a person can paste "move it to
-      next Tuesday" without a probe script.
+      Untouched here, and this task is what made it reachable — a person can paste "move it to next
+      Tuesday" without a probe script.
 - [ ] **M2-08** Drop an image as a Source — vision extraction.
 - [ ] **M2-09** Drop a PDF as a Source.
 - [x] **M2-10** Extraction eval set — eight real emails with expected output, so changes to the
@@ -3474,39 +3473,105 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       first real deletion, rather than being a sentence nobody had tested. The figures quoted above
       are read from that row and are still readable.
 
-- [ ] **M2-13** Validate `day.date` on the review screen. A third matcher in `renderValue`, and a
+- [x] **M2-13** Validate `day.date` on the review screen. A third matcher in `renderValue`, and a
       decision about what a calendar date may look like.
-      **Carried three times without an ID, which is why it has one now** — M2-05 recorded it, M2-06
+      **Carried three times without an ID, which is why it had one** — M2-05 recorded it, M2-06
       recorded it as "more pointed than before", M2-07 recorded it again. Three carries is how
       something becomes nobody's.
-      **What is wrong.** `renderValue` in `src/lib/tour/changeset-review.ts` has exactly two
-      matchers, `DATE_TIME_COLUMNS` and `WALL_TIME_COLUMNS`, and both are time-shaped; `day.date` is
-      in neither, so it falls through to plain text. (An earlier draft of this entry said the two
+      **What was wrong.** `renderValue` in `src/lib/tour/changeset-review.ts` had exactly two
+      matchers, `DATE_TIME_COLUMNS` and `WALL_TIME_COLUMNS`, and both are time-shaped; `day.date` was
+      in neither, so it fell through to plain text. (An earlier draft of this entry said the two
       matchers were "times and uuids", which is wrong and would send the implementer looking for
-      something that is not there — uuid rendering is `renderReference` at line 573, a different
-      function reached by a different branch in the caller. The "third matcher" count is right; the
-      description of the first two was not.)
-      **There are two failure modes, and the dangerous one is not the one this was filed under.**
-      Measured against the local stack, whose `DateStyle` is `ISO, MDY`: `next Tuesday` and `9/4` are
-      both rejected outright, `Sep 4 2026` parses correctly to `2026-09-04`, and **`04/09/2026`
-      parses to `2026-04-09`** — nine April.
-      **Loud, for prose.** "next Tuesday" reaches `jsonb_populate_record` in `public.apply_changeset`,
-      which refuses it, and there is no `exception` handler — so the whole transaction aborts. The
-      approver reads a plausible sentence, approves it, and the apply fails on it. Bad, but visible.
-      **Silent, and worse, for an ambiguous date that parses.** `04/09/2026` is the ordinary way a
-      European promoter writes 4 September, and Postgres stores it as **9 April** without complaint.
-      That applies cleanly onto the wrong day — ADR 0003's exact shape, and the same failure
-      `day-that-is-not-on-the-tour` is about in M2-14. **This entry previously said "not a silent bad
-      write", which was wrong**, and a screen built to that sentence would catch only "next Tuesday"
-      and pass the one that actually corrupts the tour.
-      **The decision the task has to make, and it is the reason this is not a one-liner**: what may a
-      calendar date look like coming out of a model? `YYYY-MM-DD` is what Postgres takes and what the
-      grounding context shows the model. `04/09/2026` argues for accepting _only_ that and treating
-      everything else as unresolved, rather than for a matcher that merely asks whether Postgres
-      would take it — because Postgres takes that one and gets it wrong. M1c-03's
-      unresolved chip is the existing shape for "a human still has to decide this".
-      **Same widening hazard as `wallTimeLabel` and `localDateTime`** (AGENTS.md), which is what
-      `npm run probe:dates` exists to catch. Whatever matcher this adds gets a case there.
+      something that is not there — uuid rendering is `renderReference`, a different function reached
+      by a different branch in the caller. The "third matcher" count was right; the description of
+      the first two was not.)
+      **Two failure modes, and the dangerous one is not the one this was filed under.** Re-measured
+      on the local stack, whose `DateStyle` is `ISO, MDY`: `next Tuesday` is rejected outright,
+      `Sep 4 2026` parses correctly to `2026-09-04`, `2026-9-4` also parses correctly, and
+      **`04/09/2026` parses to `2026-04-09`** — nine April. The loud mode is prose: it reaches
+      `jsonb_populate_record` in `public.apply_changeset`, which refuses it, and there is no
+      `exception` handler, so the whole transaction aborts and every other item in the queue goes
+      with it. The silent one is an ambiguous date that parses — `04/09/2026` is the ordinary way a
+      European promoter writes 4 September and Postgres stores 9 April without complaint. That
+      applies cleanly onto the wrong day, which is ADR 0003's exact shape. **An earlier draft said
+      "not a silent bad write", which was wrong**, and a screen built to that sentence would have
+      caught only "next Tuesday".
+      **The decision: `YYYY-MM-DD` and nothing else, narrower than Postgres on purpose.**
+      `parseCalendarDate` is the third matcher and it was already written — it takes that shape only
+      and rejects the rollovers `Date.UTC` waves through. "Would Postgres take it" is the obvious
+      rule and is the wrong one, because Postgres takes the value that does the damage. So
+      `Sep 4 2026` is declined even though Postgres reads it correctly, and **`2026-9-4` is a known
+      false decline**: stored correctly by Postgres, refused here, costing an amber chip on a value
+      the model is told not to produce. That is the price of the rule and it is written down beside
+      it rather than discovered later. A stored value never takes the decline — PostgREST serialises
+      a `date` column as `YYYY-MM-DD`, which is what `dateLabel` and every date on the Day Sheet
+      already rest on.
+      **The second decision, which the task did not ask for and is the one that catches the
+      remaining failure: the value renders as `Fri 4 Sep 2026`, not as the ISO echoed back.** The
+      matcher closes `04/09/2026`; it cannot close a date that is well-formed and simply wrong, and
+      `2026-04-09` for a 4 September show is exactly that. A weekday is what a reader checks against
+      the email open beside them and a bare `2026-04-09` is not. `design/Changeset.dc.html` writes
+      dates this way throughout — including in the mono face at line 87 — so `date`'s place in
+      `MONO_COLUMNS` stands. `calendarDateLabel` in `dates.ts` is the new formatter; the year is
+      there because a proposal is not necessarily in the tour's year, where the screens drawing dates
+      out of the database say `Wed 2 Sep` and the page supplies the year.
+      **One column, checked rather than assumed.** `information_schema` returns exactly three `date`
+      columns in `public` — `day.date`, `tour.starts_on`, `tour.ends_on` — and `tour` is not a
+      `changeset_target`, so nothing can propose to the other two. `date` is not a column name on any
+      of the other seven targets, so the bare name in `CALENDAR_DATE_COLUMNS` is unambiguous.
+      **A caveat naming both failure modes, not the one that prompted it.** The amber chip needed a
+      sentence, and the first draft asserted `04/09/2026 is stored as 9 April` as though it described
+      the value — which reads as a lie under `next Tuesday`. It is quoted as an example now, and the
+      refusal half is named alongside it, because a flagged value is either one and the sentence
+      cannot tell which.
+      **Eleven cases in `npm run probe:dates`, and the branch was deleted to check they fail.** Ten
+      of the eleven fail without it and the eleventh — a date on `notes` — correctly does not. That
+      check is this repo's standing answer to a probe that re-implements what it tests: PR #47's
+      review found the previous version passing 13 of 13 against a `renderValue` with its date-time
+      branch removed.
+      **The widening is `parseCalendarDate`'s, and this entry said it was safe, and it was not.**
+      It gained a caller passing model-written text where every previous caller passed a `date`
+      column — the `wallTimeLabel` hazard AGENTS.md names — and the first draft here reasoned from
+      the anchored pattern to "nothing was latent". PR #57's review found the counter-example:
+      JavaScript has a year zero and Postgres does not, so `0000-01-01` passed every check in that
+      function and rendered as a clean `Sat 1 Jan 1` for a value `select '0000-01-01'::date` refuses
+      with `date/time field value out of range`. Unreachable while every caller passed a column
+      Postgres could not have put a year zero in; live the moment a model could type one. The fix is
+      a bound in `parseCalendarDate` and a probe case, because AGENTS.md asks for a check rather
+      than a comment — and the lesson is that "I reasoned about the pattern" is not the same
+      evidence as "I ran the values", which is what the widening rule has been saying all along.
+      **Eight further findings from that review, triaged.** Two were code and are fixed. **An empty
+      string on a temporal column rendered as `cleared` in ordinary ink with no caveat** — nothing
+      prunes `""` between the model and `proposed` (bare `z.string()`, and `resolveProposals` tests
+      a required column with `=== undefined`), `renderValue` returned null before reaching any
+      matcher, and `describeItem`'s `?? "cleared"` fallback drew the English word for a value
+      `jsonb_populate_record` refuses outright. It now reads `(empty)` and is flagged, on all seven
+      temporal columns rather than on `date` alone, because the mechanism and the abort are
+      identical on the other six. **And the caveat asserted a dichotomy this screen's own cases
+      falsify**: it told the approver a flagged value is either refused or stored as a different
+      day, when `Sep 4 2026` and `2026-9-4` are both declined here and both stored correctly — so on
+      the documented false decline it argued for rejecting a good proposal. It explains the rule now
+      instead of classifying the value.
+      **Two were prose asserting the wrong mechanism, which is the bug this repo keeps finding.**
+      `npm run probe:dates` said `2026-02-31` is a day "Postgres rolls into 3 March" — measured,
+      Postgres refuses it with `date/time field value out of range`; the 3 March rollover is
+      `Date.UTC`'s, correctly attributed in `dates.ts` and miscopied into the probe, in the one file
+      whose purpose is asserting rather than claiming. Fixed there and in the pre-existing twin on
+      `check_in_local` that it was copied from. And the comment defending `Fri 4 Sep 2026` cited
+      `design/Changeset.dc.html` for the whole format when no date on that artboard carries a year —
+      the artboard's authority covers weekday-day-month and the mono face, and the year is this
+      screen's own decision. Both now say which.
+      **Four were rejected with reasons.** The card's headline says `Fri 4 Sep` where the field says
+      `Fri 4 Sep 2026`: making them agree means either the year on every date label in the app or a
+      second formatter for one card, and the headline names a record while the field is the value
+      under scrutiny. A create whose date will not parse is headlined with the raw string: that is
+      what was proposed, sitting directly above an amber row and a caveat, and inventing a name for
+      a record that has none is worse. `0001-01-01` renders its year as `1` because `Intl` drops
+      leading zeros — true, and a tour in year 1 is not a case this app has. The plural branch in
+      the date caveat is unreachable while `CALENDAR_DATE_COLUMNS` has one member: kept for symmetry
+      with `unreadableTimes` beside it, since the set is a list and lists here grow.
+      **The diff did not grow in shape between rounds**, which is the PR #47 tell AGENTS.md names:
+      every fix corrected a line or a sentence, and none of them redesigned the matcher.
 
 - [ ] **M2-14** Extraction proposes records the Tour cannot have. Two behaviours, one prompt, one
       instrument — `npm run probe:eval` measures both before and after, **at a run count this task

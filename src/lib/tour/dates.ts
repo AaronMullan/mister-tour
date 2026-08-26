@@ -53,6 +53,16 @@ const YEAR = new Intl.DateTimeFormat(LOCALE, { timeZone: "UTC", year: "numeric" 
  *
  * `setUTCFullYear` undoes the century mapping before the check, because otherwise a legitimate
  * year 0099 could never round-trip.
+ *
+ * **Year 0000 is refused, and that hole was latent until M2-13 made it live.** JavaScript has a
+ * year zero and Postgres does not — measured, `select '0000-01-01'::date` is `ERROR: date/time
+ * field value out of range` — so `0000-01-01` round-tripped through every check above and named a
+ * date the database cannot hold. Harmless for as long as every caller passed a `date` column read
+ * back out of Postgres, which could not contain one; live the moment M2-13 pointed model-written
+ * text at this function, where it rendered as a clean `Sat 1 Jan 1` on the approval screen for a
+ * value that aborts the whole apply. Exactly the unstated precondition AGENTS.md's widening rule is
+ * about, and it is a check here rather than a sentence because that is what that rule asks for.
+ * `npm run probe:dates` has the case.
  */
 export function parseCalendarDate(value: string): Date | null {
   const match = CALENDAR_DATE.exec(value);
@@ -63,6 +73,10 @@ export function parseCalendarDate(value: string): Date | null {
 
   const [, year, month, day] = match;
   const [y, m, d] = [Number(year), Number(month), Number(day)];
+
+  if (y < 1) {
+    return null;
+  }
 
   const parsed = new Date(Date.UTC(y, m - 1, d));
   parsed.setUTCFullYear(y);
@@ -113,6 +127,25 @@ export function yearLabel(date: Date) {
 /** `31 Aug`. Assembled rather than formatted — see the note on `LOCALE` above. */
 export function dayAndMonthLabel(date: Date) {
   return `${DAY_OF_MONTH.format(date)} ${MONTH.format(date)}`;
+}
+
+/**
+ * `Fri 4 Sep 2026` — a whole calendar date on one line, for a value somebody is approving.
+ *
+ * The weekday and the year are both there for the same reason, and it is the reason this is not
+ * `dayAndMonthLabel`: the caller is M2-13's `day.date` branch in `renderValue`, where the value
+ * being checked came out of a model rather than out of the database. A well-formed date that is
+ * the *wrong* date passes every validator there is — `2026-04-09` for a show on 4 September is the
+ * ordinary shape of that (see `CALENDAR_DATE_COLUMNS` in `changeset-review.ts`) — and a weekday is
+ * what a reader can check against the email open beside them, where a bare `2026-04-09` is not.
+ * The year is there because a proposal is not necessarily in the tour's year and nothing else on
+ * that card would say so.
+ *
+ * The screens that draw dates off the database say `31 Aug` and `Wed 2 Sep` instead, because there
+ * the date is a fact rather than a claim and the tour's year is the page's context.
+ */
+export function calendarDateLabel(date: Date) {
+  return `${WEEKDAY.format(date)} ${dayAndMonthLabel(date)} ${YEAR.format(date)}`;
 }
 
 /**

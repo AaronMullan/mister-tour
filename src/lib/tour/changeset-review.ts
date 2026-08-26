@@ -8,6 +8,7 @@ import type {
 } from "@/lib/supabase/types";
 
 import {
+  calendarDateLabel,
   dayAndMonthLabel,
   matchLocalDateTime,
   matchWallTime,
@@ -485,14 +486,49 @@ const WALL_TIME_COLUMNS = new Set([
 ]);
 
 /**
+ * The one column that holds a calendar date, and what a calendar date is allowed to look like
+ * (M2-13).
+ *
+ * **One column, and that is checked rather than assumed.** The same `information_schema` query the
+ * comment above uses, with `data_type = 'date'`, returns exactly three columns in `public`:
+ * `day.date`, `tour.starts_on` and `tour.ends_on`. `tour` is not a `changeset_target`, so nothing
+ * can propose to either of the other two, and `date` is not a column name on any of the other seven
+ * targets — so this set is not ambiguous the way a bare column name could be.
+ *
+ * **The decision is `YYYY-MM-DD` and nothing else, and it is deliberately narrower than Postgres.**
+ * `parseCalendarDate` is the matcher: it takes that shape only, and rejects the rollovers
+ * (`2026-02-31`, `2026-13-01`) that `Date.UTC` would wave through. "Would Postgres take it" is the
+ * obvious rule and is the wrong one, because Postgres takes the value that does the damage.
+ * Measured on the local stack, whose `DateStyle` is `ISO, MDY`:
+ *
+ *     select '04/09/2026'::date;   -- 2026-04-09
+ *     select 'Sep 4 2026'::date;   -- 2026-09-04
+ *     select 'next Tuesday'::date; -- ERROR: invalid input syntax for type date
+ *
+ * `04/09/2026` is the ordinary way a European promoter writes 4 September, and it is stored as 9
+ * April without complaint. That applies cleanly onto the wrong day, which is ADR 0003's exact
+ * shape and the reason acceptance cannot be delegated to the database.
+ *
+ * `next Tuesday` is the loud half: it reaches `jsonb_populate_record` in `public.apply_changeset`,
+ * which refuses it, and there is no `exception` handler — so the whole transaction aborts and every
+ * other item in the queue goes with it. Flagging it turns a failed write into a decision made
+ * before the write.
+ *
+ * **`2026-9-4` is refused here and stored correctly by Postgres**, which is a false decline and is
+ * the price of the rule. It costs an amber chip on a value the model is told not to produce
+ * (`CALENDAR_DATE` in `extract.ts` describes `YYYY-MM-DD`), where the alternative — a matcher loose
+ * enough to admit it — reopens the question of which loose forms are safe. A stored value never
+ * takes this branch's decline: PostgREST serialises a `date` column as `YYYY-MM-DD`, which is the
+ * same assumption `dateLabel` above and every date on the Day Sheet already rest on.
+ */
+const CALENDAR_DATE_COLUMNS = new Set(["date"]);
+
+/**
  * True for any column whose value this screen tries to read as a time.
  *
- * **Not every unvalidated temporal column** — `day.date` is a `date`, is typed as a bare string in
- * `extract.ts`, and is not here, so `"next Tuesday"` renders as ordinary text and is not flagged.
- * That is a real gap and is M2-13, which owns it; M2-06 is what would fail on it. Widening this to
- * cover it needs a third matcher and a decision about what a calendar date may look like, which is
- * more than a rendering fix — and the decision is not "would Postgres take it", because Postgres
- * takes `04/09/2026` and stores 9 April (measured; see M2-13).
+ * `CALENDAR_DATE_COLUMNS` is deliberately not folded in: this gates a caveat that says the value
+ * "is not a time", and a date declined for being `04/09/2026` needs a different sentence saying a
+ * different thing. Two lists, two sentences, in `describeItem` below.
  */
 function isTimeColumn(column: string): boolean {
   return DATE_TIME_COLUMNS.has(column) || WALL_TIME_COLUMNS.has(column);
@@ -504,6 +540,13 @@ function isTimeColumn(column: string): boolean {
  * `matchWallTime` trims the seconds a Postgres `time` column arrives with, so a proposed `20:45`
  * and a stored `20:45:00` do not render as a change when they are one — before-and-after is the
  * whole point of the row and a spurious difference is worse than none.
+ *
+ * **That holds for the time columns and does not hold for `date`, which is the price of M2-13's
+ * false decline.** A stored `2026-09-04` against a proposed `2026-9-4` draws `Fri 4 Sep 2026 →
+ * 2026-9-4`, struck through and amber, for two values Postgres stores identically. Accepted rather
+ * than fixed: closing it means a matcher loose enough to admit `2026-9-4`, which reopens the whole
+ * question `CALENDAR_DATE_COLUMNS` below settles, and a spurious difference drawn in amber beside
+ * a caveat asks for a look rather than asserting a change.
  *
  * Exported so `npm run probe:dates` can assert this function rather than a copy of it. That is not
  * a stylistic preference: the first version of that probe re-implemented the dispatch, and deleting
@@ -520,7 +563,20 @@ export function renderValue(column: string, value: unknown): Rendered | null {
     const trimmed = value.trim();
 
     if (trimmed.length === 0) {
-      return null;
+      /*
+       * **An empty string is a clearing on a free-text column and an abort on a temporal one**, so
+       * the two cannot share an answer. Nothing prunes `""` on the way here: `COLUMNS` in
+       * `extract.ts` types these as bare `z.string()`, and `resolveProposals` checks a required
+       * column with `=== undefined`, so an empty string is a present value all the way to
+       * `proposed`. Returning null here hands `describeItem` its `?? "cleared"` fallback, which
+       * drew `date  cleared` in ordinary ink with no caveat — for a value that fails the whole
+       * transaction. Measured: `select jsonb_populate_record(null::public.day, '{"date":""}')` is
+       * `ERROR: invalid input syntax for type date: ""`, and the same for the `time` and
+       * `timestamp` columns. Found by PR #57's review.
+       */
+      return isTimeColumn(column) || CALENDAR_DATE_COLUMNS.has(column)
+        ? { text: "(empty)", mono, unresolved: true }
+        : null;
     }
 
     /*
@@ -544,6 +600,25 @@ export function renderValue(column: string, value: unknown): Rendered | null {
       const asWallTime = matchWallTime(trimmed);
       return asWallTime !== null
         ? { text: asWallTime, mono }
+        : { text: trimmed, mono, unresolved: true };
+    }
+
+    /*
+     * The one branch that renders something other than a tidied-up copy of what it was given.
+     * `20:45` and `2026-09-02 15:00` are already what a reader checks against an email; a calendar
+     * date is not, and the failure that survives this matcher is a date that is well-formed and
+     * wrong. `Fri 4 Sep 2026` is checkable against a sentence that says "Friday the 4th" in a way
+     * that `2026-04-09` is not. `design/Changeset.dc.html` writes weekday-day-month throughout and
+     * puts it in the mono face at line 87, so `date`'s place in `MONO_COLUMNS` stands on the
+     * artboard's authority. **The year does not** — no date on that artboard carries one, and PR
+     * #57's review was right that citing it for the year read as approval it had not given. The
+     * year is this screen's own decision, argued at `calendarDateLabel` in `dates.ts`: a proposal
+     * is not necessarily in the tour's year, where an artboard drawing one tour is.
+     */
+    if (CALENDAR_DATE_COLUMNS.has(column)) {
+      const asDate = parseCalendarDate(trimmed);
+      return asDate !== null
+        ? { text: calendarDateLabel(asDate), mono }
         : { text: trimmed, mono, unresolved: true };
     }
 
@@ -676,6 +751,31 @@ export function describeItem(
       `${unreadableTimes.join(" and ")} ${unreadableTimes.length === 1 ? "is not a time" : "are not times"} ` +
         "this screen can read, so what is stored would not be what is shown here. Check it against " +
         "the source before approving.",
+    );
+  }
+
+  /*
+   * The same complaint for a calendar date, and the sentence explains the RULE rather than
+   * classifying the value — which is a correction, twice over. The first draft asserted
+   * `04/09/2026 is stored as 9 April` as though it described what was flagged, which reads as a lie
+   * under `next Tuesday`. The second said a flagged value is "either" refused outright or read as a
+   * different day, and PR #57's review falsified that with this screen's own cases: `Sep 4 2026`
+   * and `2026-9-4` are both declined here and both stored correctly by Postgres (measured), so
+   * telling the approver the write will fail or land wrong would push them to reject a good
+   * proposal. What is always true is that the value is not the one form this screen can read, and
+   * that some other forms do each of those things — which is why the rule is this strict.
+   */
+  const unreadableDates = fields
+    .filter((field) => field.after.unresolved && CALENDAR_DATE_COLUMNS.has(field.column))
+    .map((field) => field.column);
+
+  if (unreadableDates.length > 0) {
+    caveats.push(
+      `${unreadableDates.join(" and ")} ${unreadableDates.length === 1 ? "is not written" : "are not written"} ` +
+        "YYYY-MM-DD, which is the only form this screen can read. Some other forms are refused " +
+        "when the changeset is written, which fails every other item with it; some are read as a " +
+        "different day, and 04/09/2026 is stored as 9 April. Check it against the source before " +
+        "approving.",
     );
   }
 
