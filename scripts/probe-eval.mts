@@ -6,12 +6,25 @@
  *   npm run probe:eval -- --runs 1  # one run each; reports, and refuses to call it a result
  *   npm run probe:eval -- set-time-moves hotel-word-leak
  *
- * **This costs money, which is why it is a probe and not part of `npm run db:test` or of CI.** Nine
- * cases at five runs is forty-five calls, about a dollar; it was eight at three, twenty-four calls
- * and half that, until M2-14 added a case and raised the default. The old pass was measured at
- * 185,697 input and 3,386 output tokens — **$1.01 before M2-12 and about $0.53 after it**, because a
- * pass keeps one cache entry warm from end to end and reads it on every call, so about $0.022 a
- * call and near a dollar at today's default. A cold single call is nearer four cents than two. CI has no gateway credential by design
+ * **This costs money, which is why it is a probe and not part of `npm run db:test` or of CI.** Ten
+ * cases at five runs is fifty calls, about **$1.25**; it was eight at three, twenty-four calls,
+ * until M2-14 added a case and raised the default, and M2-17 added a tenth.
+ *
+ * **$0.025 a call is the figure to size a pass with.** Measured across M2-17's 102 calls off the
+ * key's own `quota.currentSpend` before and after — $2.5456, which is arithmetic on a billed total
+ * rather than a token estimate, and the one to use when the budget is what decides the run count.
+ *
+ * **It does not reconcile with the figure below, and PR #65's review was right that the two were
+ * left standing side by side.** The old pass was measured at 185,697 input and 3,386 output tokens
+ * — **$1.01 before M2-12 and about $0.53 after it**, because a pass keeps one cache entry warm end
+ * to end and reads it on every call. But $0.53 over 45 calls is $0.0118 a call, half of what M2-17
+ * billed and less than half AGENTS.md's "a warm call is about $0.028", while the "$0.022 a call"
+ * this paragraph used to draw from it is in fact $1.01 ÷ 45 — the *pre*-cache number, quoted as
+ * though it were the post-cache one. **UNVERIFIED: which of $0.53 and $2.5456/102 is wrong.** The
+ * $0.53 is a token-total conversion nobody has re-derived and the $0.025 is a billed difference, so
+ * the billed one is what this file now sizes with; the older claim is kept rather than overwritten
+ * because it may be measuring a cheaper prompt rather than being wrong. A cold single call is
+ * nearer four cents than two. CI has no gateway credential by design
  * (production authenticates by OIDC and the API key is the laptop's — AGENTS.md), and a check that
  * spends on every pull request is a check somebody turns off.
  *
@@ -154,6 +167,10 @@ function readArgs(argv: string[]): Args {
  * report is confident nonsense that costs about a dollar to produce. This asks the grounding index the same
  * question the cases will and stops before spending anything.
  *
+ * The figure the error message quotes is $1.30 for a default pass, not the "about a dollar" an
+ * earlier draft of this paragraph carried — see the cost note at the top of the file, which PR
+ * #65's review found disagreeing with a message three lines of code away from it.
+ *
  * It checks the index the model is actually shown rather than querying the tables directly, so a
  * record present in the database but missing from the context — which is the failure M2-03 is about
  * — is caught here too.
@@ -169,10 +186,37 @@ async function requireFixture(
   const days = rows.tour.day ?? [];
   const events = days.flatMap((day) => day.event ?? []);
 
+  const setEvent = events.find((event) => event.id === FIXTURE.setEvent);
+  const sonoma = days.find((day) => day.id === FIXTURE.sonomaDay);
+  const off = days.find((day) => day.id === FIXTURE.offDay);
+
+  /*
+   * **What the cases assume, not merely what exists**, and the difference cost a pass to find.
+   *
+   * This asked six existence questions until M2-17 and every one of them still answered yes on a
+   * tour two cases could no longer be run against. Somebody approved the Changeset that
+   * `scripts/probe-extract.mts` produces — an ordinary thing to do, and exactly what M2-06 is for —
+   * and `public.apply_changeset` wrote four rows into the fixture's own records: the set moved from
+   * 21:00 to 20:45, and Priya Raghunathan arrived as a Person with a venue contact beside her.
+   *
+   * Both are the ground `eval-cases.ts` stands on. `set-time-moves` sends an email asking for the
+   * set at 20:45, which was then already true, so the model correctly proposed nothing and the case
+   * failed 5 of 5. `person-not-on-file` asserts that somebody the context has never heard of gets
+   * created, and the context had by then heard of her — so it asserted the opposite of correct
+   * behaviour and failed for it. Neither is a fact about a prompt, and a report that says
+   * `set-time-moves 0/5` under a prompt change is a revert waiting to happen.
+   *
+   * So the questions below are about values. That is the "prefer an assertion to a claim" rule
+   * (AGENTS.md) pointed at the one claim this file was making implicitly and loudest: that the
+   * fixture is still the fixture. The list is per case rather than exhaustive — a value no case
+   * depends on is not asserted here, and the cost of that is the same as the grant lists AGENTS.md
+   * warns about, so a new case that leans on a new value adds a line.
+   */
   const wanted: [string, boolean][] = [
     ["the 2 Sep show Day", days.some((day) => day.id === FIXTURE.showDay)],
-    ["the 4 Sep Sonoma Day", days.some((day) => day.id === FIXTURE.sonomaDay)],
-    ["the set Event on the 2nd", events.some((event) => event.id === FIXTURE.setEvent)],
+    ["the 3 Sep off Day", off !== undefined],
+    ["the 4 Sep Sonoma Day", sonoma !== undefined],
+    ["the set Event on the 2nd", setEvent !== undefined],
     ["catering on the 2nd", events.some((event) => event.id === FIXTURE.cateringEvent)],
     [
       "the Riverbend Cottage Inn",
@@ -186,15 +230,63 @@ async function requireFixture(
           (venue.venue_person ?? []).some((c) => c.person?.id === FIXTURE.danaPerson),
       ),
     ],
+    // `set-time-moves` sends an email moving it to 20:45. Already there, and the email is a no-op.
+    ["the set on the 2nd still at 21:00", setEvent?.starts_at_local?.startsWith("21:00") === true],
+    // `person-not-on-file` is the whole point of her absence; `person-already-on-file` needs Dana.
+    [
+      "Priya Raghunathan still absent",
+      !rows.people.some((who) => who.full_name.trim().toLowerCase() === "priya raghunathan"),
+    ],
+    /*
+     * `day-with-no-schedule` and `running-order` are all creates, which only an empty Day produces
+     * — and `where-the-party-sleeps` puts its drive on this Day, so the Travel has to be bare too.
+     * The first version asked only about Events, which PR #65's review pointed out is not the
+     * question the case in the same commit asks. A drive already on the 4th makes the model
+     * correctly propose an `update`, the case fails 5 of 5, and this stays green.
+     */
+    [
+      "the Sonoma Day still bare",
+      (sonoma?.event ?? []).length === 0 && (sonoma?.travel ?? []).length === 0,
+    ],
+    /*
+     * `where-the-party-sleeps` books the off Day. **Events, not only bookings and Travel**, and the
+     * omission was not hypothetical: `scripts/probe-extract.mts` — the Source behind the drift that
+     * prompted this whole hunk — ends "we've added a press day on the 3rd — two phoners from the
+     * hotel, 11:00 and 11:45". The 3rd is this Day, and the prompt forbids creating a Day, so those
+     * Events land here. The likeliest next drift was the one this check's own label claimed to
+     * cover and did not. Raised by PR #65's review.
+     */
+    [
+      "the off Day still with nothing on it",
+      (off?.event ?? []).length === 0 &&
+        (off?.accommodation_booking ?? []).length === 0 &&
+        (off?.travel ?? []).length === 0,
+    ],
+    /*
+     * `hotel-word-leak` resolves "the hotel" only because a booking at the Riverbend Cottage Inn sits on
+     * the 2 Sep Day. The Accommodation itself being in the org library says nothing about that —
+     * it is the booking that names which building the party is in that night, and M2-17 made the
+     * dereference load-bearing by teaching the model to perform it. Raised by PR #65's review.
+     */
+    [
+      "the 2 Sep booking still at the Riverbend Cottage Inn",
+      (days.find((day) => day.id === FIXTURE.showDay)?.accommodation_booking ?? []).some(
+        (booking) => booking.accommodation_id === FIXTURE.riverbendCottageInn,
+      ),
+    ],
   ];
 
   const missing = wanted.filter(([, there]) => !there).map(([what]) => what);
 
   if (missing.length > 0) {
     throw new Error(
-      `[eval] the grounding context is missing ${missing.join(", ")} — these cases are written ` +
-        `against supabase/fixtures/day-sheet.sql, and against a bare seed they measure nothing. ` +
-        `Load it:\n\n` +
+      `[eval] the grounding context is not what these cases are written against: ` +
+        `${missing.join(", ")}.\n\n` +
+        `Two ways that happens. A bare seed, where the fixture was never loaded — against that, ` +
+        `the set Event does not exist and \`set-time-moves\` cannot pass however well the model ` +
+        `behaves. Or an approved Changeset wrote into the tour, which is what M2-06 is for and ` +
+        `which moves the ground under the expectations here. Either way the report would be ` +
+        `confident nonsense costing about $1.30.\n\n` +
         `  supabase db reset\n` +
         `  docker exec -i supabase_db_mister-tour psql -U postgres -d postgres ` +
         `-v ON_ERROR_STOP=1 -f - < supabase/fixtures/day-sheet.sql\n\n` +

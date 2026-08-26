@@ -4334,7 +4334,7 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
   this entry's 6,050. Measured: 6,050 characters, 6,054 bytes, no trailing newline — the gap is
   UTF-8 versus UTF-16 on the em-dashes, not a discrepancy. The figure stands.
 
-- [ ] **M2-17** The prompt's enums say nothing, and the prompt contradicts its own glossary. Two
+- [x] **M2-17** The prompt's enums say nothing, and the prompt contradicts its own glossary. Two
       small prompt jobs that share an instrument, split out of M2-14 so each is measured.
       **Three enums carry no `.describe()`.** `DAY_TYPE`, `TRAVEL_MODE` and `VISIBILITY` in
       `src/lib/tour/extract.ts` are bare `z.enum()`, where `WALL_TIME` directly below them carries a
@@ -4360,6 +4360,161 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
       finding — a case failing one time in four is the worst-behaved thing in the set.
       **The instrument is ready**, which is most of why these are cheap now: invariant assertions,
       the exact-bound footer, and a running-order case to hang a `visibility` assertion off.
+      **Done. The headline is a fact about the instrument rather than about either enum: a
+      `.describe()` can stop the model doing something and cannot make it start.** M2-17 ran the
+      `visibility` change in two halves against a new case, twenty calls, and the split is clean.
+      The description alone — the one this entry was opened to write — moved **0 of 10 to 0 of 10**,
+      with `visibility` absent on all thirty proposed records both times and the input up 424 tokens
+      for nothing. Adding a `# who may read a booking or a flight` section to `INSTRUCTIONS` took
+      the same case to **10 of 10**, and 4 of 5 more on the regression sweep, so 14 of 15 overall.
+      **The reason is that `INSTRUCTIONS` outranks the schema, and it had a rule pointed straight at
+      this**: "Never fill a field with a plausible value the Source does not contain". A field
+      description is not where an exception to a prompt rule can be made — it reads like one and
+      loses. `EVENT_KIND` looks like a counter-example and is not: `kind` was being filled in _too
+      often_ and its description tells the model to leave it out, which is suppression. Nothing in
+      this schema has ever been _started_ by a `.describe()`. Written up on `VISIBILITY` and pointed
+      at from the `INSTRUCTIONS` docstring, because the next person to reach for a description will
+      be looking at one of those two.
+      **The tie-break that ships is a policy and was the user's call, not a derivation.** Where the
+      Source does not say who may read a record — which is nearly every Source — the answer is
+      `staff`, on both tables. It is not derivable from the schema, which says the opposite: both
+      columns are `not null default 'tour'`, so the database's own answer to silence is to publish.
+      The argument is the asymmetry ADR 0002 is built on — a record wrongly `staff` is a gap
+      somebody reports, and a record wrongly readable is a disclosure nobody reports.
+      **The version of that argument this entry shipped with said "and an admin opens it in one
+      tap", and PR #65's review measured it false.** The STAFF ONLY toggle is booking-only _and_
+      first-booking-only — `edit/page.tsx:117` sorts a Day's bookings and takes `[0]` — and nothing
+      in `src/` writes `travel` at all, which is M2-22, added by this same task. So a Travel leg's
+      visibility cannot be changed from any screen, in either direction. The tie-break survives and
+      its reasoning changes: not "one error is cheaper to undo", because for Travel neither is, but
+      "one error is worse". **The cost is now stated without the false comfort**: an extracted crew
+      van run lands staff-only and stays there until somebody writes the screen M2-22 needs.
+      `where-the-party-sleeps` asserts `staff` on a booking and on a Travel leg as two separate
+      assertions precisely so the two can be moved apart if that is the wrong trade.
+      **The review screen renders it as the bare word `staff` in ordinary ink**, which is checked
+      rather than assumed: `renderValue` in `src/lib/tour/changeset-review.ts` has no branch for
+      `visibility`, so a string that is not a time, a date or a reference falls through to
+      `{ text: trimmed, mono }`. Legible and not wrong, and not the green STAFF ONLY badge the Day
+      Sheet draws for the same fact — so the one field on the card whose wrong value is a disclosure
+      reads exactly like the free text beside it. Cosmetic rather than a defect, and it belongs to
+      whoever next opens M2-05's screen.
+      **Production had the defect live while this was being measured**, which is the corroboration
+      the eval case cannot give: a booking applied at 19:51 on 2026-08-26 — The Kelp Line Hotel, Santa
+      Cruz, confirmation code and all — carries no `visibility` on the item and is therefore `tour`,
+      readable by everyone on the Tour. Read out of the deployed database rather than inferred. Three
+      flight proposals from the same afternoon _do_ carry `visibility: staff` unprompted, and the
+      difference is instructive: that Source is a personal itinerary naming a passenger and a seat,
+      so it implies an answer, where six rooms and a van run do not. The eval case measures the
+      silent Source on purpose, because that is the one that defaults to publishing.
+      **`DAY_TYPE` and `TRAVEL_MODE` are described and unmeasured, and that is said rather than
+      implied.** No case in the set asserts either, writing one for each would have cost two more
+      20-run passes, and the budget was gone. The descriptions are ordinary definitional prose — what
+      the five day types are for, and that `drive` is a vehicle the party drives itself while `bus`
+      is a coach with a driver — so on the finding above they are as likely to be inert as the
+      `visibility` one was on its own. Nothing here claims they moved anything.
+      **The inherited open question is answered, and the answer was free.** `probe-eval.mts` sweeps
+      its Sources at the _start_ of a pass, so M2-14's last twenty `hotel-word-leak` runs were still
+      in the local database three sessions later. Reading them back rather than re-running them:
+      **0 of 20 resolved "the hotel" to the Riverbend Cottage Inn.** Twelve left `location` out entirely,
+      three wrote the word into `location` — the 3 of 20 the case reports — and five put "From the
+      hotel" into `notes`, where `nobodyWrites` does not look because it compares by equality and
+      its own docstring says so. So the case was never measuring the resolution its text is about;
+      it was measuring which of two ways of not resolving the model happened to pick, and the word
+      reached data on 8 runs of 20 rather than 3.
+      **The mechanism is that nothing ever asked for the dereference.** `location` was a bare
+      `z.string()`, and the only resolution rule in the instructions is about handles — "resolve it
+      to that handle" — which `location` cannot hold, being free text on a table with no
+      `accommodation_id`. Against that silence the model applied the rule it did have, the
+      never-invent one, and either omitted the field or copied the Source's own word into it. Both
+      are that rule being obeyed, which is why three prompts' worth of vocabulary edits moved
+      nothing: the word was never the mechanism.
+      **One sentence in `# referring to records` fixed it, and the number that argues for the change
+      is not the case's own.** Twenty runs after: **15 resolved to "Riverbend Cottage Inn"**, 4 left the
+      field out, 1 wrote the word, 0 put it in `notes`. The leak went 3 of 20 to 1 of 20 — two runs
+      apart and not a result on its own — while the behaviour underneath it went 0 of 20 to 15, which
+      is. `hotel-word-leak` then read 5 of 5 on the sweep. **"Creates an event whose location is the
+      Riverbend Cottage Inn" is deliberately not asserted**, though it is now true three runs in four: an
+      assertion right 75% of the time cannot tell 75% from 60%, so it would flap `unstable` every
+      pass without guarding anything, and the harm the case exists for is the word reaching data
+      rather than the field being blank.
+      **One sentence was also removed from `# what you may not do`.** It read "You cannot put
+      somebody on a Tour, or change what anybody may see" — the second clause is about `tour_person`
+      and reads as a prohibition on `visibility`, which the new section now requires. Not measured
+      apart from the section it shipped with.
+      **The sweep found a defect in the harness that had nothing to do with any of this, and it is
+      the most reusable thing here.** `set-time-moves` failed 5 of 5 and `person-not-on-file` 5 of 5,
+      and neither is a fact about a prompt: somebody had approved the Changeset
+      `scripts/probe-extract.mts` produces — an ordinary thing to do and exactly what M2-06 is for —
+      and `apply_changeset` wrote four rows into the fixture's own records. The set moved from 21:00
+      to 20:45, so the email asking for 20:45 was a no-op and the model correctly proposed nothing;
+      Priya Raghunathan arrived as a Person, so the case whose whole subject is somebody the context
+      has never heard of was asserting the opposite of correct behaviour. **`requireFixture` asked
+      six existence questions and every one of them still answered yes.** It asks about values now —
+      the set still at 21:00, Priya still absent, the Sonoma Day still empty, the off Day still bare
+      — which is "prefer an assertion to a claim" pointed at the claim this file was making loudest
+      and only implicitly. Both cases pass on restored ground, which is what says the two failures
+      were the drift and not the three prompt edits.
+      **PR #65's triage found something bigger than any of its findings: the prompt's sections are
+      not independent, and a correct fix to one moved an unrelated case by forty points.** The
+      review objected, rightly, that the new `# referring to records` paragraph gave "the venue" as
+      an example of a place that "lands in a free-text field rather than in a handle" — while
+      `day.venue_id` is exactly a handle. The fix named the free-text fields instead (`location`,
+      `origin`, `destination`) and added a line saying handle columns still take handles. Measured
+      rather than assumed, and it did two things at once: `hotel-word-leak` **improved**, 15 of 20
+      resolving to "Riverbend Cottage Inn" against **10 of 10**, and `where-the-party-sleeps`
+      **regressed**, 24 of 25 against **11 of 20** — twice, 5 of 10 then 6 of 10, so not noise. The
+      booking's `visibility` came back `tour` on 4 runs in 10. Nothing in the edit mentions
+      `visibility`, and the two paragraphs are four sections apart.
+      **So it was reverted, and the entry keeps the measurement rather than the fix.** A defensible
+      correction to a real contradiction cost more than it bought, and that is only visible because
+      a case existed to see it. The shipped prompt is the one that measured 24 of 25, minus one
+      false clause; findings 3, 4 and 5 of that review are recorded below and deferred, which is a
+      judgement rather than an oversight — the alternative is editing this prompt again with $0.23
+      of gateway budget left and no way to measure the result.
+      **The one prompt edit triage did ship is a deletion**, because the clause was false and a
+      false sentence the model reads is not deferrable: "an admin opens it in one tap" is now
+      "somebody sees a gap and asks". Measured afterwards, 10 of 10 with `staff` on 20 of 20
+      records, precisely because the paragraph above says what editing this section can do.
+      **Two false starts are worth recording, because both wasted money and one produced a wrong
+      conclusion that was stated out loud.** A `python` edit script asserted its second replacement
+      and aborted before writing, so a measurement ran against a build that had none of the edits it
+      was testing — and the regression was attributed to a create/update restructure that had never
+      shipped. Write each edit separately, or write the file before the next assertion. And Prettier
+      re-quotes a string containing double quotes to single quotes, so a match written against what
+      was authored fails against what is on disk; grep the file first.
+      **Deferred from PR #65's review, all three about the same paragraph and none reproduced.**
+      _The section does not scope itself to creates._ It says `visibility` "is the one field to fill
+      in even when the Source says nothing about it" with no create/update carve-out, so an email
+      moving a departure could plausibly return `visibility` on an `update` and silently un-publish
+      a leg an admin deliberately published. `apply_changeset` writes only the proposed keys, so
+      today an omitted value preserves the stored one. **No eval case proposes an update to `travel`
+      or `accommodation_booking`, so this is reasoned and not reproduced** — and the first attempt
+      at fixing it is what the forty-point paragraph above is about. Whoever takes it needs the
+      update case first, then the edit, then the measurement, in that order.
+      _The exception names the wrong rule._ It excepts "propose only what the Source says" where the
+      rule that actually blocked the description is the stronger adjacent one, "never fill a field
+      with a plausible value the Source does not contain". Correct, cosmetic to a human, and
+      unknown to the model — which is why it is not a one-word fix.
+      _`--only` is gated on all eleven fixture checks._ Running one case is refused by a value only
+      another case needs. **Rejected rather than deferred**: the remedy is per-case preconditions,
+      which is a redesign of the guard rather than a line in it, and the failure it would prevent is
+      a refusal to run — loud, cheap, and the opposite of the confident-nonsense failure the guard
+      exists for.
+      **Cost, and it is the constraint that shaped the method.** **142 calls, $3.6275, $0.0256 a
+      call** — 102 calls and $2.5456 for the task, 40 more and $1.08 for PR #65's triage — against a
+      key that had $3.86 left of its $20 monthly cap and now has **$0.23**. The task figures were
+      first written as "96 calls, $2.50, $0.026" and all three were wrong: the decomposition is
+      10 + 10 + 10 baseline-and-two-arms, 20 on `hotel-word-leak`, 50 on the sweep and 2 verifying
+      the restored fixture. Found by PR #65's review, which added the totals up.
+      **$0.0256 is 2.2× what `probe-eval.mts` claimed and that file now says so rather than
+      averaging them.** Its "$0.53 for a 45-call pass after M2-12" is $0.0118 a call, which
+      disagrees with this and with AGENTS.md's "a warm call is about $0.028"; and the "$0.022 a
+      call" that paragraph drew from it is really $1.01 ÷ 45, the _pre_-cache number quoted as the
+      post-cache one. **UNVERIFIED which is wrong** — the $0.53 is a token-total conversion nobody
+      has re-derived and $0.0256 is a billed difference — so the billed one is what sizes a pass and
+      the older claim is kept beside it rather than overwritten. A twenty-run pass is about $0.51.
+      **The key is now within $0.23 of its cap**, so the next session either raises it or has no
+      extraction locally until the monthly refresh.
 
 - [ ] **M2-19** Nothing in this app rate-limits anything, at any layer, and M2-09 widened one
       number inside that gap. `experimental.serverActions.bodySizeLimit` went from roughly 4 MB to
@@ -4508,6 +4663,33 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
       that already shipped as much as to any new one. **There is a precedent for a state no artboard
       draws**: the `:focus-visible` ring in `globals.css` was invented rather than found, borrowing
       the blue that already means selection, and says so in a comment.
+
+- [ ] **M2-22** A Travel record says how the party moves and cannot say who is on it. Neither can an
+      Accommodation booking. Raised from use during M2-17: "I tried adding a flight. It wasn't
+      attached to any person."
+      **Measured against the live schema rather than assumed.** Every Person-bearing relation in
+      `public` is `tour_person` (who is on a Tour), `venue_person` (who to ask about a room),
+      `person_invite` and `day_view` — read out of `information_schema.columns`. `travel` carries
+      `day_id`, `mode`, the two ends, `carrier`, `reference`, `visibility` and `notes`;
+      `accommodation_booking` carries `room_count` and no assignment at all. So no table could
+      answer "who is on AS 1129" or "whose room is 412", and nothing is broken — the capability was
+      never built, and `_EveryTargetIsProposable` in `src/lib/tour/extract.ts` has been signing off
+      on eight targets that do not include one.
+      **The current answer is stated out loud in the grounding builder**, which is why this is a
+      modelling decision before it is a migration: the `## travel` section header reads "How the
+      party moves." The party is the unit, and `room_count=6` is the same choice made a second time.
+      Splitting it is a join table per record or one polymorphic assignment table, and
+      `changeset_item.target_id` is this repo's worked example of what the second costs.
+      **What it drags in, none of which is optional.** `visibility` is per record, so a flight
+      carrying one Person is readable by whatever the record says and not by the Person on it —
+      "may I see my own flight" is then a policy question, which M1a-03 is explicit is an ADR 0002
+      change and a third access level rather than a policy edit. The extraction schema gains a
+      target, and `_EveryTargetIsProposable` fails the typecheck until somebody decides which
+      columns a Source may propose on it, which is that assertion doing exactly its job. And no
+      artboard in `design/` draws a per-person anything on the TRAVEL section.
+      **There is no UI to add a flight either**, which is worth knowing before reproducing this: no
+      file under `src/` writes `travel`, so the route in is `/chat` — paste the email, approve the
+      Changeset, and `public.apply_changeset` writes the row.
 
 ---
 

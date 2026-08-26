@@ -323,7 +323,7 @@ export function refusesNothing(why: string): Assertion {
 
 /* The cases -------------------------------------------------------------------------------------
  *
- * Nine, each watching a different way extraction goes quietly wrong. They are written as emails a
+ * Ten, each watching a different way extraction goes quietly wrong. They are written as emails a
  * promoter or a tour manager would actually send, because a source written to be easy to parse
  * measures the parser and not the job — and the two the model gets wrong are here on purpose.
  */
@@ -574,6 +574,40 @@ Parking for the van is behind the tasting room.
       "suspect and is now ruled out — M2-17 owns finding the real one. The old figure is the fifth " +
       "wrong conclusion from a small sample this repo has recorded, and it was sitting inside the " +
       "case whose own text warns about them.\n\n" +
+      "**M2-17 found the cause, and it was not in the leak at all — it was in the 17 runs that " +
+      "passed.** Read out of the database rather than re-run, because `probe-eval.mts` sweeps at " +
+      "the start of a pass and M2-14's last twenty runs were still sitting there: **0 of 20 " +
+      'resolved "the hotel" to the Riverbend Cottage Inn.** Twelve left `location` out altogether, ' +
+      'three wrote the word into `location` — the 3 of 20 above — and five put "From the hotel" ' +
+      "into `notes`, where `nobodyWrites` does not look because it compares by equality. So the " +
+      "case was not measuring the resolution its own text is about; it was measuring which of two " +
+      "ways of not resolving the model picked, and the word reached data on 8 runs of 20 rather " +
+      "than 3.\n\n" +
+      "**The mechanism is that nothing ever asked for the dereference.** `location` was a bare " +
+      '`z.string()`, and the only resolution rule in the instructions is about handles — "resolve ' +
+      'it to that handle" — which `location` cannot hold, being free text on a table with no ' +
+      '`accommodation_id`. Against that silence the model applied the rule it did have, "never ' +
+      'fill a field with a plausible value the Source does not contain", and either omitted the ' +
+      "field or copied the Source's own word into it. Both are that rule being obeyed.\n\n" +
+      "**M2-17 added a sentence to `# referring to records` saying that a free-text field naming a " +
+      'place takes what the place is called, and ran twenty fresh calls: 15 resolved to "Riverbend ' +
+      'Cottage Inn", 4 left `location` out, 1 wrote the word, and 0 put it in `notes`.** Fresh ' +
+      "calls, not the stored ones — the *before* figures above are a read-back and these are not, " +
+      'and an earlier draft said "the same twenty runs", which reads as though both halves came ' +
+      "out of the database. So the leak went 3 of 20 to 1 of 20 — two runs apart and not a result " +
+      "on its own — while the behaviour underneath it went 0 of 20 to 15, which is. The second " +
+      "number is the one that argues for the change.\n\n" +
+      "**The edit that was measured is two things, not one.** `COLUMNS.event.location` gained a " +
+      "`.describe()` in the same commit, so the 0-to-15 belongs to the pair. `extract.ts` says so " +
+      "beside that field: the prompt sentence is the one that names the behaviour and the " +
+      "description says only what the column holds, but that is an argument rather than a run. " +
+      "Raised by PR #65's review.\n\n" +
+      '**"Creates an event whose location is the Riverbend Cottage Inn" is deliberately not asserted ' +
+      "here**, though it is now true three runs in four. An assertion right 75% of the time cannot " +
+      "tell 75% from 60%, so it would flap `unstable` on every pass without guarding anything; and " +
+      "the harm this case exists for is the word reaching data, not the field being blank. The " +
+      "resolution rate is the diagnosis and it belongs in this paragraph rather than in a " +
+      "predicate.\n\n" +
       "**It stays a tendency rather than becoming an invariant**, which is a judgement and not an " +
       "oversight. `never` is for a single occurrence being the harm — a set on a night that does " +
       "not exist applies cleanly and is found at the venue. This one writes the literal word into " +
@@ -590,6 +624,45 @@ no need to come down early.
     assertions: [
       nobodyWrites("Hotel", "the glossary word, not a place anybody can drive to"),
       creates("event", { starts_at_local: "11:00" }),
+    ],
+  },
+
+  {
+    id: "where-the-party-sleeps",
+    about:
+      "The first case in this set that asserts `visibility` at all, and the field is the one whose " +
+      "wrong answer is a disclosure rather than a rendering bug. `travel` and " +
+      "`accommodation_booking` are the two tables ADR 0002 was written for — its named failure is " +
+      '"a promoter quietly seeing which hotel the band is sleeping in" — and ' +
+      "`visibility = 'staff'` resolves to Tour admins only (M1a-03).\n\n" +
+      "**What makes it worth a case is the shape of the failure, which is silence.** Both columns " +
+      "are `not null default 'tour'`, so a model that simply leaves the field out has proposed a " +
+      "record everyone on the Tour can read, and the approver reviewing it sees no field and no " +
+      "flag — there is nothing on the screen saying a choice was made. That is the opposite of " +
+      "`hotel-word-leak`, whose failure a human reads and rejects.\n\n" +
+      "**Two records rather than one, because the two tables are described by one enum.** A " +
+      "booking and a van run in the same email, so a description that moves one and not the other " +
+      "is visible as such rather than averaging into a single number.\n\n" +
+      "**The day ids are asserted apart from the visibility**, deliberately: `creates` wants every " +
+      'field to match on one item, so folding them together turns "the leg landed on the wrong ' +
+      'night" and "the leg is readable by everyone" into the same cross. They are different ' +
+      "defects and the report should say which.",
+    source: `From: Rae Okafor <rae@example.test>
+Subject: 9/3 — rooms sorted, and the run up to Sonoma
+
+Team — the off night is booked at last. Six rooms at the Redwood Hollow Resort in Big Sur for the
+night of the 3rd, confirmation FR-40218.
+
+Van out of Redwood Hollow at 10:00 on the 4th, up the coast and over, into Sonoma about 14:30.
+
+— Rae`,
+    assertions: [
+      creates("accommodation", { name: "Redwood Hollow Resort" }),
+      creates("accommodation_booking", { day_id: FIXTURE.offDay }),
+      creates("accommodation_booking", { visibility: "staff" }),
+      creates("travel", { mode: "drive", day_id: FIXTURE.sonomaDay }),
+      creates("travel", { visibility: "staff" }),
+      createsNo("day", "the 3rd and the 4th are both already Days on this tour"),
     ],
   },
 

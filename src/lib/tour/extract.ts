@@ -133,7 +133,14 @@ export const EXTRACTION_MODEL = "anthropic/claude-opus-4.8";
  * would see as a uuid meaning nothing. Both halves state it now — the strict schema here, the CHECK
  * there.
  */
-const DAY_TYPE = z.enum(["show", "travel", "off", "press", "rehearsal"]);
+const DAY_TYPE = z
+  .enum(["show", "travel", "off", "press", "rehearsal"])
+  .describe(
+    "What the Day is for: `show` the Act performs, `travel` the day's work is getting there, " +
+      "`off` no work, `press` promotion with no performance, `rehearsal` a production or band " +
+      "call. Every Day above already has one — propose a different one only where the Source " +
+      "says the purpose of the day has changed.",
+  );
 /**
  * **The only enum here whose normal answer is no answer**, which the bare `z.enum()` could not say.
  *
@@ -144,11 +151,19 @@ const DAY_TYPE = z.enum(["show", "travel", "off", "press", "rehearsal"]);
  * and a full advance rendered that way carries no signal at all. With this description and the
  * prompt section beside it: **0 of 40**, which is `running-order` in `scripts/eval-cases.ts`.
  *
- * **The other three enums are still bare and that is a deliberate scope line, not an oversight.**
- * `DAY_TYPE`, `TRAVEL_MODE` and `VISIBILITY` carry no description either, and `visibility` (tour vs
- * staff) is at least as unguessable as this was. M2-14 measured `kind` and fixed `kind`; describing
- * three more enums in the same change would move behaviour nothing in this task measures, which is
- * how a before-and-after stops meaning anything. Carried in that entry as its own task.
+ * **The other three carry one since M2-17**, which was left out of M2-14 on purpose: describing
+ * three more enums inside the change that measures `kind` is how a before-and-after stops meaning
+ * anything. `VISIBILITY` is the one that was measured, in three arms — its docstring has the
+ * figures and the caveat.
+ *
+ * **`TRAVEL_MODE` has an assertion riding on it and `DAY_TYPE` has nothing**, which is a
+ * distinction PR #65's review had to make because the first draft of this paragraph lumped the two
+ * together as unmeasured. `where-the-party-sleeps` asserts `creates("travel", {mode: "drive"})`
+ * against a Source reading "Van out of Redwood Hollow", which is exactly the van-is-a-drive line that
+ * description draws, and it held on 14 of 15 runs. That is a guard rather than a before-and-after —
+ * no run was made against the bare enum — so it says the described behaviour is right and not that
+ * the description caused it. `DAY_TYPE` is asserted by nothing at all and is written down that way
+ * in M2-17's entry rather than carried here as if it were a result.
  */
 const EVENT_KIND = z
   .enum(["set", "van_call"])
@@ -157,8 +172,95 @@ const EVENT_KIND = z
       "(`van_call`). Leave it out entirely on every other Event — load-in, soundcheck, catering, " +
       "doors, press. Absent is the normal answer.",
   );
-const TRAVEL_MODE = z.enum(["flight", "drive", "bus", "train", "ferry", "other"]);
-const VISIBILITY = z.enum(["tour", "staff"]);
+const TRAVEL_MODE = z
+  .enum(["flight", "drive", "bus", "train", "ferry", "other"])
+  .describe(
+    "How the party moves. `drive` is a vehicle the party drives itself — a van, a car, a rental; " +
+      "`bus` is a coach with a driver, the overnight nightliner included. `other` only where the " +
+      "Source names something none of the rest covers.",
+  );
+/**
+ * **The tie-break in this description is a policy, not a definition, and it is the half worth
+ * arguing with.** The first two sentences restate what the columns mean; the third tells the model
+ * what to answer where the Source says nothing about who may read a record, which is nearly every
+ * Source. It is not derivable from the schema — `travel.visibility` and
+ * `accommodation_booking.visibility` are both `not null default 'tour'`, so the database's own
+ * answer to silence is the opposite one.
+ *
+ * **That default is what makes silence the dangerous answer rather than a neutral one.** M2-17
+ * measured this case before writing anything here: given an email booking six rooms and a van run,
+ * the model proposed no `visibility` at all on **20 of 20 records that can carry it, across 10
+ * runs** — every booking and every Travel leg. (Each run proposes three records; the third is an
+ * `accommodation`, which has no `visibility` column, so the 30 an earlier draft of this sentence
+ * quoted was inflated by a third with rows where the answer was structurally impossible. Raised by
+ * PR #65's review.) So every sensitive record this app extracts would have been written readable by
+ * everyone on the Tour, with no field and no flag on the approver's screen saying a choice had been
+ * made. That is the opposite shape from `hotel-word-leak`, whose failure a human reads and rejects.
+ *
+ * **The asymmetry is the whole argument, and it is ADR 0002's.** A record wrongly marked `staff` is
+ * a gap: somebody sees nothing where a record should be and says so. A record wrongly left `tour`
+ * is a disclosure, and nobody reports a row they can see. So the cost of being wrong runs one way,
+ * which is what settles the tie.
+ *
+ * **What the first draft of that argument added, and PR #65's review took away, is "and an admin
+ * fixes it in one tap".** That is false for three of the four cases and was written into
+ * `INSTRUCTIONS` as well as here. The STAFF ONLY toggle is booking-only and first-booking-only:
+ * `src/app/day/[id]/edit/page.tsx:117` sorts a Day's bookings and takes `[0]`, and
+ * `setBookingVisibility` in that directory's `actions.ts` is the only `visibility` write in `src/`
+ * and takes a `booking_id`. **Nothing in `src/` writes `travel` at all** — M2-22, added by this
+ * same task, is the entry that says so. So a Travel leg's visibility cannot be changed from any
+ * screen in this app, in either direction.
+ *
+ * **So the clause came out of `INSTRUCTIONS` as well**, which is the only prompt edit PR #65's
+ * triage shipped: "an admin opens it in one tap" is now "somebody sees a gap and asks". Measured
+ * afterwards rather than assumed, because triage also established that this section is unusually
+ * sensitive to being edited — 10 of 10, `staff` on 20 of 20 records.
+ *
+ * **The tie-break survives that and the reasoning for it changes.** It is not "one error is cheaper
+ * to undo", because for Travel neither is undoable in-app today; it is "one error is worse". A
+ * driver who cannot see their own drive asks somebody, and where the party sleeps read by a room
+ * nobody vetted is not noticed at all. **The cost is real and is now stated without the false
+ * comfort**: an extracted crew van run lands staff-only and stays there until somebody writes the
+ * screen M2-22 needs. `where-the-party-sleeps` asserts `staff` on a booking and on a Travel leg as
+ * two separate assertions precisely so the two can be moved apart if that is the wrong trade.
+ *
+ * **The reusable half, stated as narrowly as it was measured: a description cannot carve an
+ * exception out of an `INSTRUCTIONS` rule that contradicts it.** M2-17 ran this against
+ * `where-the-party-sleeps` in three arms of ten calls. Unchanged: **0 of 10**. Plus this
+ * description: **0 of 10**, `visibility` still absent on every record that can carry one. Plus the
+ * `# who may read a booking or a flight` section: **10 of 10**, plus 4 of 5 on the regression sweep
+ * and 10 of 10 again after PR #65's triage, so **24 of 25** on the shipped prompt, with `staff` on
+ * every booking and every Travel leg in the last ten.
+ *
+ * The rule the description could not except is "Never fill a field with a plausible value the
+ * Source does not contain". The section names the weaker sentence beside it instead, which PR #65's
+ * review was right to call the wrong citation — **and correcting it is deferred rather than done,
+ * because triage measured what editing this section costs.** M2-17's entry has that measurement.
+ * `EVENT_KIND` above is not evidence against any of this and is often read as though it were:
+ * `kind` was being filled in *too often* and its description tells the model to leave it out, which
+ * is suppression and meets no competing rule.
+ *
+ * **What was NOT run is the third arm — the section without the description — so this says nothing
+ * about whether a description can start a behaviour on its own.** An earlier draft here claimed
+ * exactly that ("nothing in this schema has ever been started by a `.describe()`"), which is a
+ * universal drawn from one negative, and PR #65's review was right to take it out. The shipped
+ * `VISIBILITY` description is therefore *known inert alone* and *unmeasured in combination*, which
+ * is the same objection M2-14 raised against describing enums inside a change that measures
+ * something else — landing this time on the enum M2-17 exists for. It costs 10 calls and about 25p
+ * to settle, and M2-17's entry says so rather than leaving it implied.
+ *
+ * `staff` resolves to Tour admins and not to a staff flag, because `tour_person.access` is the only
+ * access level the schema has — `20260820232411_rls_policies_sensitive.sql` is the authority and
+ * says so at length. Widening that is a third access level and an ADR change, not an edit here.
+ */
+const VISIBILITY = z
+  .enum(["tour", "staff"])
+  .describe(
+    "Who on this Tour may read the record. `tour` is everyone on it — the crew, the Act, anybody " +
+      "holding an account on this Tour. `staff` is Tour admins only. Where the Source does not " +
+      "say, answer `staff`: a record wrongly marked staff is a gap an admin opens with one tap, " +
+      "and one wrongly readable by everybody is a disclosure nobody notices.",
+  );
 
 /** `HH:MM`, a wall time at the place the record happens — never an instant (docs/adr/0001). */
 const WALL_TIME = z.string().describe("Local wall time as HH:MM, never UTC and never an instant");
@@ -194,7 +296,20 @@ const COLUMNS = {
     ends_at_local: WALL_TIME.optional(),
     day_offset: DAY_OFFSET.optional(),
     timezone: z.string().optional(),
-    location: z.string().optional(),
+    /*
+     * **This description and the `# referring to records` paragraph shipped in one edit and were
+     * measured together, so the 0-of-20-to-15-of-20 in `hotel-word-leak` cannot be attributed to
+     * either alone.** PR #65's review caught the write-up crediting the prompt sentence by itself
+     * while the diff carried both, which is the same confound M2-14 refused to accept from anybody
+     * else. The prompt sentence is the one that names the behaviour — this says only what the
+     * column holds, and on `VISIBILITY`'s measurement a definitional description moves nothing on
+     * its own — but that is an argument and not a run, and the honest statement is that two things
+     * changed. M2-17's entry carries what a third arm would cost.
+     */
+    location: z
+      .string()
+      .optional()
+      .describe("Where on the Day this happens, named — a room, a building, a pull-in"),
     sort_order: z.number().int().optional(),
     notes: z.string().optional(),
   }),
@@ -509,6 +624,12 @@ export function repairDoubleEncodedProposals(text: string | undefined): Proposal
  * `<target>/<number>` stays unambiguous. `sort_order` is the apply order and `applied_id` is what
  * the forward reference resolves against at apply time.
  *
+ * **These instructions outrank a field's `.describe()`, which is not obvious and is measured.** A
+ * description cannot carve an exception out of a rule stated here — M2-17 tried it on `visibility`
+ * and moved nothing until the rule itself gained a section. `VISIBILITY` above carries the numbers
+ * and the reason. So a field the model is not proposing and should be is a change to this string,
+ * not to the schema.
+ *
  * **Vocabulary is CONTEXT.md's, stated once here.** The glossary's `_Avoid_` lines are deliberate,
  * and a model that has read "hotel" in an email will write Hotel unless told the word is
  * Accommodation. The field names are already the column names in the data block (M2-03's triage),
@@ -580,6 +701,12 @@ const INSTRUCTIONS = [
   "booking belongs to a Day that is already above. Order your items so anything referred to comes",
   "first.",
   "",
+  'A place the Source names by reference rather than by name — "the venue", "the winery", where',
+  "the party is sleeping that night — is a record above too, and it lands in a free-text field",
+  "rather than in a handle. Write the name from above into that field. The referring phrase itself",
+  "is not a place: a location reading like the words somebody used tells whoever opens the Day",
+  "Sheet nothing they did not already have. Where nothing above resolves it, leave the field out.",
+  "",
   "# dates and times",
   "",
   "Every time you write is a local wall time at the place it happens. Never convert to UTC and",
@@ -594,13 +721,26 @@ const INSTRUCTIONS = [
   "",
   "# what you may not do",
   "",
-  "You cannot put somebody on a Tour, or change what anybody may see. Access is granted by an",
-  "invite and by nothing else, and no target below writes it. Propose the Person; who they work for",
-  "is a human's decision made elsewhere.",
+  "You cannot put somebody on a Tour. Access is granted by an invite and by nothing else, and no",
+  "target below writes it. Propose the Person; who they work for is a human's decision made",
+  "elsewhere.",
   "",
   "You cannot change the email address on a Person who already exists. Give an address when you",
   "create a Person; on one that is already above, propose anything else about them and leave the",
   "address alone. It is where their next sign-in link is sent.",
+  "",
+  "# who may read a booking or a flight",
+  "",
+  "Travel and an Accommodation booking carry `visibility`, and it is the one field to fill in even",
+  "when the Source says nothing about it. `tour` means everyone on this Tour reads the record;",
+  "`staff` means Tour admins only. Where the Source does not say — which is nearly every Source —",
+  "answer `staff`.",
+  "",
+  'This is the exception to "propose only what the Source says" above, and it is an exception',
+  "because leaving the field out is not neutral. A record with no visibility on it is written",
+  "readable by everyone, and nothing on the approver's screen says a choice was made. Marked",
+  "`staff` and wrong, somebody sees a gap and asks; left readable and wrong, where the party sleeps",
+  "and the code that opens the rooms are on a sheet nobody thinks to check.",
   "",
   "# the set and the van call are marked, and nothing else is",
   "",

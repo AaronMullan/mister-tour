@@ -141,6 +141,33 @@ insert into public.tour_person (id, organization_id, tour_id, person_id, role, a
   )
 on conflict (id) do nothing;
 
+-- The Act, who is also a human on the Tour --------------------------------------------------------
+-- `act` holds Marisol Vance as the thing being toured; this is the same person as a Person, which
+-- is not a duplicate of it. CONTEXT.md keeps the two apart on purpose — an Act is what the Tour is
+-- for and a Person is a human held once, whether or not they ever sign in (docs/adr/0005). No
+-- email, for the reason the Person above has none.
+--
+-- `admin`, not `member`, and that is a real choice rather than a default. `visibility = 'staff'`
+-- resolves to Tour admins (M1a-03), so a `member` does not see where the party sleeps or how it
+-- flies — and since M2-17 the extraction proposes `staff` on those records by default, which would
+-- have left the artist unable to read his own bookings. Role stays free text and carries no access.
+-- Added to the deployed project in the same session, so local and production agree.
+
+insert into public.person (id, organization_id, full_name) values
+  ('b1a5e000-0000-4000-8000-000000000006', 'b1a5e000-0000-4000-8000-000000000001', 'Marisol Vance')
+on conflict (id) do nothing;
+
+insert into public.tour_person (id, organization_id, tour_id, person_id, role, access) values
+  (
+    'b1a5e000-0000-4000-8000-000000000007',
+    'b1a5e000-0000-4000-8000-000000000001',
+    'b1a5e000-0000-4000-8000-000000000003',
+    'b1a5e000-0000-4000-8000-000000000006',
+    'artist',
+    'admin'
+  )
+on conflict (id) do nothing;
+
 -- Deliberately not seeded --------------------------------------------------------------------------
 -- No Events, no Travel, no Accommodation bookings. The routing has no set times, no load-ins, no
 -- flights and no hotels in it, and those are exactly the records that must not be invented: a made

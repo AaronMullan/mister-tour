@@ -718,11 +718,18 @@ setting up `npm run probe:eval`.
   errand built on it was not. **So the two reasons to hold a key are the ones that survive that**:
   it carries a spend cap, and it works where the refresh cannot — a fresh clone, a `git worktree`,
   or CI, none of which have `.vercel/project.json`.
-  **The key carries a $20/month cap** with alerts at 75% and 100%
-  (`--budget 20 --refresh-period monthly --alert-thresholds 75,100`), roughly 360 extractions at
-  M2-04's measured $0.0545 — **a figure M2-12 moved in both directions**: with the prompt cache on, a
-  cold call is about $0.049 and a warm one about $0.028, so how many extractions a $20 cap buys now
-  depends on how close together they fall. **Read the spend with `list`, never `inspect`** — `vercel ai-gateway
+  **The key carries a $50/month cap** with alerts at 75% and 100%
+  (`--budget 50 --refresh-period monthly --alert-thresholds 75,100`) — roughly 2,000 warm calls at
+  M2-17's measured $0.0256, or 1,000 cold at M2-12's $0.049, so how many extractions it buys depends
+  on how close together they fall. It was $20 until M2-17, whose eval work spent $3.63 of it and
+  found the key at $19.77 with a session still running.
+  **A key's budget cannot be edited, which is the thing to know before trying.** There is no
+  `api-keys update` on the CLI at 59.6.2, `PATCH /v1/api-keys/<id>` answers "Nothing to update:
+  provide `name` and/or `metadata`", and guessing at the `ai-gateway/budgets` endpoints risks
+  writing a **scope-level** budget, which is everybody's and would cap production too. So raising a
+  cap means creating a second key at the new figure and repointing `.env.local` — which is what
+  happened, and the old key is left alive rather than removed so the swap stays reversible.
+  `vercel ai-gateway api-keys remove <id>` retires it. **Read the spend with `list`, never `inspect`** — `vercel ai-gateway
 api-keys inspect <id>` prints `budget none` for a key that has one, so it reads as "no cap was
   ever set"; `vercel ai-gateway api-keys list -F json` carries `quota.currentSpend` and
   `quota.limitAmount`. Both measured against this key while it held $0.0545 of spend.
