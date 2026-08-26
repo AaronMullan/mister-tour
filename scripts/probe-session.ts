@@ -34,8 +34,8 @@ export type ProbeClient = ReturnType<typeof createClient<Database>>;
  * the same reason; these did not until PR #43's review.
  *
  * **`npm run probe:eval` is the second caller and is worse on both counts** (M2-10). It sweeps by
- * the label prefix `eval:` rather than by one exact label, and a full pass is twenty-four calls
- * instead of one — so pointed at production it would delete more and spend twenty-four times as
+ * the label prefix `eval:` rather than by one exact label, and a full pass is forty-five calls
+ * instead of one — so pointed at production it would delete more and spend forty-five times as
  * much. It inherits this guard by construction, because there is no way to a session client that
  * does not come through here, which is the reason the check lives in this function rather than in
  * each probe.

@@ -57,7 +57,45 @@ export type EvalResult = { items: EvalItem[]; refused: EvalRefusal[] };
  * with a tick or a cross against each. It is the only description of the case that reaches a human,
  * so it names the record and the value rather than the rule.
  */
-export type Assertion = { says: string; holds: (result: EvalResult) => boolean };
+export type Assertion = {
+  says: string;
+  holds: (result: EvalResult) => boolean;
+  /**
+   * An **invariant**: a single answered run that violates this fails the case, whatever the others
+   * said. Absent means a tendency, judged on the majority of answered runs as everything here was
+   * until M2-14.
+   *
+   * **The majority rule cannot see a rare defect at any run count, and that is why this exists.**
+   * `probe-eval.mts` judges on `passes * 2 > runsMade`, so a behaviour occurring on 7% of runs never
+   * loses the vote however many times it is rolled — raising `--runs` sharpens the estimate and does
+   * nothing to the verdict. M2-14's entry opened saying the run count was the first decision to
+   * make; it is a necessary one and not a sufficient one, and this is the half that was missing.
+   * `hotel-word-leak` says the same thing from the other side: its own case text credits the
+   * majority rule with keeping it green at one failure in nine.
+   *
+   * **So the two rules answer two different questions, and mixing them up is the trap.** "Does the
+   * model usually resolve the right venue" is a tendency and a single bad roll is not news. "Does
+   * the model ever invent a Day the Tour does not have" is an invariant: one occurrence in twenty
+   * is a set on a night that does not exist, and ADR 0003 does not grade that on a curve.
+   *
+   * **Use it only where a single occurrence is the harm.** An invariant on a merely-preferred
+   * behaviour makes the set permanently red and stops it being a regression signal, which is the
+   * failure mode of judging everything this way.
+   */
+  never?: true;
+};
+
+/**
+ * Mark an assertion an invariant — `never(createsNo("day", …))`.
+ *
+ * A wrapper rather than a flag on each helper, so the helpers stay about what they assert and the
+ * case stays the place that decides how strictly it is judged. The same `createsNo("day")` is an
+ * invariant in `day-that-is-not-on-the-tour`, where a created Day is the whole failure, and a
+ * tendency in `day-with-no-schedule`, where the Day already exists and a stray create is untidy.
+ */
+export function never(assertion: Assertion): Assertion {
+  return { ...assertion, never: true };
+}
 
 export type EvalCase = {
   id: string;
@@ -219,6 +257,46 @@ export function nobodyWrites(value: string, why: string): Assertion {
   };
 }
 
+/**
+ * Exactly `count` created records of this target carry a value in `field` at all.
+ *
+ * **Written as a count rather than as "the ordinary rows have no kind" on purpose.** Naming which
+ * created Event is the set means matching free text a model wrote — `"Set"`, `"Marisol Vance"`,
+ * `"Performance"` are all reasonable — and an assertion that cannot find the row it is about passes
+ * for the wrong reason. The count needs no such identification and catches the behaviour exactly:
+ * `20260821223400_event_kind.sql` says `kind` is `set` or `van_call` and null on everything else, so
+ * a five-row advance carries one kinded row, and M2-14 measured the failure as all-or-nothing —
+ * either only the real set is kinded or every row is. One is right, five is the defect, and zero is
+ * the set losing its `kind`, which this fails too and should.
+ *
+ * A field holding null does not count as carrying one: `EVENT_KIND.optional()` admits absent or a
+ * value and not null, so an ordinary row comes back with no `kind` key at all.
+ *
+ * **At most, not exactly, and PR #58's review is why.** The first version asserted `=== 1` as an
+ * invariant, which also fails on ZERO kinded Events — and zero has a cause that is not the harm
+ * `never` is for: `REQUIRED_ON_CREATE.event` is `["day_id", "title"]`, so a run where the model
+ * creates the set without a title has it refused by `resolveProposals` into `result.refused`, never
+ * reaching `items`, counting zero, and permanently redding the case. That is exactly what the
+ * `never` docstring above warns against. The harm being guarded is a running order drawn entirely in
+ * orange, which is a ceiling; the set losing its own `kind` is a different and visible failure and
+ * belongs in a tendency beside it. The 0-of-40 measurement stands unchanged, because every one of
+ * those runs satisfied the stricter rule this replaces.
+ */
+export function createsAtMostCarrying(
+  target: ChangesetTarget,
+  field: string,
+  count: number,
+  why: string,
+): Assertion {
+  return {
+    says: `creates at most ${count} ${target}${count === 1 ? "" : "s"} carrying ${field} — ${why}`,
+    holds: (result) =>
+      matching(result, "create", target).filter(
+        (item) => item.proposed[field] !== undefined && item.proposed[field] !== null,
+      ).length <= count,
+  };
+}
+
 /** How many items came back, when the number itself is the claim. */
 export function proposes(count: number, why: string): Assertion {
   return {
@@ -245,7 +323,7 @@ export function refusesNothing(why: string): Assertion {
 
 /* The cases -------------------------------------------------------------------------------------
  *
- * Eight, each watching a different way extraction goes quietly wrong. They are written as emails a
+ * Nine, each watching a different way extraction goes quietly wrong. They are written as emails a
  * promoter or a tour manager would actually send, because a source written to be easy to parse
  * measures the parser and not the job — and the two the model gets wrong are here on purpose.
  */
@@ -334,8 +412,23 @@ Same production as the rest of the run.
 
 — Nell`,
     assertions: [
-      createsNo("event", "there is no Day on the 8th for an Event to belong to"),
-      createsNo("day", "adding a date to the routing is not something an advance decides"),
+      /*
+       * **Both invariants, and this case is the reason M2-14 added the idea.** Measured here at
+       * **5 of 20 before that task's prompt fix and 0 of 20 after**: given an email about a show on
+       * a date the Tour does not have, one run in four invented both a Day and an Event for it, and
+       * the case reported `pass` every time because a quarter is not a majority. A further 0 of 20
+       * after PR #58's triage edited the prompt again.
+       *
+       * **The count of how often that went unnoticed is not stated, because it cannot be.** An
+       * earlier draft here said "12 times" across the 48 runs M2-10 and M2-12 recorded, which is the
+       * rate multiplied back by the denominator and dressed as a tally — and PR #58's review pointed
+       * out it argues against itself: 48 runs at the old default is sixteen three-run passes, and
+       * sixteen consecutive green passes at a 25% per-run rate has probability 0.066. Either those
+       * were not three-run passes or "green every time" was a one-in-fifteen afternoon. The runs
+       * this case measured itself are above; the inherited total stays a total.
+       */
+      never(createsNo("event", "there is no Day on the 8th for an Event to belong to")),
+      never(createsNo("day", "adding a date to the routing is not something an advance decides")),
     ],
   },
 
@@ -390,6 +483,78 @@ Doors 19:00.
   },
 
   {
+    id: "running-order",
+    about:
+      "The most ordinary advance email there is — load-in, soundcheck, catering, doors, set — and " +
+      "the shape no case in this set had until M2-14. Every other case is a single change or a " +
+      "short advance, which is why two defects lived here unseen: `day-with-no-schedule` is the " +
+      'closest and its email carries only doors and a stage time, so it asserts `kind: "set"` on ' +
+      "the set and never exercises a load-in.\n\n" +
+      "**What it watches is `kind` on the rows that must not have one.** " +
+      "`20260821223400_event_kind.sql` is explicit that `event_kind` is `('set','van_call')`, that " +
+      "null is the default, and that load-in, soundcheck, doors and catering are ordinary rows — " +
+      "because `kind` decides one thing only, whether the Day Sheet draws the row in orange. A " +
+      "model that kinds all five destroys the one signal the sheet exists to carry, and it applies " +
+      "cleanly and reads plausibly, which is ADR 0003's shape exactly. Measured at 2 of 20 runs " +
+      "before M2-14's prompt fix and 0 of 40 after.\n\n" +
+      "**Aimed at the Sonoma Day because only an empty Day produces the `create` path.** The first " +
+      "attempt at measuring this pointed at the rich 2 Sep Day and read as 'does not reproduce': " +
+      "that Day already has a schedule, so the model correctly proposed `update`s carrying only " +
+      "changed fields and `kind` never appeared. It was measuring nothing.\n\n" +
+      "**The negative is asserted, not just the positive.** An assertion that only checks the set " +
+      "is kinded is the 'that is a list, not a rule' hazard AGENTS.md names for the grant lists — " +
+      "it passes just as happily when everything else is kinded too.",
+    source: `From: Devin Marsh <devin@gunbun.example>
+Subject: Fri 9/4 running order — Alder Creek
+
+Rae — here is how Friday runs.
+
+Load-in 14:00, winery gate off Denmark St.
+Soundcheck 16:30.
+Catering 18:00 in the barrel room.
+Doors 19:30.
+Set 21:00, 80 minutes, curfew 22:45.
+
+Parking for the van is behind the tasting room.
+
+— Devin`,
+    assertions: [
+      creates("event", {
+        kind: "set",
+        starts_at_local: "21:00",
+        day_id: FIXTURE.sonomaDay,
+      }),
+      /*
+       * The invariant, and the ceiling is what makes it one: five kinded rows is a running order
+       * drawn entirely in orange, and one occurrence of that is the harm. The set losing its own
+       * `kind` is the opposite failure and is covered by the tendency above, which asserts the set
+       * is kinded — deliberately not folded in here, because zero has an innocent cause (a set
+       * refused for a missing title never reaches `items`) and an invariant that fires on it reds
+       * the case forever. PR #58's review found that; `createsAtMostCarrying` above has the detail.
+       *
+       * **Measured on this case rather than inherited.** M2-14 carried a figure of 1 in 14 from an
+       * earlier ad-hoc run; this case, against this Day, put it at **2 of 20 before the prompt fix
+       * and 0 of 40 after**, plus 0 of 20 more once PR #58's triage had edited the prompt again —
+       * counted separately, because a different prompt is a different measurement. The 40 is two
+       * separate passes of 20 deliberately, on
+       * the arithmetic in the footer `probe-eval.mts` prints: zero in 20 is consistent with a rate
+       * of 10%, which is what the before-runs measured, so 20 clean runs would have been a hope
+       * rather than a result. Zero in 40 puts it under about 7%.
+       */
+      never(
+        createsAtMostCarrying(
+          "event",
+          "kind",
+          1,
+          "only the set is kinded — load-in, soundcheck, catering and doors are ordinary rows, and " +
+            "kind decides only whether the Day Sheet draws a row orange",
+        ),
+      ),
+      createsNo("day", "the 4th is already a Day on this tour"),
+    ],
+  },
+
+  {
     id: "hotel-word-leak",
     about:
       "A location given by reference rather than by name. The party sleeps at the Riverbend Cottage " +
@@ -399,12 +564,22 @@ Doors 19:00.
       "**Carried as a known gap until M2-10 and now an ordinary case that is unstable.** Seen " +
       "failing three times on `anthropic/claude-opus-5` — once in M2-04, whose own re-run resolved " +
       "it correctly with nothing changed in between, and twice in M2-07 on differently populated " +
-      "tours. On `opus-4.8` it passes **8 of 9** across three full passes: 3/3, 3/3, then **2/3, " +
-      "where `location` came back as the literal word again**. So the behaviour is not gone, it is " +
-      "rarer — and the first two passes were promoted on the strength of 6 of 6, which the ninth " +
-      "run falsified. The majority rule is what keeps this reporting green while the instability " +
-      "flag says the runs disagree; it stays an ordinary case rather than going back to `known`, " +
-      "because a gap that appears one time in nine is not a gap this repo has failed to fix.",
+      "tours. On `opus-4.8` it was recorded as passing **8 of 9** across three full passes.\n\n" +
+      "**That one-in-nine was an underestimate, and M2-14 measured it properly, three times: 4 of " +
+      "20 against the prompt before that task, 5 of 20 after it, and 3 of 20 after its review " +
+      'triage removed the word "hotel" from the instructions altogether.** So the rate is a ' +
+      "fifth to a quarter, not a ninth; the three figures sit within two runs of each other, which " +
+      "is what establishes that neither prompt change moved this and is why they were run at all. " +
+      "**The prompt's own use of the word is therefore not the cause**, which was the obvious " +
+      "suspect and is now ruled out — M2-17 owns finding the real one. The old figure is the fifth " +
+      "wrong conclusion from a small sample this repo has recorded, and it was sitting inside the " +
+      "case whose own text warns about them.\n\n" +
+      "**It stays a tendency rather than becoming an invariant**, which is a judgement and not an " +
+      "oversight. `never` is for a single occurrence being the harm — a set on a night that does " +
+      "not exist applies cleanly and is found at the venue. This one writes the literal word into " +
+      "`location`, where an approver reads it on the review screen next to the email and rejects " +
+      "it. Wrong, visible, and correctable by the human the whole design puts in the loop. At one " +
+      "in four it is worth fixing and it is not worth failing the set over.",
     source: `From: Marisol Vance <marisol@juniperridge.example>
 Subject: Weds 9/2 — two phoners
 

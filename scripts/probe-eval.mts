@@ -2,20 +2,22 @@
  * Run the extraction eval set (M2-10) and report what the model does — repeatedly, because once is
  * not a measurement.
  *
- *   npm run probe:eval              # every case, three runs each
+ *   npm run probe:eval              # every case, five runs each
  *   npm run probe:eval -- --runs 1  # one run each; reports, and refuses to call it a result
  *   npm run probe:eval -- set-time-moves hotel-word-leak
  *
- * **This costs money, which is why it is a probe and not part of `npm run db:test` or of CI.** Eight
- * cases at three runs is twenty-four calls. Measured at 185,697 input and 3,386 output tokens —
- * **$1.01 before M2-12 and about $0.53 after it**, because a pass keeps one cache entry warm from
- * end to end and reads it on every call. A cold single call is nearer four cents than two. CI has no gateway credential by design
+ * **This costs money, which is why it is a probe and not part of `npm run db:test` or of CI.** Nine
+ * cases at five runs is forty-five calls, about a dollar; it was eight at three, twenty-four calls
+ * and half that, until M2-14 added a case and raised the default. The old pass was measured at
+ * 185,697 input and 3,386 output tokens — **$1.01 before M2-12 and about $0.53 after it**, because a
+ * pass keeps one cache entry warm from end to end and reads it on every call, so about $0.022 a
+ * call and near a dollar at today's default. A cold single call is nearer four cents than two. CI has no gateway credential by design
  * (production authenticates by OIDC and the API key is the laptop's — AGENTS.md), and a check that
  * spends on every pull request is a check somebody turns off.
  *
  * It is **not** the only thing here that costs money, which an earlier version of this sentence
  * claimed: `scripts/probe-extract.mts` says "Costs a model call." in its second line and has since
- * M2-04. It is the only one that costs two dozen.
+ * M2-04. It is the only one that costs dozens.
  *
  * **What it exists to make possible is comparing two prompts**, which is the thing M2-04 could not
  * do and said so: its two observations disagreed with each other across a single pair of runs, and
@@ -50,7 +52,23 @@ import { seededTourId, signedInClient } from "./probe-session";
  */
 const LABEL = "eval:";
 
-const DEFAULT_RUNS = 3;
+/**
+ * **Five, up from three, and the number is the smaller half of what M2-14 changed here.**
+ *
+ * Three was chosen so a majority needs two, which is the least that can be a majority at all. It is
+ * enough to tell a stable behaviour from a coin flip and it is not enough to say anything about a
+ * rare one: three clean runs bound an invariant's rate below 63%, which the footer prints and which
+ * is the honest reading of a clean report at that default.
+ *
+ * Five costs about a dollar for the whole set against three's fifty cents and bounds a clean
+ * invariant at 45%. **Neither is a measurement of a rare defect**, and no affordable default is:
+ * M2-14 measured `kind` at 2 of 20 before fixing it, and taking a clean result on that to 95%
+ * confidence took forty runs, which is what it ran. That is what `--runs 20` and `--runs 40` on the
+ * two or three cases in question are for, and the footer prints the bound a given report earned — so
+ * the default is a routine regression sweep that states its own limits rather than a number
+ * pretending to be enough.
+ */
+const DEFAULT_RUNS = 5;
 
 /**
  * A gap between calls, because a full pass is two dozen of them back to back.
@@ -395,13 +413,32 @@ async function main(): Promise<void> {
   let runsAnswered = 0;
   let broken = 0;
 
-  const summary: { probe: EvalCase; passes: number; runsMade: number }[] = [];
+  const summary: {
+    probe: EvalCase;
+    passes: number;
+    runsMade: number;
+    /** Runs whose assertions were checked — `runsMade` minus the unusable ones. */
+    graded: number;
+    /** How many graded runs violated each assertion, indexed alongside `probe.assertions`. */
+    violations: number[];
+  }[] = [];
 
   for (const probe of chosen) {
     console.log(`${probe.id}${probe.known ? "   [known gap]" : ""}`);
 
     let passes = 0;
     let runsMade = 0;
+    /*
+     * **Runs whose assertions were actually checked**, which is not `runsMade` and is the
+     * denominator every invariant figure below wants. `runsMade` counts a run that answered; an
+     * *unusable* answer — schema violation, truncation — increments it and then `continue`s past the
+     * grading, so it is in the denominator having been in no numerator. This repo has recorded
+     * schema-violation rates of 20–38% on some sources, so that is not a rounding error: five runs
+     * with three unusable would report "1 of 5" for something seen on 1 of 2. Raised by PR #58's
+     * review, which found the same off-by-a-denominator in both places it is printed.
+     */
+    let graded = 0;
+    const violations = probe.assertions.map(() => 0);
 
     for (let run = 0; run < runs; run += 1) {
       let outcome: RunOutcome | null = null;
@@ -447,8 +484,15 @@ async function main(): Promise<void> {
         cacheReadKnown += 1;
       }
 
+      graded += 1;
+      probe.assertions.forEach((_, index) => {
+        if (!outcome.held[index]) violations[index] += 1;
+      });
+
       const failed = probe.assertions
-        .map((assertion, index) => (outcome.held[index] ? null : assertion.says))
+        .map((assertion, index) =>
+          outcome.held[index] ? null : `${assertion.never ? "NEVER: " : ""}${assertion.says}`,
+        )
         .filter((says): says is string => says !== null);
 
       console.log(
@@ -460,25 +504,42 @@ async function main(): Promise<void> {
       }
     }
 
-    summary.push({ probe, passes, runsMade });
+    summary.push({ probe, passes, runsMade, graded, violations });
     console.log("");
   }
 
   /*
-   * The verdict, and the two ways it can be wrong on purpose.
+   * The verdict, and the three ways it can be wrong on purpose.
    *
-   * A case is judged on the majority of the runs that answered, not on any single one — that is the
-   * whole reason for running more than once, and without it a 1-in-3 flake reads as a regression.
-   * `--runs 1` therefore reports and refuses to conclude: it prints the same lines and exits 0
-   * whatever they say, because one call cannot distinguish the two.
+   * A **tendency** is judged on the majority of the runs that answered, not on any single one — that
+   * is the whole reason for running more than once, and without it a 1-in-3 flake reads as a
+   * regression. `--runs 1` therefore reports and refuses to conclude: it prints the same lines and
+   * exits 0 whatever they say, because one call cannot distinguish the two.
+   *
+   * **An invariant is judged on every run, and M2-14 added it because the majority rule is blind in
+   * exactly the place ADR 0003 cares about.** `passes * 2 > runsMade` cannot be lost by a behaviour
+   * occurring on 7% of runs at ANY run count — so `--runs 50` reports the `kind` defect green just
+   * as `--runs 3` does, and the entry that opened this task calling the run count "the first
+   * decision" was naming a necessary change and not a sufficient one. An assertion marked `never` in
+   * `eval-cases.ts` fails the case on a single violation, because one invented Day is a set on a
+   * night that does not exist.
+   *
+   * **A clean invariant is a bound and not a proof, which the footer states rather than implying.**
+   * Zero violations in N runs is consistent with any rate under `1 - 0.05^(1/N)` at 95% — five runs
+   * bound a rate below 45% and prove nothing about a defect at 7%. Saying so is the difference
+   * between "the fix worked" and "the fix was not measured", and both M2-10 and M2-12 ended with a
+   * wrong conclusion drawn from a small sample; M2-14 found two more, one of them in this file's own
+   * footer arithmetic.
    */
   console.log("─".repeat(72));
 
   let regressions = 0;
   let surprises = 0;
   let unanswered = 0;
+  /** Cases with a violated invariant, which fail the run even under `--runs 1`. See below. */
+  let invariantsViolated = 0;
 
-  for (const { probe, passes, runsMade } of summary) {
+  for (const { probe, passes, runsMade, graded, violations } of summary) {
     /*
      * **A case no run answered is not a case that failed**, and the first version of this loop said
      * it was — `passes * 2 > runsMade` is false for 0/0, so a case whose every call was refused by
@@ -498,20 +559,84 @@ async function main(): Promise<void> {
 
     const majority = passes * 2 > runsMade;
     const stable = passes === 0 || passes === runsMade;
-    const shape = probe.known ? (majority ? "FIXED?" : "known") : majority ? "pass" : "FAIL";
+
+    /*
+     * A violated invariant is the case's verdict on its own, so `held` is what a *passing* case
+     * needs on both counts. Reported with its rate rather than as a bare cross, because "1 of 20"
+     * and "20 of 20" are the same word here and are not the same news: the first is the rare defect
+     * this rule exists to surface and the second is something categorically broken.
+     */
+    /*
+     * Not `broken`, which is the outer counter for runs that never answered. This file is careful
+     * everywhere else that `broke` means "no answer" — `RunOutcome.broke`, `ATTEMPTS_PER_RUN`'s
+     * note about the distinction `runOnce` draws — and a block-scoped shadow of exactly that word
+     * inside the verdict loop is one edit away from reading the wrong one. Raised by PR #58.
+     */
+    const violated = probe.assertions
+      .map((assertion, index) => ({ assertion, seen: violations[index] }))
+      .filter(({ assertion, seen }) => assertion.never === true && seen > 0);
+
+    const held = majority && violated.length === 0;
+    const shape = probe.known ? (held ? "FIXED?" : "known") : held ? "pass" : "FAIL";
 
     console.log(
       `${shape === "pass" || shape === "known" ? TICK : CROSS}${probe.id.padEnd(26)} ` +
         `${passes}/${runsMade}${stable ? "" : "  (unstable — the runs disagree)"}`,
     );
 
-    if (probe.known && majority) {
+    for (const { assertion, seen } of violated) {
+      console.log(`        NEVER, and it did on ${seen} of ${graded}: ${assertion.says}`);
+    }
+
+    if (violated.length > 0) invariantsViolated += 1;
+
+    if (probe.known && held) {
       surprises += 1;
       console.log(`        this was a known gap and it just passed. Why? ${probe.known}`);
     }
-    if (!probe.known && !majority) {
+    if (!probe.known && !held) {
       regressions += 1;
     }
+  }
+
+  /*
+   * What a clean run of this length could and could not have seen. Printed unconditionally because
+   * the number it corrects is the one a reader supplies themselves: a page of ticks reads as "the
+   * model does not do this", and at the default it means "not more than about half the time".
+   *
+   * **The exact bound, not the rule of three, and the first version printed the rule of three while
+   * every sentence describing it quoted the exact one.** `3/n` is a large-`n` approximation: at the
+   * default of five runs it says 60% where the real 95% upper bound for zero in five is 45%, so the
+   * harness overclaimed by fifteen points in the one place written to stop it overclaiming. The
+   * closed form for "no occurrences in n draws" is `1 - 0.05^(1/n)` and is exact at every n, which
+   * matters most at the small ones this default lives in. Found by PR #58's review, which caught it
+   * by running the formula against the prose.
+   *
+   * **The denominator is the smallest graded count among the cases that carry an invariant**, which
+   * is three corrections in one line. Not `runsMade`, which counts an unusable answer it never
+   * graded. Not `Math.max`, which reports the luckiest case's depth as though it were everyone's.
+   * And not every case, because a case with no invariant contributes no evidence about one — under
+   * `--runs 20 running-order nothing-changed` with eight of `running-order`'s calls refused, the
+   * first version claimed a twenty-run bound for an invariant graded twelve times.
+   */
+  const withInvariants = summary.filter(({ probe }) =>
+    probe.assertions.some((assertion) => assertion.never === true),
+  );
+
+  const invariants = withInvariants.reduce(
+    (count, { probe }) => count + probe.assertions.filter((a) => a.never === true).length,
+    0,
+  );
+
+  if (invariants > 0) {
+    const shallowest = Math.min(...withInvariants.map(({ graded }) => graded));
+    const bound = shallowest > 0 ? (1 - 0.05 ** (1 / shallowest)) * 100 : 100;
+    console.log("");
+    console.log(
+      `  ${invariants} invariant assertion(s), the least-graded of them over ${shallowest} run(s). ` +
+        `A clean one there bounds its rate below about ${bound.toFixed(0)}% at 95% confidence and ` +
+        `says nothing under that. Halving a bound costs roughly double the runs.`,
+    );
   }
 
   console.log("");
@@ -562,12 +687,31 @@ async function main(): Promise<void> {
     process.exitCode = 1;
   }
 
+  /*
+   * **`--runs 1` refuses to conclude about a tendency and still fails on a violated invariant**, and
+   * the first version of this exempted both. The rationale for the refusal is entirely about
+   * non-determinism — "a model is not deterministic, so one call cannot tell a flake from a
+   * regression" — which is an argument about the majority rule and about nothing else. An invariant
+   * is the assertion class defined as decidable from a single run: `never` means one occurrence is
+   * the harm, so a run that invents a Day has produced the evidence, and printing `NEVER, and it did
+   * on 1 of 1` above a zero exit is the harness disagreeing with itself in eight lines. Raised by PR
+   * #58's review, which found the exemption landing on exactly the assertions built to survive it.
+   */
   if (runs === 1) {
     console.log("");
     console.log(
       "--runs 1: reported, not concluded. A model is not deterministic and this repo has the " +
-        "measurement to prove it (M2-04) — exiting 0 whatever the lines above say.",
+        "measurement to prove it (M2-04) — so no tendency above is a result, whatever it says. " +
+        (invariantsViolated > 0
+          ? `But ${invariantsViolated} invariant(s) were violated, and one occurrence is what an ` +
+            "invariant means. Failing on those."
+          : "Exiting 0."),
     );
+
+    if (invariantsViolated > 0) {
+      process.exitCode = 1;
+    }
+
     return;
   }
 

@@ -120,7 +120,29 @@ export const EXTRACTION_MODEL = "anthropic/claude-opus-4.8";
  * there.
  */
 const DAY_TYPE = z.enum(["show", "travel", "off", "press", "rehearsal"]);
-const EVENT_KIND = z.enum(["set", "van_call"]);
+/**
+ * **The only enum here whose normal answer is no answer**, which the bare `z.enum()` could not say.
+ *
+ * `20260821223400_event_kind.sql` is explicit that null is the default and that load-in, soundcheck,
+ * doors and catering are ordinary rows, because `kind` decides one thing only: whether the Day Sheet
+ * draws that line in orange. M2-14 measured the model kinding every Event `set` on 2 of 20 runs
+ * against a five-row advance — all-or-nothing, either only the real set is kinded or every row is —
+ * and a full advance rendered that way carries no signal at all. With this description and the
+ * prompt section beside it: **0 of 40**, which is `running-order` in `scripts/eval-cases.ts`.
+ *
+ * **The other three enums are still bare and that is a deliberate scope line, not an oversight.**
+ * `DAY_TYPE`, `TRAVEL_MODE` and `VISIBILITY` carry no description either, and `visibility` (tour vs
+ * staff) is at least as unguessable as this was. M2-14 measured `kind` and fixed `kind`; describing
+ * three more enums in the same change would move behaviour nothing in this task measures, which is
+ * how a before-and-after stops meaning anything. Carried in that entry as its own task.
+ */
+const EVENT_KIND = z
+  .enum(["set", "van_call"])
+  .describe(
+    "Only the performance itself (`set`) and the departure the party must be in the van for " +
+      "(`van_call`). Leave it out entirely on every other Event — load-in, soundcheck, catering, " +
+      "doors, press. Absent is the normal answer.",
+  );
 const TRAVEL_MODE = z.enum(["flight", "drive", "bus", "train", "ferry", "other"]);
 const VISIBILITY = z.enum(["tour", "staff"]);
 
@@ -277,9 +299,17 @@ export const REFERENCE_COLUMNS = {
  * at all — `day.timezone` defaults to `'UTC'` and `day.day_type` to `'show'`, so an approver sees
  * nothing missing and the Day is written on the wrong zone. `src/lib/tour/dates.ts` is explicit
  * that the per-Day zone is what "today" resolves against, which makes a silently-UTC Day a Day Sheet
- * that flips date for everybody reading it in California. The instructions tell the model to state
- * both; where a Source genuinely does not say, a refusal a human can act on beats a default nobody
- * chose. Found by PR #43's review.
+ * that flips date for everybody reading it in California. Where a Source genuinely does not say, a
+ * refusal a human can act on beats a default nobody chose. Found by PR #43's review.
+ *
+ * **The `day` row is now a backstop rather than a rule the model is working to, and M2-14 is why.**
+ * The instructions used to carry a "# a new Day needs three things" section telling the model to
+ * state both, and that section was one of the mechanisms behind a model inventing a Day for a date
+ * the Tour does not have — measured at 5 of 20 runs, alongside a worked example whose item 1 created
+ * one. The prompt now says never to create a Day at all. This entry stays exactly as it is: the
+ * prompt is where the policy lives and this is where the table's own floor lives, and a guard that
+ * only holds while the prompt is obeyed is not a guard. If a model creates a Day anyway, the columns
+ * still have to be there.
  */
 const REQUIRED_ON_CREATE = {
   day: ["date", "day_type", "timezone"],
@@ -454,8 +484,13 @@ export function repairDoubleEncodedProposals(text: string | undefined): Proposal
  * **The `item/<n>` rule reconciles this file with the legend rather than contradicting it.** The
  * grounding context tells the model "never write a handle for a record you are proposing to
  * create", which is right and is what stops an invented `day/9` from resolving to nothing. But a
- * single advance routinely books a hotel for a Day the same advance adds, so a forward reference
- * has to exist. M2-01 left the convention to M2-04 and M2-06 to settle and this is it: `item/<n>`,
+ * single advance routinely introduces an Accommodation and books it in the same breath, or names a
+ * Venue contact who is not on file yet, so a forward reference has to exist. **That sentence used to
+ * say "books a hotel for a Day the same advance adds", and M2-14 falsified it in this same file**:
+ * the instructions now say never to create a Day, so the one worked example the convention was
+ * justified by is a shape the prompt forbids. Caught by PR #58's review rather than by the
+ * post-widening grep, which filters any file the diff touched and this file is the diff.
+ * M2-01 left the convention to M2-04 and M2-06 to settle and this is it: `item/<n>`,
  * 1-based over the returned list, in a namespace no `changeset_target` occupies, so
  * `<target>/<number>` stays unambiguous. `sort_order` is the apply order and `applied_id` is what
  * the forward reference resolves against at apply time.
@@ -477,9 +512,10 @@ const INSTRUCTIONS = [
   "",
   "# the words for things",
   "",
-  "A Day is one working date. An Event is something at a clock time on a Day — load-in, doors, the",
-  "set, the van call. A Venue is a place the Act performs and outlives the Tour; an Accommodation",
-  "is a place the party sleeps and also outlives the Tour, while a booking of one belongs to a Day.",
+  "A Day is one working date. An Event is anything at a clock time on a Day — load-in, soundcheck,",
+  "catering, doors, the set. A Venue is a place the Act performs and outlives the Tour; an",
+  "Accommodation is a place the party sleeps and also outlives the Tour, while a booking of one",
+  "belongs to a Day.",
   "Travel is a movement of people and belongs to one Day. A Person is a human, held once whether or",
   "not they ever sign in. Say Accommodation and not Hotel, Person and not User, Day and not Date.",
   "",
@@ -490,8 +526,9 @@ const INSTRUCTIONS = [
   "Source does not contain — a wrong confirmation code or a set time an hour out reads exactly like",
   "a right one and is discovered at the venue.",
   "",
-  "Prefer updating a record over creating a second one. A room, a hotel or a person named in the",
-  "Source is very often already above under a slightly different name; resolve it to that handle.",
+  "Prefer updating a record over creating a second one. A room, an Accommodation or a Person named",
+  "in the Source is very often already above under a slightly different name; resolve it to that",
+  "handle.",
   "Create a new record only when nothing above is the same thing. If a Source moves a set time,",
   "that is an update to the existing Event, not a second Event beside it.",
   "",
@@ -504,9 +541,11 @@ const INSTRUCTIONS = [
   "Refer to a record that already exists by its handle, exactly as written above: `day/3`,",
   "`venue/1`. The rule above stands — never invent a handle for something you are creating. To",
   "refer instead to a record proposed earlier in your own list, write `item/<n>`, counting your",
-  "items from 1. A hotel booked for a Day this same Source adds is",
-  '`{"target": "accommodation_booking", "proposed": {"day_id": "item/1"}}` where item 1 creates the',
-  "Day. Order your items so anything referred to comes first.",
+  "items from 1. A booking at an Accommodation this same Source introduces is",
+  '`{"target": "accommodation_booking", "proposed": {"day_id": "day/3", "accommodation_id":',
+  '"item/1"}}` where item 1 creates the Accommodation — the Day is an existing handle, because a',
+  "booking belongs to a Day that is already above. Order your items so anything referred to comes",
+  "first.",
   "",
   "# dates and times",
   "",
@@ -530,14 +569,29 @@ const INSTRUCTIONS = [
   "create a Person; on one that is already above, propose anything else about them and leave the",
   "address alone. It is where their next sign-in link is sent.",
   "",
-  "# a new Day needs three things",
+  "# the set and the van call are marked, and nothing else is",
   "",
-  "A Day you create must carry `date`, `day_type` and `timezone`, and the last two are the ones",
-  "worth care: both have defaults that will be applied silently if you leave them out, so a Day with",
-  "no zone is written as UTC and reads as the wrong date to everybody on the tour. Infer the zone",
-  "from the city or the country where the Source makes that unambiguous. Where it does not, leave",
-  "the field out and let the proposal be refused — a human adding one Day by hand costs less than a",
-  "Day Sheet that is quietly a day off.",
+  "`kind` on an Event has two values and both are rare. `set` is the performance itself. `van_call`",
+  "is the departure the whole party has to be in the van for. Every other Event leaves `kind` out",
+  "entirely — load-in, soundcheck, catering, doors, curfew, press, a phoner.",
+  "",
+  "It is not a label for what the row is; the title already says that. It decides one thing: whether",
+  "the Day Sheet prints that line in orange. A running order with five orange lines carries no",
+  "signal at all, so marking a load-in as a set does not mislabel one row, it destroys the only",
+  "thing the mark is for.",
+  "",
+  "# the Tour's dates are not yours to change",
+  "",
+  "Never create a Day. The dates a Tour runs are settled by a human before any Source arrives, and",
+  "the Days above are all of them. A date the Source mentions that is not above — a show added to",
+  "the end of the run, a date the promoter has moved — is a routing change somebody makes",
+  "deliberately, and an advance is not where it happens.",
+  "",
+  "So an Event, a Travel or a booking can only belong to a Day that is already above. Where the",
+  "Source describes work on a date the Tour does not have, propose nothing for it: not the Day, not",
+  "the Event you would hang off it, and above all not that Event moved onto some other Day so that",
+  "it has somewhere to go. A set on the wrong night applies cleanly, reads correctly, and is",
+  "discovered at the venue.",
 ].join("\n");
 
 /** The instructions, exposed whole so M2-10's eval set can diff a prompt change rather than guess. */

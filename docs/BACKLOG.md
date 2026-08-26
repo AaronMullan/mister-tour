@@ -3076,6 +3076,9 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
 - [x] **M2-10** Extraction eval set — eight real emails with expected output, so changes to the
       prompt are measurable rather than vibes. `npm run probe:eval`.
       **Eight cases, three runs each, and the repetition is the point rather than thoroughness.**
+      (Nine cases and five runs since M2-14, which also added the invariant assertions that decide a
+      case on every run rather than on the majority. The reasoning below is unchanged and is why
+      more than one run is taken at all.)
       M2-04 measured the reason in this codebase rather than in general: two phoners "from the hotel"
       became `location: "Hotel"` on one call and resolved correctly to `"Riverbend Cottage Inn"` on the
       next, with nothing changed in between. So a case is only a result when it has run more than
@@ -3142,14 +3145,19 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       rule turned on its author: a case is only a result when it has run more than once, and six is
       still a small number. It stays an ordinary case rather than reverting to `known`, because
       something appearing one time in nine is not a gap this repo has failed to fix; the majority rule
-      keeps the suite green and the instability flag says the runs disagree.
+      keeps the suite green and the instability flag says the runs disagree. **M2-14 measured that
+      rate properly at twenty runs a side and it is 4 or 5 in 20, not 1 in 9** — so the sentence
+      above is right about the mechanism keeping it green and wrong about the number, which is the
+      fifth instance of this entry's own headline finding. The case carries the corrected figure.
       **Three headline revisions in one task, all in the same direction — concluding early from too
       few runs.** The eval's own subject matter, arrived at from the inside.
       **Two cases are unstable, and they differ in cause and in rate.** Roughly one run in four of
       `day-that-is-not-on-the-tour` invents **both a Day and an Event for the 8th** — a date the Tour
       does not have — while the rest correctly propose nothing. That is the dangerous shape: it
       applies cleanly and puts a 21:30 set on a night that does not exist. `hotel-word-leak` is the
-      other, at one in nine, and is a wrong value rather than an invented record.
+      other, at one in nine — **re-measured by M2-14 at a fifth to a quarter** — and is a wrong value
+      rather than an invented record. The Day figure held up: M2-14 read it at 5 of 20 before fixing
+      it.
       **Schema violations are a third thing and their rate is about the source, not the case name.**
       The first two passes put `person-already-on-file` at 3 `schema_violation` in 8 calls — about
       38%, and an earlier draft of this entry called it "one run in six" by computing it from a 3/3
@@ -3573,59 +3581,92 @@ json`, never `inspect`**: `inspect` prints `budget none` for a key that has a $2
       **The diff did not grow in shape between rounds**, which is the PR #47 tell AGENTS.md names:
       every fix corrected a line or a sentence, and none of them redesigned the matcher.
 
-- [ ] **M2-14** Extraction proposes records the Tour cannot have. Two behaviours, one prompt, one
-      instrument — `npm run probe:eval` measures both before and after, **at a run count this task
-      has to raise before it can conclude anything.**
-      **The instrument cannot see one of the two defects at its default, and that is a precondition
-      rather than a detail.** `scripts/probe-eval.mts:53` is `DEFAULT_RUNS = 3` and a case is judged
-      on `passes * 2 > runsMade` — the majority of answered runs. The `kind` behaviour below measures
-      at **1 in 14, about 7%**, so three runs report it green essentially always, and a fix would
-      "pass" against a suite that never saw the bug. `hotel-word-leak` at one in nine is already held
-      green by exactly this rule, which M2-10 recorded. Both M2-10 and M2-12 end with the same
-      finding — four wrong conclusions from small samples between them — so the number of runs is
-      the first decision this task makes, not the last.
-      **The invented Day, handed over by M2-10 and M2-12.** `day-that-is-not-on-the-tour` fails about
-      one run in four across 48 measured runs: given an email about a show on a date the Tour does
-      not have, the model invents both a Day and an Event for it. That is ADR 0003's exact shape —
-      it applies cleanly, reads plausibly, and puts a set on a night that does not exist. It is live
-      in shipped behaviour. M2-08 and M2-09 widen the intake onto it, which is the argument for
-      doing this first.
-      **`kind` on ordinary schedule rows, found by M2-12's production verification and new here.**
-      `20260821223400_event_kind.sql` is explicit that `event_kind` is `('set','van_call')`, that
-      null is the default, and that load-in, soundcheck, doors and catering are ordinary rows which
-      must be null — because `kind` decides one thing only, whether the Day Sheet draws the row in
-      orange. The model kinds every Event `set`, so a full advance renders five orange rows and the
-      one signal the sheet exists to carry is destroyed. Measured: **1 of 14 answered local runs**
-      against the empty Sonoma Day, plus the single production run, which was the bad roll. The mode
-      is all-or-nothing — either only the real set is kinded, or every row is.
-      **There are three contributing mechanisms, and the first draft of this entry named one.**
-      Worth having all three before editing anything, because fixing only the schema may not move it. 1. **`extract.ts:156` is `kind: EVENT_KIND.optional()` with no `.describe()`**, so the model
-      receives a two-value optional enum and no statement that omitting it is the normal case.
-      **This is not the anomaly the first draft called it** — `DAY_TYPE`, `TRAVEL_MODE` and
-      `VISIBILITY` at `extract.ts:122-125` are bare `z.enum()` too, while `WALL_TIME` directly
-      below them carries a description. So the enums as a _class_ carry nothing, and `visibility`
-      (tour vs staff) is at least as unguessable as `kind`. That widens the fix and is worth
-      knowing before scoping it. 2. **The grounding context never shows an Event with `kind` absent.** `field()` in
-      `src/lib/tour/grounding.ts:805` filters null and empty values out of every row — deliberately,
-      and the comment says why — so an ordinary Event is written with no `kind=` at all. The model
-      sees eight ordinary rows on the rich 2 Sep fixture Day and not one of them demonstrates the
-      null convention, because absence is invisible rather than exemplary. 3. **The prompt's own glossary lists the ordinary rows beside the kinded ones.**
-      `extract.ts:404` reads "An Event is something at a clock time on a Day — load-in, doors, the
-      set, the van call", which puts two rows that must be null in the same breath as the two that
-      must not be.
-      **Why neither behaviour was caught, and it is the same reason for both: no eval case is a full
-      running order.** Every case in `scripts/eval-cases.ts` is a single change or a short advance —
-      a stage time, doors, a contact. `day-with-no-schedule` is the closest and its email has only
-      doors and a stage time, so it asserts `kind: "set"` on the set and never exercises a load-in.
-      The most ordinary advance email there is — load-in, soundcheck, doors, set, catering — is not
-      in the set. **A case of that shape is part of this task**, and it wants `kind` asserted absent
-      on the ordinary rows, not just present on the set. An assertion that only checks the positive
-      is the "list, not a rule" hazard AGENTS.md names for the grant lists.
-      **Reproduce before believing, which cost a wrong conclusion on the way here.** The first local
-      run of this aimed at the 2 Sep Day and returned `kind` null everywhere, which reads as "does
-      not reproduce". It was measuring nothing: the fixture already has a schedule on 2 Sep, so the
-      model correctly proposed `update`s carrying only changed fields, and `kind` never appeared.
-      Only a Day with no Events produces the `create` path that production is on. Aim this at 9/4.
+- [x] **M2-14** Extraction proposes records the Tour cannot have. Two behaviours, one prompt, one
+      instrument.
+      **The instrument was the task, and the entry named the wrong half of it.** This opened saying
+      the run count was the first decision to make, because the `kind` behaviour at about 7% is
+      invisible to three runs. That is true and it is not the blocker. `probe-eval.mts` judged a case
+      on `passes * 2 > runsMade`, and **a majority cannot be lost by a behaviour that occurs on a
+      quarter of runs at any run count** — `--runs 50` reports it green exactly as `--runs 3` does.
+      So raising the number sharpens an estimate nothing reads and leaves the verdict untouched.
+      Measured, and this is the whole argument in two lines: `day-that-is-not-on-the-tour` scored
+      **15/20** and `running-order` **18/20** before the fix, both comfortable majorities, both
+      reporting `pass`, while violating their invariants on 5 and 2 runs.
+      **So assertions have two kinds now.** An `Assertion` carries an optional `never`, and
+      `never(...)` in `eval-cases.ts` marks one: a single answered run that violates it fails the
+      case, whatever the others said. Everything else keeps the majority rule. The two answer
+      different questions — "does the model usually resolve the right venue" is a tendency and one
+      bad roll is not news; "does the model ever invent a Day the Tour does not have" is not.
+      `hotel-word-leak` had been saying this from the other side since M2-10: its own case text
+      credits the majority rule with keeping it green.
+      **`DEFAULT_RUNS` went 3 → 5, and the honest part is the footer rather than the number.** No
+      affordable default measures a rare defect: five runs cost about a dollar for the whole set and
+      bound a clean invariant below roughly 45%. The report now prints the rule of three on every
+      run — zero occurrences in N runs is consistent with any rate under about 3/N — so a page of
+      ticks says what it could not have seen instead of reading as proof. At the old default that
+      sentence reads "cannot bound below 100%", which is the correct verdict on every clean report
+      this harness has ever produced.
+      **The invented Day: 5 of 20 before, 0 of 20 after, and 0 of 20 again after the review triage
+      edited the prompt a second time.** A 25% rate producing zero in twenty runs has probability
+      0.3%, so this one is established.
+      **`kind`: 2 of 20 before, 0 of 40 after**, and the second twenty was run precisely because the
+      first was not a result. Zero in 20 is consistent with the 10% the before-runs measured; zero in
+      40 puts it under about 7%. A further 0 of 20 after the triage's prompt edits, counted
+      separately rather than pooled with the 40 — a different prompt is a different measurement. The entry's inherited figure of 1 in 14 came from an ad-hoc run
+      against a different Day and is superseded by the case's own numbers.
+      **The fourth mechanism, which this entry did not have and which is probably the largest.** It
+      named three contributors for `kind` and none for the invented Day — but the prompt _taught_
+      Day creation. `INSTRUCTIONS` carried a "# a new Day needs three things" section on how to
+      create one, and the worked example for forward references was a booking whose `item/1` created
+      the Day. The model inventing a Day for the 8th was the prompt working as written. Both are
+      gone: a "# the Tour's dates are not yours to change" section says never to create a Day and
+      names the failure — not the Day, not the Event hung off it, and above all not that Event moved
+      onto some other Day so it has somewhere to go — and the example now creates an Accommodation.
+      **Mechanism 2 was weaker than stated and is deliberately not fixed.** The entry said the
+      grounding context never demonstrates `kind` absent, so the null convention is invisible.
+      `HOW_TO_READ` in `grounding.ts` already states it in words: "A field that is missing from a
+      line has no value on that record." So the convention is stated and merely not exemplified, and
+      the fix on offer — making `field()` emit empty pairs — would spend a token on every empty
+      field of every row, forever, to re-say a sentence already in the prompt. The two that were
+      fixed are cheap by comparison: `EVENT_KIND` gained a `.describe()` saying absent is the normal
+      answer, and `kind` got its own prompt section explaining that it decides one thing, whether the
+      Day Sheet prints the line orange, so five orange lines destroy the only signal the mark
+      carries.
+      **`REQUIRED_ON_CREATE.day` stays**, and the split is deliberate: the prompt is where the policy
+      lives and the resolver is where the table's floor lives. A guard that only holds while the
+      prompt is obeyed is not a guard.
+      **Prompt edits cost a re-cache and not an ongoing increase**, which is worth knowing before
+      flinching at one. M2-12's breakpoint sits at the end of `INSTRUCTIONS`, so a change re-writes
+      that prefix once — the full-set pass after this read 226,035 of 365,130 input tokens from
+      cache, in line with before.
+      **No collateral damage: nine cases, five runs each, all passing.**
+      **And a fifth wrong conclusion from a small sample, found inside the case that warns about
+      them.** `hotel-word-leak` reported 3/5 on that pass against its recorded 8 of 9, which is a
+      plausible-looking regression and a specific suspect — the rewritten example is the sentence
+      containing the word "hotel", in the case about that word reaching data. Measured rather than
+      argued, twenty runs each side of the change: **4 of 20 before, 5 of 20 after.** One run apart,
+      so nothing regressed; what is wrong is the recorded figure. The rate is a fifth to a quarter
+      rather than a ninth, and the nine-run estimate that said otherwise is corrected in the case.
+      It stays a tendency: writing the literal word into `location` is wrong, visible, and rejected
+      by the approver the design puts in the loop, which is not what `never` is for.
+      **A third measurement, from the triage, closes the question of whether the prompt's own use of
+      the word is the cause: it is not.** The review found the instructions saying "Say Accommodation
+      and not Hotel" and then writing "hotel" twice, and one of the two had to be edited anyway for a
+      missing `day_id`, so both went. The word is now absent from `INSTRUCTIONS` entirely and the
+      case reads **3 of 20** — against 4 before M2-14 and 5 after it, three figures a run or two
+      apart and none of them distinguishable from the others. So the leak comes from somewhere that
+      is not the prompt's vocabulary, it is the worst-behaved case in the set at one in five to one
+      in seven, and M2-17 owns finding out why.
+      **Handed on: three enums still carry no description.** `DAY_TYPE`, `TRAVEL_MODE` and
+      `VISIBILITY` are bare `z.enum()`, and `visibility` decides whether a record is staff-only, so
+      it is at least as unguessable as `kind` was. Left alone on purpose — describing three more
+      enums in the change that measures `kind` is how a before-and-after stops meaning anything. It
+      is cheap now that the set has invariants and a running-order case to hang it off.
+      **Also handed on: the prompt contradicts its own glossary.** It says "Say Accommodation and not
+      Hotel" and then writes "hotel" twice, once in the resolve-don't-duplicate paragraph and once in
+      the forward-reference example. Not touched here for the same reason as the enums — it is an
+      unmeasured prompt change, and the measurement above says the current wording is not what makes
+      `hotel-word-leak` fail at a quarter. It belongs with whatever takes that case on.
 
 - [x] **M2-15** Extraction returns unparseable output on about one call in five. Decide whether
       that is a retry, a repair, or a prompt fix.
@@ -3748,6 +3789,33 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
   **The rejected one.** The fixture was said to be 6,053 characters plus a trailing newline against
   this entry's 6,050. Measured: 6,050 characters, 6,054 bytes, no trailing newline — the gap is
   UTF-8 versus UTF-16 on the em-dashes, not a discrepancy. The figure stands.
+
+- [ ] **M2-17** The prompt's enums say nothing, and the prompt contradicts its own glossary. Two
+      small prompt jobs that share an instrument, split out of M2-14 so each is measured.
+      **Three enums carry no `.describe()`.** `DAY_TYPE`, `TRAVEL_MODE` and `VISIBILITY` in
+      `src/lib/tour/extract.ts` are bare `z.enum()`, where `WALL_TIME` directly below them carries a
+      description — so the enums as a class tell the model nothing beyond their values.
+      **`visibility` is the one that matters**: it decides whether a record is readable by Tour
+      admins only or by everyone on the Tour, which is at least as unguessable as `kind` was and has
+      a worse failure — a hotel booking proposed `tour` when it should be `staff` is a disclosure,
+      not a rendering bug. M2-14 fixed `kind` this way and measured 2 of 20 → 0 of 40, so the shape
+      of the fix is known; what is not known is the rate for any of these three, and nothing in the
+      eval set asserts `visibility` at all today.
+      **Left out of M2-14 deliberately**, and the reason is the method rather than the effort:
+      describing three more enums inside the change that measures `kind` is how a before-and-after
+      stops meaning anything.
+      **And the prompt tells the model to say Accommodation and not Hotel, then says "hotel".** It
+      did so twice — once in the resolve-don't-duplicate paragraph, once in the forward-reference
+      example — in a repo whose `hotel-word-leak` case exists because that word reaches data.
+      **Both were fixed in M2-14's review triage** rather than here, because the example had to be
+      edited anyway for a missing `day_id`, and re-measuring was cheaper than a half-fixed prompt.
+      **So what this task inherits is the open question, not the edit**: `hotel-word-leak` reads 4, 5
+      and 3 of 20 across the three prompts M2-14 measured, the last of them with the word "hotel"
+      absent from the instructions altogether — three figures within two runs of each other, so
+      removing it moved nothing measurable. The cause is somewhere else, and it is worth
+      finding — a case failing one time in four is the worst-behaved thing in the set.
+      **The instrument is ready**, which is most of why these are cheap now: invariant assertions,
+      the exact-bound footer, and a running-order case to hang a `visibility` assertion off.
 
 - [ ] **M2-16** The Day Sheet gives no hover feedback on any of its four controls, and deciding
       what should have one is most of the task.

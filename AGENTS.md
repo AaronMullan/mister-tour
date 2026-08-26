@@ -532,6 +532,20 @@ the link; you are signed in and claimed in one click. Re-running the invite with
 outstanding for that Person and sends a fresh one, which is also the answer to a link that expired
 in somebody's inbox — the sign-in half is good for an hour, the invite for a week.
 
+**Claiming that account with no browser takes one RPC, and the obvious route does not work.** A
+probe needs a claimed account — `signedInClient` in `scripts/probe-session.ts` mints a session from
+the secret key, and an unclaimed one resolves to no Person, so `seededTourId` throws "no readable
+tour — is the fixture loaded and the account claimed?" and reads as a broken fixture. Opening the
+printed callback URL does nothing: it verifies nothing on a `GET` by construction (M1c-07), so only
+a same-origin POST claims anybody, which means a running dev server. The shortcut is that
+`public.claim_person_invite` is the whole of that POST and is `grant execute … to authenticated` —
+so a session client plus `rpc("claim_person_invite", { p_token })` claims it headlessly, where
+`p_token` is the **path segment** of the printed link and not the `token_hash` query parameter
+beside it. Do not write `person.auth_user_id` by hand instead: ADR 0005 says an account is linked by
+an invite and by nothing else, and the function is that rule — a hand-written UPDATE is a local
+database that no longer demonstrates what the code does. Measured in M2-14, which hit all of this
+setting up `npm run probe:eval`.
+
 - **`supabase migration up --local` applies a new migration without a reset**, which is what you
   want once there is anything in the database worth keeping — a claimed account, an extraction's
   Changeset, anything a probe wrote. `supabase db reset` replays every migration from zero and
