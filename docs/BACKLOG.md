@@ -2245,9 +2245,11 @@ public,private` never looks at it, so a storage policy edited by hand is invisib
       project, so a migration is the right place and no dashboard trip is needed. And `postgres` holds
       `bypassrls` on production too, which is what lets `rls.sql` write its fixtures. All four in
       AGENTS.md.
-      **`rls.sql` 152 read + 170 write** (14 new, all of them storage), **`constraints.sql` 103**
-      (two new plus the corrected fixture), `probe:storage` 26, `probe:dates` 47, `probe:repair` 14,
-      `supabase db diff` empty, `npm run build` clean.
+      **`rls.sql` 152 read + 171 write** (15 new, all of them storage — 14 as opened, plus the
+      uppercase-path assertion the review earned), **`constraints.sql` 103** (two new plus the
+      corrected fixture), `probe:storage` 26, `probe:dates` 47, `probe:repair` 14, `supabase db
+diff` empty, generated types current, `npm audit` 0, `npm run build` clean. All of it green in CI
+      on the rebased head as well as locally.
       _Measured in a browser against the local stack_, on a Tour holding sixty real eval Sources.
       The admin path: the list, an image Source created by hand through `createFileSource` showing
       `Image · Rae Okafor`, OPEN THE FILE and DELETE, and the two-press delete removing the `source`
@@ -2281,9 +2283,19 @@ public,private` never looks at it, so a storage policy edited by hand is invisib
       windows that can leave an object with no row are both best-effort removals that log, and a
       sweep would need to list the bucket, which nothing else in the app does. **No de-duplication**,
       for `createTextSource`'s reason restated: the same photograph dropped twice is two Sources.
-      **The migration has not been pushed to production**, so the bucket exists locally only —
-      `supabase db push` after this merges, and there is nothing to verify there beyond the bucket
-      row and three policies, because no deployed screen uploads.
+      **Pushed to production and verified in step with local**, which is M1c-08's precedent rather
+      than a formality: `supabase db push` applied the one file, no seeds and no roles, and the
+      before/after was read out of the database rather than taken from the exit code — 21 migrations
+      to 22, the `source` bucket `public=false` at 10 MiB with the five content types, and exactly
+      `delete:authenticated, insert:authenticated, select:authenticated` on `storage.objects`.
+      **The narrowed helper is the one that landed**, checked because it is the whole of the review's
+      sharpest finding: on production `private.source_object_tour` resolves a lowercase path and
+      answers null for the same uuid uppercased and for junk. Two external checks in one request
+      each, the shape M1c-08 used: the unsigned `/storage/v1/object/public/source/…` route answers
+      **400**, so the bucket is genuinely private and no policy is being skipped, and
+      `mistertour.app/sources` answers the app's own **307** to `/auth/sign-in`. Production holds a
+      bucket with no objects and a tour with no Sources, which is the expected state until M2-08
+      ships something that uploads.
       _Review triage (PR #59)._ Eleven findings, eight fixed, three deferred to M2-08, none rejected.
       Every mechanism was reproduced against the local stack before being believed, and two of the
       eight were the exact shape this repo keeps producing.
