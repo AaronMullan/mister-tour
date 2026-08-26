@@ -3684,6 +3684,39 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
   this entry's 6,050. Measured: 6,050 characters, 6,054 bytes, no trailing newline — the gap is
   UTF-8 versus UTF-16 on the em-dashes, not a discrepancy. The figure stands.
 
+- [ ] **M2-16** The Day Sheet gives no hover feedback on any of its four controls, and deciding
+      what should have one is most of the task.
+      **The whole of hover in this app is two rules, and one of them does not reach the screen this
+      is about.** `src/app/globals.css` gives every `<a>` `blue-bright` on hover — the artboards'
+      single hover rule, `#a3c2d9`, and already the `blue-bright` token — and `src/app/day-row.tsx`
+      gives Tour view rows `hover:bg-stripe`, the only `hover:` class anywhere in `src/`. **The base
+      rule loses to a utility, and this repo already knew that**: the comment at `day-row.tsx:83`
+      says "a utility beats the base layer whatever the state, so this holds through `a:hover` too"
+      — which is why that row paints its own background instead. So `text-blue` on the back chevron
+      (`src/app/day/[id]/page.tsx:366`) and on `EditLink` (`edit-link.tsx:54`) pins both at
+      `--color-blue` through hover, and neither responds at all. **Four controls, none of them with
+      hover feedback, and one accidental exception.** Back chevron and `EditLink` as above; two real
+      `<button>`s in `SheetActions` — COPY AS TEXT and print — on a `PanelButton` that carries no
+      `hover:` class; and the `tel:` anchors in `sections.tsx:142`, which set no colour utility and
+      are therefore the only thing on the Day Sheet that changes on hover. That is the state to fix
+      and it is the opposite of the one an earlier draft of this entry asserted, which had the two
+      links hovering and the phone numbers unmentioned — wrong against a comment already in the
+      repo, and caught by PR #56's review. **The schedule and accommodation blocks are static text;
+      the venue block is not**, because a Contact with a phone number lives inside it. **So the
+      question is what should be interactive**, not what colour it turns: a schedule row on this
+      screen looks like a row on the Tour view, which is tappable and highlights, and does nothing.
+      **Two things to settle while here.** The `today` row on the Tour view has no hover because it
+      is already `bg-selected` — that is either the convention (no hover where there is a selected
+      state) or an oversight, and it should be one of them in writing. And **UNVERIFIED: whether a
+      `hover:` background sticks after a tap on mobile Safari.** It is the usual claim about touch
+      devices and it is not established here; the Tour view row is a client-side `<Link>` whose
+      element unmounts on navigation, so whether the highlight survives is exactly the thing needing
+      a measurement rather than a repetition. There is no `@media (hover: hover)` anywhere in this
+      repo outside the generated design bundle, so whatever the answer is, it applies to the rule
+      that already shipped as much as to any new one. **There is a precedent for a state no artboard
+      draws**: the `:focus-visible` ring in `globals.css` was invented rather than found, borrowing
+      the blue that already means selection, and says so in a comment.
+
 ---
 
 ## Deliberately not doing
@@ -3807,6 +3840,19 @@ structured passport/visa/medical fields, and local-first offline editing (ADR 00
   than an admin page — which is why the artboard comes first.
   _Surfaced by M2-03_, which had to enumerate what a Source may write and noticed that two of those
   three tables have no writer at all and the third has only the visibility toggle.
+  **Asked for directly on 2026-08-25** — "hotel info needs to be manually editable" — which is the
+  first time this has been wanted rather than noticed, and is a reason to unpark it rather than a
+  reason to skip the gate. Nothing above changes: the decision was already taken, and what stands
+  between the ask and the work is the artboard, not a question. **It was briefly filed a second time
+  as its own task, and that was the mistake this entry's own reasoning predicts.** M2-16 opened as
+  "an Accommodation and its booking can be created and corrected by hand", listing the columns no
+  screen reaches and calling the org-versus-Day scope split a decision it owned — all of which is
+  above, in more detail and with the right policies named (`is_org_admin` and `can_admin_day`, where
+  the duplicate cited the two SELECT policies, which decide nothing about writing). It also dropped
+  Travel with no note and dropped the artboard gate entirely, which is how a milestone doubles.
+  Withdrawn before it merged, on PR #56's review. Two owners for one job is what #53 was for, and
+  filing the duplicate while claiming in the same breath to be avoiding exactly that is worth
+  leaving on the record.
 - **Default privileges that start a new object closed** —
   `alter default privileges in schema public revoke all on tables, execute on functions from anon,
 authenticated`, so a table or function created by a later migration is shut before anybody
