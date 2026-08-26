@@ -4276,6 +4276,83 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
       **The instrument is ready**, which is most of why these are cheap now: invariant assertions,
       the exact-bound footer, and a running-order case to hang a `visibility` assertion off.
 
+- [x] **M2-20** The Changeset screen grew to its Source's height and had no way off it. Two defects
+      on one screen, both reported from real use on production within an hour of the first tour data
+      going in — which is the return on dogfooding rather than a coincidence.
+      **The shell was `min-h-dvh` where the artboard is a fixed box.** `design/Changeset.dc.html` is
+      1280×960 with `overflow: hidden`, a 450px left column, and a right column that is
+      `overflow: hidden` too — so the drawing had always said "viewport height, scroll inside" and
+      the implementation said "grow to the taller column". A pasted Gmail thread is what makes that
+      bite: the Source pane ran about 10,000 pixels down, and because the footer sits at the bottom
+      of the _page_, it took the counts and the button that writes the changes with it. Now
+      `lg:h-dvh` with `lg:overflow-hidden`, the header and footer `lg:shrink-0`, and both columns
+      scrolling in their own right.
+      **Below `lg` nothing changed, and `display: contents` is how that is guaranteed rather than
+      hoped.** The new scroll region between header and footer would otherwise be a flex item that
+      did not exist before, so the narrow layout would be a new tree that happens to look the same;
+      `contents` takes it out of layout entirely there. It matters because **the browser window would
+      not resize below 1295px** — but `window.open(url, name, "width=500")` does give a real narrow
+      viewport, which is how it was measured in the end rather than argued for: at 500px `lg` does
+      not match, the wrapper computes to `display: contents` and returns **zero** client rects, the
+      Source pane's `overflow-y` is `visible`, and the shell is 10,094px with the page scrolling —
+      the behaviour before this change, exactly. The claim that every other class is `lg:`-prefixed
+      was **false when first written**: `shrink-0` on the Source pane's header row was not, a review
+      caught it in the same sentence that boasted of a mechanical check, and it is prefixed now.
+      **There was no way off the screen, and the convention already said there should be.**
+      `src/app/sources/page.tsx` explains it in as many words — "`/` and `/chat` are the two screens
+      that render `TourNav`; the day editor and the Changeset review both sit off the tab bar with a
+      back link" — and the Changeset review had a back link on its _error_ path only. Approve
+      everything and the screen is a dead end: nothing pressable, no nav, browser back or nothing.
+      A chevron to `/chat` in the header, and SEE THE TOUR in the applied footer, because what was
+      just written is on the tour and that is where somebody wants to look next.
+      **The tab bar was considered and not used.** Drawing `TourNav` here would have to mark one tab
+      `aria-current="page"` on a page that is neither `/` nor `/chat`, which is the objection that
+      put a chevron on `/sources` rather than tabs. The rule is not "tabs everywhere" — it is that
+      every screen needs a way out, and this one had lost its half of that.
+      **The day editor shares the `min-h-dvh` two-column shape and was left alone**, deliberately:
+      its long column is the right one, so the page growing is the reader scrolling the thing they
+      came for. It would want the same treatment if a rail of sixty Days ever made the left column
+      the tall one.
+      _Measured_ on a production build against a Source bloated to ~12,000 characters: document
+      height equals the viewport (819px, no page scroll), the Source pane holds 10,393px of content
+      in a 767px box and scrolls, header and footer are pinned, and the queue scrolls between them.
+      Then approved four items and applied through the real path — `apply_changeset` wrote them and
+      the footer rendered "Written to the tour" beside SEE THE TOUR. The applied state could not be
+      faked in the database to shortcut this: `changeset_applied_together` refuses a row that claims
+      `applied` with no `applied_at`, which is the schema being right.
+      _Review triage (PR #64)._ Six findings, five fixed, one carried. **The offline banner defeats
+      `h-dvh`** — measured, 36px of page scroll with the footer that far below the fold — and it is
+      the app's scroll model rather than this screen's, so it is **M2-21** rather than a triage fix.
+      **Both new scroll containers had no focusable descendant**: a text Source has no link or button
+      in it at all, so ten thousand pixels of somebody's email became unreachable by keyboard where
+      on `main` it scrolled with the page. Both are `role="region"` with a name and `tabIndex={0}`
+      now, which took the screen from two focusable elements to four. **The back chevron was a 16×16
+      target** against the 44px this system is built to; it carries `touch-target`, and the clipping
+      that `globals.css` warns an `overflow-hidden` ancestor causes was checked rather than assumed —
+      hit-testing 10px above and below the icon lands on the link, because the 44px box fits inside a
+      67px header. `/sources`' identical chevron still has none, which is now said there. Plus the
+      false sentence above, a 148-character line, and `print:h-auto print:overflow-visible` on the
+      shell — `lg:` compiles to a bare `@media (width >= 64rem)` and so applies to print, where a
+      landscape A4 page box would have crossed it and clipped the screen to one page.
+- [ ] **M2-21** A viewport-height screen is not viewport-height when the offline banner is up, and
+      the shell's height model is the reason. `src/app/layout.tsx` gives `<body>`
+      `flex min-h-full flex-col` and `OfflineCache` renders the banner as a **sibling above**
+      `{children}` — so a screen sizing itself with `h-dvh` asks for the whole viewport while
+      standing below something, and the pair is taller than one. Measured on M2-20's Changeset
+      screen at 819px by putting a 36px bar in the live region: idle the document is 819 with the
+      footer's bottom edge at exactly 819; with the bar the document is 855 and the footer sits 36px
+      below the fold. The apply button that M2-20 exists to keep on screen is off it again — in the
+      state the app is most likely to be in at a venue, since `useDropped()` fires on the `offline`
+      event with no navigation. Raised by PR #64's review.
+      **It is 36px where the bug M2-20 fixed was ten thousand**, which is why that PR shipped rather
+      than growing: the honest fix is `body` getting a definite height and every screen managing its
+      own overflow, and today `/`, `/day/[id]`, `/sources` and `/chat` all rely on the page
+      scrolling. Changing that is the app's scroll model, not one screen's, and it is the kind of
+      thing AGENTS.md says to make a task rather than a triage.
+      **Whoever takes it should decide the banner too.** A bar that pushes the layout is one answer;
+      an overlay that does not is another, and the second makes every `dvh` screen correct for free.
+      The Changeset screen is the only one sized this way today, so the cost of the wrong choice is
+      still small.
 - [ ] **M2-16** The Day Sheet gives no hover feedback on any of its four controls, and deciding
       what should have one is most of the task.
       **The whole of hover in this app is two rules, and one of them does not reach the screen this

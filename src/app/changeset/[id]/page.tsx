@@ -21,7 +21,7 @@ import {
   refusalsOf,
 } from "@/lib/tour/changeset-review";
 
-import { ArrowRightIcon, ImageIcon, MailIcon, WarningIcon } from "../../icons";
+import { ArrowRightIcon, ChevronLeftIcon, ImageIcon, MailIcon, WarningIcon } from "../../icons";
 import { ApplyChangeset, ItemDecision, RejectRemaining } from "./decision";
 
 /**
@@ -120,11 +120,63 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
   const itemsBySortOrder = new Map(items.map((item) => [item.sort_order, item]));
 
   return (
-    <div className="flex min-h-dvh flex-col lg:flex-row">
+    /*
+      **The shell is the viewport's height on a desktop, and each column scrolls inside it.**
+      `design/Changeset.dc.html` is a 1280×960 box with `overflow: hidden`, a 450px left column and
+      a right column that is `overflow: hidden` too — so the drawing has always said this, and
+      `min-h-dvh` said something else: the page grew to whatever the taller column needed. Reported
+      from real use, and a pasted Gmail thread is what makes it bite. That Source pane ran thousands
+      of pixels down, which took the queue's footer — and the button that writes the changes — with
+      it, because the footer sits at the bottom of the *page*.
+
+      **Only from `lg` up**, which is where the two columns exist at all. Below it they stack, the
+      page scrolls once, and a phone with two independently scrolling panes is worse than a long
+      page — the same boundary the pane's own comment already draws.
+
+      **`print:h-auto print:overflow-visible` because `lg:` reaches print too.** Tailwind compiles it
+      to `@media (width >= 64rem)` with no media type, so a landscape A4 page box (~1123px) crosses
+      the threshold and would clip this screen to a single page. Nothing here offers printing — only
+      the Day Sheet does — so this is a guard against a paper trap rather than a fix for a reported
+      one, and it costs two classes.
+
+      **What it does NOT do is survive a sibling above it, and that is measured.** `body` is
+      `flex min-h-full flex-col` and `OfflineCache` renders the offline banner as this element's
+      *previous sibling*, so `h-dvh` still asks for the whole viewport and the pair is taller than
+      one. Measured on a production build at 819px by putting a 36px bar in the live region: idle,
+      the document is 819 and the footer's bottom edge is exactly 819; with the bar, the document is
+      855 and the footer sits 36px below the fold. That is 36px of page scroll where the bug this
+      change fixes was ten thousand — and closing it properly means giving `body` a definite height,
+      which is every screen's scroll model rather than this one's. Raised by review, recorded as
+      M2-21.
+    */
+    <div className="flex min-h-dvh flex-col lg:h-dvh lg:min-h-0 lg:flex-row lg:overflow-hidden print:h-auto print:overflow-visible">
       <SourcePane source={changeset.source} />
 
-      <main className="flex min-w-0 flex-1 flex-col">
-        <header className="border-blue bg-panel flex flex-wrap items-center gap-x-4 gap-y-2 border-b-2 px-6 py-4">
+      <main className="flex min-w-0 flex-1 flex-col lg:min-h-0">
+        <header className="border-blue bg-panel flex flex-wrap items-center gap-x-4 gap-y-2 border-b-2 px-6 py-4 lg:shrink-0">
+          {/*
+            **The back link this screen was documented as having and did not have.**
+            `src/app/sources/page.tsx` explains the navigation convention in as many words — "`/` and
+            `/chat` are the two screens that render `TourNav`; the day editor and the Changeset
+            review both sit off the tab bar with a back link" — and the Changeset review had no such
+            link on any path but the error one. Reported from real use, by somebody who approved a
+            queue and found no way off the screen.
+
+            The convention itself is kept rather than replaced with a tab bar: drawing the tabs here
+            would have to mark one `aria-current="page"` on a page that is neither `/` nor `/chat`,
+            which is the objection that put the chevron on `/sources` in the first place.
+
+            `/chat` rather than `/sources`, because `/chat` is where a Source is dropped and where
+            the queue of undecided Changesets lives — the screen a reader most often came from and
+            the one with the next thing to do on it. `/sources` is one link off it.
+          */}
+          <Link
+            href="/chat"
+            aria-label="Back to the chat"
+            className="text-blue touch-target shrink-0"
+          >
+            <ChevronLeftIcon size={16} />
+          </Link>
           <h1 className="font-label text-22 tracking-6 font-bold uppercase">Proposed changes</h1>
           <p className="text-dim text-13 font-mono">
             {counts.total === 1 ? "1 item" : `${counts.total} items`} ·{" "}
@@ -147,38 +199,74 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
           app produces a discarded Changeset any more — this says what the state means rather than
           how a row got into it.
         */}
-        {changeset.status === "discarded" && (
-          <p className="text-unresolved border-rule-soft text-14 border-b px-6 py-4 text-pretty">
-            This changeset was discarded and will never be applied. It is kept as a record of what
-            was proposed; the source can be extracted again.
-          </p>
-        )}
+        {/*
+          Everything between the header and the footer scrolls, and only from `lg` — the two fixed
+          rows are what the artboard pins, and the queue is what moves under them.
 
-        {items.length === 0 ? (
-          <p className="text-dim text-15 px-6 py-12 text-pretty">
-            Nothing was proposed from this source.
-            {refused.length > 0 && " Everything the model returned was refused — see below."}
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-3.5 px-6 py-4.5">
-            {items.map((item) => (
-              <li key={item.id}>
-                <ItemCard
-                  changesetId={changeset.id}
-                  item={item}
-                  description={describeItem(item, targets, itemsBySortOrder)}
-                  decidable={changeset.status === "proposed"}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
+          **`contents` below `lg`, so this element is not in the layout at all there.** A wrapper
+          that merely had no overflow would still be a flex item between `main` and its children, and
+          the narrow layout would be a *new* tree that happens to look the same. `display: contents`
+          makes the children direct participants in `main`'s column exactly as they were before this
+          existed.
 
-        <Refusals refused={refused} />
+          **Measured at 500px rather than argued for**, which took a second attempt: browser
+          automation could not resize this window below 1295px, and `window.open(url, name,
+          "width=500")` gives a real narrow viewport where resizing does not (AGENTS.md). There,
+          `lg` does not match, this element computes to `display: contents` and returns **zero**
+          client rects, the Source pane's `overflow-y` is `visible`, and the shell is 10,094px with
+          the page scrolling — the behaviour before this change, exactly. Every other class here is
+          `lg:`-prefixed for the same reason, checked against the diff rather than by eye after a
+          review found one that was not.
+        */}
+        <div
+          /*
+            **A scroll container has to be reachable by keyboard, and neither of these was.** Raised
+            by review, which measured the Source pane holding 10,393px in a 761px box with no
+            focusable descendant at all — on `main` that content scrolled with the page, so Space and
+            PageDown reached it, and making it its own scroller took that away. Chrome gives a
+            scroller keyboard focus on its own, but that is Chrome's behaviour rather than the
+            platform's, so the region is named and put in the tab order explicitly. This one holds
+            buttons while a Changeset is `proposed` and none once it is applied — which is exactly
+            when a reader is doing nothing but reading it.
+          */
+          tabIndex={0}
+          role="region"
+          aria-label="Proposed changes"
+          className="contents lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-y-auto"
+        >
+          {changeset.status === "discarded" && (
+            <p className="text-unresolved border-rule-soft text-14 border-b px-6 py-4 text-pretty">
+              This changeset was discarded and will never be applied. It is kept as a record of what
+              was proposed; the source can be extracted again.
+            </p>
+          )}
 
-        <div className="flex-1" />
+          {items.length === 0 ? (
+            <p className="text-dim text-15 px-6 py-12 text-pretty">
+              Nothing was proposed from this source.
+              {refused.length > 0 && " Everything the model returned was refused — see below."}
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-3.5 px-6 py-4.5">
+              {items.map((item) => (
+                <li key={item.id}>
+                  <ItemCard
+                    changesetId={changeset.id}
+                    item={item}
+                    description={describeItem(item, targets, itemsBySortOrder)}
+                    decidable={changeset.status === "proposed"}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
 
-        <footer className="border-rule bg-panel flex flex-wrap items-center gap-x-4 gap-y-2 border-t px-6 py-4">
+          <Refusals refused={refused} />
+
+          <div className="flex-1" />
+        </div>
+
+        <footer className="border-rule bg-panel flex flex-wrap items-center gap-x-4 gap-y-2 border-t px-6 py-4 lg:shrink-0">
           <p className="text-dim text-13 font-mono">
             {counts.approved} approved · {counts.rejected} rejected · {counts.undecided} undecided
           </p>
@@ -215,10 +303,26 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
               `constraints.sql` proves it. A changeset of pure edits drew that sentence with none of
               its items carrying a source reference.
             */
-            <p className="text-green text-13 max-w-150 text-pretty">
-              Written to the tour. Every approved item above is a record now; the ones that created
-              something keep a reference back to the source it came from.
-            </p>
+            /*
+              **The sentence, and then somewhere to go.** This state is the end of the pipeline —
+              the items are written and nothing on the screen is pressable any more — so it is the
+              one place a reader is most likely to be stuck, and it was: reported by somebody who
+              approved a queue and found the screen had no exit. The chevron in the header is the
+              general way out; this is the specific one, because what was just written is on the
+              tour and the tour is what they will want to look at.
+            */
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <p className="text-green text-13 max-w-150 text-pretty">
+                Written to the tour. Every approved item above is a record now; the ones that
+                created something keep a reference back to the source it came from.
+              </p>
+              <Link
+                href="/"
+                className="font-label text-blue text-12 tracking-16 h-touch flex items-center font-medium uppercase underline"
+              >
+                See the tour
+              </Link>
+            </div>
           ) : null}
         </footer>
       </main>
@@ -272,14 +376,34 @@ function SourcePane({ source }: { source: ReviewSource | null }) {
   }
 
   return (
-    <aside className="border-rule bg-card flex shrink-0 flex-col border-b lg:w-112 lg:border-r lg:border-b-0">
-      <div className="border-rule flex items-center gap-2.5 border-b px-5 py-4">
-        <h2 className="font-label text-blue text-13 tracking-22 font-bold uppercase">Source</h2>
+    <aside className="border-rule bg-card flex shrink-0 flex-col border-b lg:h-full lg:w-112 lg:border-r lg:border-b-0">
+      {/*
+        The heading stays put and the Source scrolls under it, which is what the artboard draws: it
+        gives this column a header row and then a body, inside a box that does not grow. `shrink-0`
+        on the header and `overflow-y-auto` on the body below are the whole of it.
+      */}
+      <div className="border-rule flex items-center gap-2.5 border-b px-5 py-4 lg:shrink-0">
+        <h2
+          id="source-pane-heading"
+          className="font-label text-blue text-13 tracking-22 font-bold uppercase"
+        >
+          Source
+        </h2>
         <div className="flex-1" />
         <PastedAt at={source.created_at} />
       </div>
 
-      <div className="flex flex-col gap-3.5 px-5 py-4.5">
+      <div
+        /*
+          Focusable and named for the reason written on the queue's own scroller. A text Source has
+          no link or button anywhere in it, so without this there is nothing here to Tab to and
+          nothing to give a keyboard a handle on ten thousand pixels of somebody else's email.
+        */
+        tabIndex={0}
+        role="region"
+        aria-labelledby="source-pane-heading"
+        className="flex flex-col gap-3.5 px-5 py-4.5 lg:min-h-0 lg:overflow-y-auto"
+      >
         <div className="flex items-center gap-2">
           <span className="text-dim">
             {source.kind === "image" ? <ImageIcon size={15} /> : <MailIcon size={15} />}

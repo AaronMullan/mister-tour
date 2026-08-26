@@ -464,6 +464,17 @@ allowed` unless `storage.allow_delete_query` is `'true'`. It fires before any po
   | only thing true of all four rows. The wider lesson is the one this file keeps repeating and this is |
   | the most expensive instance of: every measurement in M2-08 was taken _with_ a file attached, so the |
   | path with no file — the primary one — was the one nothing ran.                                      |
+- **Browser automation cannot resize the window here, and `window.open` with a `width=` feature can
+  — which is how a narrow viewport gets driven at all.** `resize_window` reports success and changes
+  nothing: measured on the same window twice, asking for 430 and then 500 both left `innerWidth` at
+  1295, and a review agent independently hit a floor of 1224. `window.open(url, "name",
+"width=500,height=800")` opens a real popup whose `innerWidth` is 500 and where
+  `matchMedia("(min-width: 64rem)")` is false, so `lg:` rules genuinely do not apply and the
+  narrow layout can be measured rather than reasoned about. Read the child's `document` through the
+  returned handle and `close()` it when done. M2-20 needed this twice: once to establish that a
+  `display: contents` wrapper contributes zero client rects below the breakpoint, and once because
+  the first attempt shipped a comment saying the narrow path "could not be driven", which was true
+  of the tool and not of the browser.
 - **Do not switch branches in this checkout while a review subagent is running against it.** A
   reviewer reads the working tree as well as the diff, and M2-09's triage moved the tree out from
   under PR #63's review mid-run; that reviewer noticed and rebuilt its verification in a throwaway
