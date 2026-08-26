@@ -90,13 +90,42 @@ export async function readSource(_previous: SourceState, formData: FormData): Pr
   const tourId = String(formData.get("tour") ?? "");
 
   /*
-   * An empty file input still posts a part: a `File` with an empty name and zero bytes. So the
-   * presence of a `File` is not the question — whether it carries anything is. A file the reader
-   * genuinely chose that has zero bytes is caught by `checkUpload` and told so, which is a
-   * different sentence from "you chose nothing".
+   * An empty file input still posts a part, and **the one thing every empty shape has in common is
+   * zero bytes rather than an empty name** — which is what this comment claimed from M2-08 until it
+   * was measured. The guard read the name, so every submission looked like it carried a file, and
+   * pasting an email — the thing this screen is for — answered "One at a time: this reads either the
+   * text or the image" with no image anywhere on the form. It shipped, and it broke the primary path
+   * in production for the whole of M2-08.
+   *
+   * **The name differs by how the form was submitted, which is why it cannot be the question.** This
+   * form is a `<form action>` on purpose, so it has two submission paths and they do not agree.
+   * Measured twice. On a production build (`next build && next start`), logging the part inside this
+   * function and submitting text through React with nothing chosen:
+   * `{"isFile":true,"name":"blob","size":0,"type":"application/octet-stream"}` — `"blob"` being the
+   * placeholder `FormData` gives a `Blob` appended without a filename. And parsing each wire shape a
+   * part can arrive in through the same `Response.formData()` a Server Function receives:
+   *
+   * | on the wire            | arrives as                | who sends it                   |
+   * | ---------------------- | ------------------------- | ------------------------------ |
+   * | `filename="blob"`      | `File` `"blob"`, 0 bytes  | React's Server Function encoding |
+   * | `filename=""`          | `File` `""`, 0 bytes      | a native multipart submit, no JS |
+   * | no `filename` at all   | the string `""`           | a plain text field               |
+   * | `filename="a.png"`     | `File` `"a.png"`, 3 bytes | somebody who chose a file        |
+   *
+   * So the old guard was wrong for exactly one row — and it is the row the product uses. **The size
+   * is what this asks now**, which is right for all four and is the reader's own question ("did you
+   * choose anything?") rather than a fact about how a form was serialized.
+   *
+   * **Two answers become browser-only as a result, and neither is a silent drop of anything.** A
+   * zero-byte file is *no file* to this function, so `checkUpload`'s `empty` cannot fire here, and
+   * nor can the one-at-a-time refusal for a zero-byte file submitted alongside text — that
+   * submission now writes the text and ignores the file. Reachable without JavaScript only, since
+   * the box clears a zero-byte file at the moment of choosing. Deliberate rather than overlooked: an
+   * empty file carries no Source, so there was never a second thing to read and nothing of anybody's
+   * is being discarded. Both are said on `checkUpload` and on `ONE_AT_A_TIME` as well.
    */
   const picked = formData.get("file");
-  const file = picked instanceof File && picked.name !== "" ? picked : null;
+  const file = picked instanceof File && picked.size > 0 ? picked : null;
   const pasted = raw.trim() !== "";
 
   if (file && pasted) {

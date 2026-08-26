@@ -45,6 +45,13 @@ export const IDLE: SourceState = { status: "idle" };
  * the shape this repo refuses everywhere else. Said in two places for one reason each: the box says
  * it while both are still on screen, so nobody presses a button that cannot work, and `readSource`
  * says it for a POST that did not come through the box.
+ *
+ * **With one exception, and a review is why it is written down.** `readSource` decides a file is
+ * present by its size, because an empty file input arrives as a zero-byte `File` whatever it is
+ * named — so a *zero-byte* file submitted alongside text is not a pair to that function, and the
+ * text is read while the file is ignored. Only reachable without JavaScript, since the box clears a
+ * zero-byte file at the moment of choosing. It is not the silent drop this paragraph refuses: an
+ * empty file carries no Source, so there was never a second thing to read.
  */
 export const ONE_AT_A_TIME =
   "One at a time: this reads either the text or the image, and it can't tell which you meant. " +
@@ -59,6 +66,12 @@ export const ONE_AT_A_TIME =
  * framework before `readSource` ran at all — and that failure arrives at the error boundary as
  * "something went wrong", not as a sentence about the photograph. So the box refuses it where the
  * reader is, and `readSource` refuses it again for anything that did not come through the box.
+ *
+ * **`empty` is the one of these the Server Function cannot answer**, which follows from the same
+ * measurement: a zero-byte file is no file to `readSource`, so it never reaches `checkUpload` there.
+ * The browser still answers it, at the moment of choosing, which is where whoever's drag went wrong
+ * is standing — and a check that fires where the mistake is being made is the only kind that helps
+ * (AGENTS.md). So the sentence above is true of every problem but that one.
  *
  * A plain module rather than the `"use server"` file, because every export of one of those must be
  * an async function — the same rule that put `IDLE` here.

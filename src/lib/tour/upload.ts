@@ -178,6 +178,13 @@ export type ChosenFile = { type: string; size: number };
  *
  * A zero-byte file is refused before the type is consulted. It is what a drag that went wrong
  * produces, the bucket would take it, and the model would be sent nothing to look at.
+ *
+ * **`empty` is reachable from the browser only, and that is a consequence of the bug above it in
+ * `readSource`.** An empty file input arrives at a Server Function as a `File` named `"blob"` with
+ * zero bytes, so that function now decides "is there a file at all?" on the size — which makes a
+ * zero-byte file *no file* by the time it could reach here. The branch stays because this is called
+ * at the moment of choosing as well, where the reader can still do something about it, and because
+ * a check that fires where the mistake is being made is the only kind that helps (AGENTS.md).
  */
 export function checkUpload(file: ChosenFile): UploadCheck {
   if (file.size === 0) {

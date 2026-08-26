@@ -3471,6 +3471,39 @@ no-store` says nothing to the Cache Storage API, so an admin pressing OPEN THE F
       **One accessibility fix.** The `sr-only` file input keeps focus once a file is attached, and
       its `<label>` is only rendered while nothing is — so it was a control announced as nothing.
       Named on the element.
+      **It shipped with the paste box broken, and that is the defect worth reading this entry for.**
+      An empty file input does not arrive at a Server Function as "a `File` with an empty name and
+      zero bytes", which is what the comment beside the guard said and what the guard tested. It
+      arrives as a **`File` named `"blob"`** with zero bytes — `"blob" !== ""`, so every submission
+      looked like it carried a file, and pasting an email answered "One at a time: this reads either
+      the text or the image" with no image on the form. Reported from production. Measured on a
+      production build by logging the part inside `readSource`:
+      `{"isFile":true,"name":"blob","size":0,"type":"application/octet-stream"}` — the placeholder
+      `FormData` gives a `Blob` appended without a filename, which is what React's Server Function
+      encoding round-trips an empty file input into. The guard asks the **size** now, which is the
+      reader's own question rather than a fact about how React serializes a form.
+      **The shape is the one this repo keeps paying for**: a sentence about behaviour outside its own
+      file, written in the same breath as the code, asserting something nobody had run. Every
+      measurement in this task was taken with a file attached, so the path with _no_ file — the
+      primary one, the reason the screen exists — was the one nothing exercised. **Nothing asserts it
+      now either**: there is no harness here that POSTs to a Server Function, so the replacement is
+      the measurement in the comment, not a check.
+      Fixed in PR #63, off `main` rather than folded into M2-09's open PR, so a production outage did
+      not wait on a review of an unrelated change.
+      _Review triage (PR #63)._ Five findings, all acted on, none rejected. **A stray probe script
+      was committed with the fix** — a session helper that mints the reader's session cookie, named
+      for M2-09 and referenced by nothing, with a `data.session!` that would have printed a
+      well-formed cookie carrying no session at all. Removed rather than documented: it belongs to
+      whoever needs it next. **The replacement comment was over-broad in the same way as the one it
+      replaced**, asserting the `"blob"` name where the form has two submission paths that disagree —
+      a native no-JS submit sends `filename=""`. Re-measured by parsing all four wire shapes through
+      `Response.formData()`, and the table is now in the comment and in AGENTS.md; the fix was right
+      for all four either way, which is the point of asking the size. **And a zero-byte file
+      submitted alongside text is no longer refused as a pair** — it writes the text and ignores the
+      file, reachable without JavaScript only. Kept rather than fixed, because an empty file carries
+      no Source and so there was never a second thing to read, and said out loud on `ONE_AT_A_TIME`
+      and `uploadMessage`, which a review found still claiming otherwise. Both of those are the
+      widening grep's known blind spot again: `source-state.ts` was not in the diff.
       **Not pushed to production**, because nothing in this task is a migration: the bucket, its
       policies and its limits went out with M2-02 and are unchanged, and the only SQL edited here is
       `rls.sql`, which is a test. The comment in `20260826120000_source_storage.sql` that said the

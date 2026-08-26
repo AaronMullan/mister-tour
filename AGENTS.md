@@ -446,6 +446,30 @@ allowed` unless `storage.allow_delete_query` is `'true'`. It fires before any po
   it: response headers, status codes and byte counts all become readable from a script. Browser
   automation cannot do this — the tooling refuses to hand back response headers — and `curl` alone
   has no session, so a signed-out request is the proxy's `307` and tells you nothing about the route.
+- **An empty file input reaches a Server Function as a zero-byte `File` whose NAME depends on how
+  the form was submitted, so a guard that reads the name is a guard that fails open.** This broke
+  `/chat`'s paste box in production for the whole of M2-08: the guard was `picked.name !== ""` under
+  a comment asserting an empty input arrives with an empty name, so every submission looked like it
+  carried a file and pasting an email answered "One at a time: this reads either the text or the
+  image" with no image on the form. Measured twice — on a production build by logging the part
+  (`{"isFile":true,"name":"blob","size":0}`), and by parsing each wire shape through the same
+  `Response.formData()` a Server Function receives:
+  | on the wire                                                                                         | arrives as                | who sends it                     |
+  | --------------------------------------------------------------------------------------------------- | ------------------------- | -------------------------------- |
+  | `filename="blob"`                                                                                   | `File` `"blob"`, 0 bytes  | React's Server Function encoding |
+  | `filename=""`                                                                                       | `File` `""`, 0 bytes      | a native multipart submit, no JS |
+  | no `filename`                                                                                       | the string `""`           | a plain text field               |
+  | `filename="a.png"`                                                                                  | `File` `"a.png"`, 3 bytes | somebody who chose a file        |
+  | **Ask the size.** It is the reader's question rather than a fact about serialization, and it is the |
+  | only thing true of all four rows. The wider lesson is the one this file keeps repeating and this is |
+  | the most expensive instance of: every measurement in M2-08 was taken _with_ a file attached, so the |
+  | path with no file — the primary one — was the one nothing ran.                                      |
+- **Do not switch branches in this checkout while a review subagent is running against it.** A
+  reviewer reads the working tree as well as the diff, and M2-09's triage moved the tree out from
+  under PR #63's review mid-run; that reviewer noticed and rebuilt its verification in a throwaway
+  `git worktree`, which is the fix if you are the one being moved. If you are the one moving, commit
+  and wait, or work in a worktree of your own — the same advice the two-`next dev` bullet above gives
+  for ports, for the same reason.
 - **React resets an uncontrolled form field when a Server Function answers**, which is why the paste
   box is controlled and why M2-08's file chip has to be cleared in the same breath. Measured on a
   production build: attach a file, submit, and when the action returns `input.files.length` is 0. A
