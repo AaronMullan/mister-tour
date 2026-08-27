@@ -34,7 +34,7 @@
 import { CHANGESET_TARGETS, type ChangesetTarget } from "@/lib/supabase/types";
 import type { ReviewItem, TargetRows } from "@/lib/tour/changeset-review";
 import { describeItem, renderValue } from "@/lib/tour/changeset-review";
-import { ENUM_COLUMNS } from "@/lib/tour/extract";
+import { ENUM_COLUMNS, NUMERIC_COLUMNS } from "@/lib/tour/extract";
 
 /**
  * `column` and `input` are what a `changeset_item.proposed` entry actually holds; `expected` is what
@@ -674,6 +674,129 @@ const CASES: {
     expected: "(nothing)",
     why: "and an empty string on free text is still a clearing — describeItem draws `cleared`",
   },
+
+  /*
+   * The integer columns (M2-28 item 7). Every expectation below is what Postgres 17 does with the
+   * same value through `jsonb_populate_record`, measured on the local stack — including the three
+   * this screen declines and Postgres would have taken, which are marked as such because a case
+   * that looks wrong is how a deliberate false decline gets "fixed" later.
+   *
+   * A number and a string are both here on purpose: they are two branches of `renderValue`, and the
+   * numeric guard was added to each separately.
+   */
+  {
+    column: "room_count",
+    mono: true,
+    input: "6",
+    expected: "6",
+    why: "accommodation_booking.room_count, and Postgres coerces the string",
+  },
+  {
+    column: "room_count",
+    mono: true,
+    input: "",
+    expected: "(empty)",
+    unresolved: true,
+    why: 'Postgres: invalid input syntax for type integer: "" — the case M2-28 item 7 opens with',
+  },
+  {
+    column: "room_count",
+    mono: true,
+    input: "six",
+    expected: "six",
+    unresolved: true,
+    why: "and the widening: the same refusal, so the same amber, not `cleared` beside it in ink",
+  },
+  {
+    column: "room_count",
+    mono: true,
+    input: "6.0",
+    expected: "6.0",
+    unresolved: true,
+    why: 'Postgres: invalid input syntax for type integer: "6.0"',
+  },
+  {
+    column: "room_count",
+    mono: true,
+    input: "+6",
+    expected: "+6",
+    why: "a sign is a form a human writes and Postgres reads it as 6",
+  },
+  {
+    column: "room_count",
+    mono: true,
+    input: "0x10",
+    expected: "0x10",
+    unresolved: true,
+    why: "DELIBERATE false decline — Postgres 17 reads this as 16; see renderValue",
+  },
+  {
+    column: "room_count",
+    mono: true,
+    input: 6,
+    expected: "6",
+    why: "the number branch, which is a second guard and not the same one",
+  },
+  {
+    column: "room_count",
+    mono: true,
+    input: 3.5,
+    expected: "3.5",
+    unresolved: true,
+    why: 'Postgres: invalid input syntax for type integer: "3.5"',
+  },
+  {
+    column: "room_count",
+    mono: true,
+    input: true,
+    expected: "true",
+    unresolved: true,
+    why: 'Postgres: invalid input syntax for type integer: "true"',
+  },
+  {
+    column: "capacity",
+    mono: true,
+    input: "1200",
+    expected: "1200",
+    why: "venue.capacity, the second open integer column",
+  },
+  {
+    column: "sort_order",
+    mono: true,
+    input: "3",
+    expected: "3",
+    why: "event.sort_order — the one of the five that was not in MONO_COLUMNS until #71's review",
+  },
+  {
+    column: "day_offset",
+    mono: true,
+    input: 0,
+    expected: "0",
+    why: "DAY_OFFSET's first literal, and 0 is falsy — a truthiness test here would flag it",
+  },
+  {
+    column: "day_offset",
+    mono: true,
+    input: "1",
+    expected: "1",
+    why: "and its second, as a string",
+  },
+  {
+    column: "day_offset",
+    mono: true,
+    input: 7,
+    expected: "7",
+    unresolved: true,
+    why: "Postgres: check ((day_offset >= 0) and (day_offset <= 1)) on public.event",
+  },
+  {
+    column: "arrive_day_offset",
+    mono: true,
+    input: "2",
+    expected: "2",
+    unresolved: true,
+    why: "the same CHECK on public.travel — the literals are declared once and read here twice",
+  },
 ];
 
 /* Field order --------------------------------------------------------------------------------- */
@@ -851,6 +974,119 @@ const CAVEAT_CASES: {
     expected: null,
     why: "and the value that carries the badge is not a warning either",
   },
+
+  /* The two sentences M2-28 item 7 adds, and the three values that must earn neither. */
+  {
+    target: "accommodation_booking",
+    proposed: { room_count: "six" },
+    expected:
+      "room_count is six, which is not written as a whole number, which is the only form this " +
+      "screen can read. Some other forms are refused when the changeset is written, which fails " +
+      "every other item with it; some are read as a different number, and 0x10 is stored as 16. " +
+      "Check it against the source before approving.",
+    why: "an open integer column has no list to print, so the sentence states the rule",
+  },
+  {
+    target: "accommodation_booking",
+    proposed: { room_count: "" },
+    expected:
+      "room_count is (empty), which is not written as a whole number, which is the only form this " +
+      "screen can read. Some other forms are refused when the changeset is written, which fails " +
+      "every other item with it; some are read as a different number, and 0x10 is stored as 16. " +
+      "Check it against the source before approving.",
+    why: "the empty string reaches it too rather than drawing `cleared` in ordinary ink",
+  },
+  {
+    target: "event",
+    proposed: { day_offset: 7 },
+    expected:
+      "day_offset is 7, which is not one of the values this column can hold (0, 1). It would be " +
+      "refused when the changeset is written, and that fails every other item with it. Check it " +
+      "against the source before approving.",
+    why: "DAY_OFFSET declares two literals and the CHECK enforces them, so there IS a list",
+  },
+  {
+    target: "accommodation_booking",
+    proposed: { room_count: "6" },
+    expected: null,
+    why: "a value Postgres coerces earns no sentence",
+  },
+  {
+    target: "day",
+    proposed: { day_type: null },
+    expected:
+      "day_type is cleared, and this column cannot be empty. It would be refused when the " +
+      "changeset is written, and that fails every other item with it. Check it against the " +
+      "source before approving.",
+    why: "the third case in item 7 — a null on NOT NULL, which drew `cleared` in ordinary ink",
+  },
+  {
+    target: "event",
+    proposed: { kind: null },
+    expected: null,
+    why: "and the nullable enum beside it, where the identical value is a legitimate clearing",
+  },
+  {
+    target: "day",
+    proposed: { timezone: null },
+    expected:
+      "timezone is cleared, and this column cannot be empty. It would be refused when the " +
+      "changeset is written, and that fails every other item with it. Check it against the " +
+      "source before approving.",
+    why: "day.timezone is NOT NULL",
+  },
+  {
+    target: "venue",
+    proposed: { timezone: null },
+    expected: null,
+    why: "and venue.timezone is not — the pair a map keyed by column name could not tell apart",
+  },
+  {
+    target: "venue",
+    proposed: { name: "" },
+    expected: null,
+    why: "an empty string on a NOT NULL text column is a write Postgres takes, so it is a clearing",
+  },
+
+  /*
+   * ONE SENTENCE, not two. A NOT NULL enum column and a NOT NULL integer column each satisfy the
+   * value-shaped loop above as well as the null one, and both drew a second caveat reading
+   * "day_type is cleared, which is not one of the values this column can hold (…)" until
+   * `clearedAndRefused`. These cases are the reason it exists; the probe found it, not a reading.
+   */
+  {
+    target: "travel",
+    proposed: { visibility: null },
+    expected:
+      "visibility is cleared, and this column cannot be empty. It would be refused when the " +
+      "changeset is written, and that fails every other item with it. Check it against the " +
+      "source before approving.",
+    why: "a NOT NULL enum column earns the null sentence and not the enum one as well",
+  },
+  {
+    target: "event",
+    proposed: { sort_order: null },
+    expected:
+      "sort_order is cleared, and this column cannot be empty. It would be refused when the " +
+      "changeset is written, and that fails every other item with it. Check it against the " +
+      "source before approving.",
+    why: "and a NOT NULL integer column earns it instead of the whole-number one",
+  },
+  {
+    target: "event",
+    proposed: { day_id: null },
+    expected: null,
+    why: "a reference says it in its own text — the card draws `no day named`, not `cleared`",
+  },
+  {
+    target: "day",
+    proposed: { date: null },
+    expected:
+      "date is cleared, and this column cannot be empty. It would be refused when the " +
+      "changeset is written, and that fails every other item with it. Check it against the " +
+      "source before approving.",
+    why: "`date` is NOT NULL and a CALENDAR_DATE column — the third loop that had to skip it",
+  },
 ];
 
 /* What the closed-column map holds --------------------------------------------------------------- */
@@ -871,6 +1107,26 @@ const EXPECTED_ENUM_COLUMNS: [string, string[]][] = [
   ["kind", ["set", "van_call"]],
   ["mode", ["flight", "drive", "bus", "train", "ferry", "other"]],
   ["visibility", ["tour", "staff"]],
+];
+
+/**
+ * A snapshot of `NUMERIC_COLUMNS`, for the same reason and with the same hazard (M2-28 item 7).
+ *
+ * `any` is the open integer columns — `z.number().int()`, which says nothing about which integers —
+ * and the two `DAY_OFFSET` columns print their literals. The five names are distinct across the
+ * eight targets today; this is what fails the day a sixth arrives or a name is reused.
+ *
+ * **`NOT_NULL_COLUMNS` deliberately has no snapshot here.** It is checked against the generated
+ * types by `_EveryNotNullColumnMatchesTheSchema` in `extract.ts`, which fails the typecheck in both
+ * directions on the migration that changes nullability — a stronger assertion than a copy of the
+ * list, and one a probe cannot make. Its BEHAVIOUR is asserted, in `CAVEAT_CASES` above.
+ */
+const EXPECTED_NUMERIC_COLUMNS: [string, string][] = [
+  ["day_offset", "0 1"],
+  ["sort_order", "any"],
+  ["arrive_day_offset", "0 1"],
+  ["room_count", "any"],
+  ["capacity", "any"],
 ];
 
 let failed = 0;
@@ -971,7 +1227,41 @@ if (actualEnumColumns.length !== expectedEnumColumns.length) {
   );
 }
 
-const total = CASES.length + ORDER_CASES.length + CAVEAT_CASES.length + expectedEnumColumns.length;
+const actualNumericColumns = [...NUMERIC_COLUMNS.entries()].map(
+  ([column, { literals }]) => `${column}: ${literals === null ? "any" : literals.join(" ")}`,
+);
+const expectedNumericColumns = EXPECTED_NUMERIC_COLUMNS.map(
+  ([column, values]) => `${column}: ${values}`,
+);
+
+for (const [index, expected] of expectedNumericColumns.entries()) {
+  const actual = actualNumericColumns[index] ?? "(nothing)";
+  const ok = actual === expected;
+
+  if (!ok) {
+    failed += 1;
+  }
+
+  console.log(
+    `${ok ? "ok  " : "FAIL"} NUMERIC_COLUMNS         ${actual}` +
+      (ok ? "" : `   expected ${expected}`),
+  );
+}
+
+if (actualNumericColumns.length !== expectedNumericColumns.length) {
+  failed += 1;
+  console.log(
+    `FAIL NUMERIC_COLUMNS         ${actualNumericColumns.length} integer columns, expected ` +
+      `${expectedNumericColumns.length} — re-run the information_schema query in extract.ts`,
+  );
+}
+
+const total =
+  CASES.length +
+  ORDER_CASES.length +
+  CAVEAT_CASES.length +
+  expectedEnumColumns.length +
+  expectedNumericColumns.length;
 
 console.log(`\n${total - failed} passed, ${failed} failed`);
 

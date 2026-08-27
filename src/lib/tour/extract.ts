@@ -442,15 +442,61 @@ export const COLUMN_ORDER: Record<ChangesetTarget, readonly string[]> = Object.f
 ) as Record<ChangesetTarget, string[]>;
 
 /**
- * Unwrap the one wrapper `COLUMNS` puts on every field and answer what a closed column may hold.
+ * Unwrap the one wrapper `COLUMNS` puts on every field.
  *
- * `.describe()` returns a clone of the same class, so only `.optional()` is in the way. `DAY_OFFSET`
- * is a union of two literals rather than a `z.enum` and is deliberately not matched here — it is an
- * integer column, which is a different refusal with a different sentence (see `ENUM_COLUMNS`).
+ * `.describe()` returns a clone of the same class, so only `.optional()` is in the way.
+ */
+function declaredSchema(schema: z.ZodType): z.ZodType {
+  return schema instanceof z.ZodOptional ? (schema.unwrap() as z.ZodType) : schema;
+}
+
+/**
+ * What a closed column may hold, or null for a column that is not one.
+ *
+ * `DAY_OFFSET` is a union of two literals rather than a `z.enum` and is deliberately not matched
+ * here — it is an integer column, which is a different refusal with a different sentence
+ * (`numericValuesOf` below).
  */
 function enumValuesOf(schema: z.ZodType): readonly string[] | null {
-  const inner = schema instanceof z.ZodOptional ? (schema.unwrap() as z.ZodType) : schema;
+  const inner = declaredSchema(schema);
   return inner instanceof z.ZodEnum ? (inner.options as readonly string[]) : null;
+}
+
+/**
+ * Whether a column is an integer one, and — for `DAY_OFFSET` — which integers it may hold.
+ *
+ * Three answers rather than two, which is why this returns a wrapper rather than an array: `absent`
+ * is "not a number column at all", `{ literals: null }` is "any whole number" (`z.number().int()`),
+ * and `{ literals: [0, 1] }` is `DAY_OFFSET`. Collapsing the last two would lose the CHECK
+ * constraint `day_offset` and `arrive_day_offset` carry, which is a real refusal — measured,
+ * `check ((day_offset >= 0) and (day_offset <= 1))` on `public.event`.
+ *
+ * **`DAY_OFFSET` is a `z.union` of `z.literal`s and not a `z.enum`**, because `z.enum` is strings.
+ * So this walks the union's options rather than asking for `.options` on an enum, and answers
+ * `absent` for a union that is not all number literals — a shape `COLUMNS` does not currently
+ * declare and which would otherwise be described as an integer column it is not.
+ */
+type NumericColumn = { literals: readonly number[] | null };
+
+function numericValuesOf(schema: z.ZodType): NumericColumn | null {
+  const inner = declaredSchema(schema);
+
+  if (inner instanceof z.ZodNumber) {
+    return { literals: null };
+  }
+
+  if (!(inner instanceof z.ZodUnion)) {
+    return null;
+  }
+
+  const options = inner.options as z.ZodType[];
+  const literals = options.map((option) =>
+    option instanceof z.ZodLiteral ? (option.value as unknown) : undefined,
+  );
+
+  return literals.every((value) => typeof value === "number")
+    ? { literals: literals as number[] }
+    : null;
 }
 
 /**
@@ -487,11 +533,9 @@ function enumValuesOf(schema: z.ZodType): readonly string[] | null {
  * `ENUM_COLUMNS.get("kind")` holding `event`'s `set, van_call`. Neither resolution is defensible on
  * its own; the probe is what fires, not this constructor.
  *
- * **An integer column has the same hole and is not covered here.** All five — `room_count`,
- * `capacity`, `sort_order`, `day_offset` and `arrive_day_offset` — refuse `""` too: measured,
- * `'{"room_count":""}'` is `ERROR: invalid input syntax for type integer: ""`, while
- * `'{"room_count":"6"}'` is accepted and coerced. That is a second sentence for a second failure and
- * it is recorded against M2-28 rather than folded in here.
+ * **An integer column has the same hole and `NUMERIC_COLUMNS` below is where it is covered** — a
+ * second sentence for a second failure, which is why it is a second map rather than a widening of
+ * this one.
  */
 export const ENUM_COLUMNS: ReadonlyMap<string, readonly string[]> = new Map(
   (Object.keys(COLUMNS) as ChangesetTarget[]).flatMap((target) =>
@@ -569,6 +613,147 @@ export type _EveryEnumColumnMatchesTheSchema = Assert<
 >;
 
 /**
+ * Every proposable column Postgres stores as an integer, and what `DAY_OFFSET` narrows it to
+ * (M2-28 item 7) — derived from the declarations above, for the same reason `ENUM_COLUMNS` is.
+ *
+ * **The failure is the enum one wearing a different type**, and it was left open when the enum half
+ * shipped. `""` on any of the five is not a clearing: measured,
+ * `select jsonb_populate_record(null::public.accommodation_booking, '{"room_count":""}')` is
+ * `ERROR: invalid input syntax for type integer: ""`, and `"six"`, `true` and `3.5` each give the
+ * same error naming what they were. `apply_changeset` has no exception handler, so any of them
+ * fails every other item in the queue too. `"6"` and `" 6 "` are accepted and coerced, so the
+ * complaint is about what the value is rather than about strings on number columns.
+ *
+ * **Postgres 17 reads more integer literals than a reader would guess, which is why the review
+ * screen's sentence explains its rule rather than asserting a refusal.** Measured on the local
+ * stack, all through `jsonb_populate_record`: `"0x10"` is 16, `"1_0"` is 10 and `"+6"` is 6 — while
+ * `"6.0"` and `"1e2"` are refused. So a screen strict enough to be worth trusting declines three
+ * values Postgres would have taken, which is the same false decline `CALENDAR_DATE_COLUMNS` in
+ * `changeset-review.ts` accepts and for the same reason.
+ *
+ * **Keyed by column name, following `ENUM_COLUMNS` and carrying its hazard** — `renderValue` is
+ * handed a column and not a target. The five names are distinct across the eight targets today and
+ * nothing keeps them so, which is why the map is snapshotted in `npm run probe:dates` rather than
+ * asserted to be collision-free.
+ */
+export const NUMERIC_COLUMNS: ReadonlyMap<string, NumericColumn> = new Map(
+  (Object.keys(COLUMNS) as ChangesetTarget[]).flatMap((target) =>
+    Object.entries(COLUMNS[target].shape as Record<string, z.ZodType>).flatMap(
+      ([column, schema]) => {
+        const numeric = numericValuesOf(schema);
+        return numeric === null ? [] : [[column, numeric] as [string, NumericColumn]];
+      },
+    ),
+  ),
+);
+
+/**
+ * The integers above are Postgres's integers, checked rather than claimed — the `NUMERIC_COLUMNS`
+ * half of `_EveryEnumColumnMatchesTheSchema` above, and it is a two-way test for the same reason.
+ *
+ * A column declared `z.number().int()` here and stored as `text` there would put "is not a whole
+ * number" in front of an approver about a column that holds anything; a column declared
+ * `z.string()` here and stored as `integer` there is the hole this task exists to close, reopened
+ * silently. Neither is visible without this.
+ *
+ * `UndeclaredColumn` above already covers a `COLUMNS` key that is not a column of its table, so the
+ * `keyof Tables<T>` intersection here drops nothing that is not failing already.
+ */
+type IsNumeric<S> = S extends z.ZodType
+  ? [NonNullable<z.infer<S>>] extends [number]
+    ? true
+    : false
+  : false;
+type NumericColumnDisagreement = {
+  [T in ChangesetTarget]: {
+    [C in ColumnOf<T> & keyof Tables<T> & string]: IsNumeric<
+      (typeof COLUMNS)[T]["shape"][C]
+    > extends ([NonNullable<Tables<T>[C]>] extends [number] ? true : false)
+      ? never
+      : `${T}.${C}`;
+  }[ColumnOf<T> & keyof Tables<T> & string];
+}[ChangesetTarget];
+export type _EveryNumericColumnMatchesTheSchema = Assert<
+  [NumericColumnDisagreement] extends [never] ? true : false
+>;
+
+/**
+ * The proposable columns Postgres refuses a null on, per target (M2-28 item 7).
+ *
+ * **This is the third case in that item and the one that cannot be derived from `COLUMNS` at all.**
+ * Every field above is `.optional()`, which is a statement about what a model may leave out and
+ * says nothing about what the column may hold. So the fact lives in the generated types —
+ * `Tables<"day">["day_type"]` has no `| null` where `Tables<"event">["kind"]` does — and those are
+ * types rather than values. A list is the only runtime form of it, so the list is asserted against
+ * the types below rather than trusted.
+ *
+ * **Keyed by target and not by column, unlike the two maps above, because the fact is per table.**
+ * Measured out of `information_schema.columns` over the eight targets: `timezone` is `NO` on `day`
+ * and `YES` on `event`, `venue` and `accommodation`, so a column-keyed map would flag a cleared
+ * `venue.timezone` — a legitimate write — or miss a cleared `day.timezone`, which is refused.
+ *
+ * **What a null costs is the whole queue, and an absent column costs nothing**, which is the
+ * distinction the screen has to draw. `apply_changeset` builds its column list from the keys of
+ * `proposed`, so a column that is not there is not written and takes its default; a column that is
+ * there holding null is written as null. Measured, both halves, against the seeded Tour:
+ * inserting a `day` through `jsonb_populate_record` with `'{"date":…,"day_type":null}'` is
+ * `ERROR: null value in column "day_type" of relation "day" violates not-null constraint`, and the
+ * same insert with `day_type` absent returns `show`.
+ *
+ * **`REQUIRED_ON_CREATE` further down is the near-twin of this list and answers a different
+ * question** — what a create must CARRY, which is a subset: this one includes the NOT NULL columns
+ * that have a default, and that one leaves out the ones a default can honestly supply.
+ * `_EveryRequiredColumnIsNotNull` beside it holds the containment, because two lists this alike a
+ * hundred lines apart is how one of them goes stale. PR #71's review found they did not name each
+ * other.
+ */
+const NOT_NULL = {
+  day: ["date", "day_type", "timezone"],
+  event: ["day_id", "title", "day_offset", "sort_order"],
+  travel: ["day_id", "mode", "arrive_day_offset", "visibility"],
+  accommodation_booking: ["day_id", "accommodation_id", "visibility"],
+  venue: ["name"],
+  venue_person: ["venue_id", "person_id"],
+  accommodation: ["name"],
+  person: ["full_name"],
+} as const satisfies { [T in ChangesetTarget]: readonly ColumnOf<T>[] };
+
+export const NOT_NULL_COLUMNS: Record<ChangesetTarget, ReadonlySet<string>> = Object.fromEntries(
+  (Object.keys(NOT_NULL) as ChangesetTarget[]).map((target) => [
+    target,
+    new Set<string>(NOT_NULL[target]),
+  ]),
+) as Record<ChangesetTarget, Set<string>>;
+
+/**
+ * The list above is the generated types', checked rather than claimed — both directions.
+ *
+ * A column that becomes nullable and stays on the list draws a caveat on a write Postgres would
+ * take; one that becomes NOT NULL and is not added draws `cleared` in ordinary ink on a write that
+ * fails the whole queue, which is the defect this closes. `npm run db:types` is what moves the
+ * right-hand side, and CI checks those types are current, so a migration that changes nullability
+ * fails the typecheck here rather than silently.
+ *
+ * `SameStrings` is the same both-ways test the enum assertion uses, and `never` on both sides — a
+ * target with no NOT NULL proposable column — passes, which is correct rather than vacuous: there
+ * is no such target today and one would genuinely need no entries.
+ */
+type RequiredColumnOf<T extends ChangesetTarget> = {
+  [C in ColumnOf<T> & keyof Tables<T> & string]: null extends Tables<T>[C] ? never : C;
+}[ColumnOf<T> & keyof Tables<T> & string];
+type NullabilityDisagreement = {
+  [T in ChangesetTarget]: SameStrings<
+    (typeof NOT_NULL)[T][number],
+    RequiredColumnOf<T>
+  > extends true
+    ? never
+    : T;
+}[ChangesetTarget];
+export type _EveryNotNullColumnMatchesTheSchema = Assert<
+  [NullabilityDisagreement] extends [never] ? true : false
+>;
+
+/**
  * The columns whose value is a reference to another record, and the target each one must name.
  *
  * This is what makes a handle safer than a uuid, which is M2-03's decision and this file's to
@@ -638,6 +823,34 @@ const REQUIRED_ON_CREATE = {
   accommodation: ["name"],
   person: ["full_name"],
 } as const satisfies { [T in ChangesetTarget]: readonly ColumnOf<T>[] };
+
+/**
+ * The list above is a subset of `NOT_NULL`, and now it is a subset by assertion (PR #71's review).
+ *
+ * **Two hand-maintained lists with the same key shape, a hundred lines apart, and neither named the
+ * other** — the "that is a list, not a rule" hazard AGENTS.md gives, in the file that already
+ * carries three assertions against it. Six of the eight rows are identical; the difference is
+ * exactly the NOT NULL columns that carry a DEFAULT and so need no proposal —
+ * `event.day_offset`, `event.sort_order`, `travel.mode`, `travel.arrive_day_offset`,
+ * `travel.visibility` and `accommodation_booking.visibility`.
+ *
+ * **This asserts the containment and deliberately not the difference.** A column required on create
+ * and not NOT NULL is a contradiction and fails here. The other direction is a judgement the
+ * docstring above makes case by case — `day.day_type` and `day.timezone` are in both DESPITE having
+ * defaults, because a default nobody chose is worse than a refusal a human can act on — so a rule
+ * saying "NOT NULL and defaulted implies absent" would be false by design on two rows.
+ */
+type RequiredNotNotNull = {
+  [T in ChangesetTarget]: Exclude<
+    (typeof REQUIRED_ON_CREATE)[T][number],
+    (typeof NOT_NULL)[T][number]
+  > extends never
+    ? never
+    : T;
+}[ChangesetTarget];
+export type _EveryRequiredColumnIsNotNull = Assert<
+  [RequiredNotNotNull] extends [never] ? true : false
+>;
 
 /**
  * Columns a Source may propose on a create and may never propose on an update.

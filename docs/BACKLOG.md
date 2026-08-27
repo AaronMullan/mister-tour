@@ -5120,6 +5120,67 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       Nullability lives in the generated types (`Tables<"day">["day_type"]` has no `| null` where
       `Tables<"event">["kind"]` does), which is where a fix would have to read it, and that is a third
       derived set on top of the two above.
+      **Done, both cases, and it widened once for the reason item 5 widened.** `NUMERIC_COLUMNS` in
+      `extract.ts` is derived from the same declarations items 2 and 5 read, and carries `DAY_OFFSET`'s
+      two literals where `z.number().int()` carries none — so the empty-string guard, a new branch in
+      each of `renderValue`'s two value paths, and two caveat sentences all ask it. **The widening is
+      the same asymmetry argument**: a `room_count` of `""` in amber beside one of `"six"` in ordinary
+      ink is the state this item complains about, and both are
+      `ERROR: invalid input syntax for type integer` (measured, with `"6.0"`, `3.5` and `true`).
+      `"6"` and `" 6 "` are coerced and stay in plain ink. `DAY_OFFSET`'s range is in for the same
+      reason one step later: `7` is read by `jsonb_populate_record` and refused by
+      `check ((day_offset >= 0) and (day_offset <= 1))`, which fails the queue exactly as a bad enum
+      word does.
+      **Two false declines are accepted and one gap is stated.** Postgres 17 reads `"0x10"` as 16 and
+      `"1_0"` as 10 (measured); the screen's matcher is `^[+-]?\d+$` and flags both, so the caveat
+      states its rule rather than asserting a refusal — the correction PR #57's review made to the
+      calendar-date sentence, applied on the way in this time. The gap is width: `"99999999999"` is
+      `ERROR: value "99999999999" is out of range for type integer` and nothing in `COLUMNS`
+      distinguishes `smallint` from `integer`, so closing it means a fourth derived set and it is not
+      done.
+      **The null case is a list, and the list is checked by the typecheck rather than by a probe.**
+      `NOT_NULL_COLUMNS` is keyed by TARGET and not by column, which is not a preference:
+      `information_schema` says `timezone` is `NO` on `day` and `YES` on `event`, `venue` and
+      `accommodation`, so the column-keyed shape the other two maps use would flag a legitimate
+      `venue.timezone` clearing or miss a `day.timezone` one. `_EveryNotNullColumnMatchesTheSchema`
+      ties every entry to the generated types and fails `npm run typecheck` in both directions —
+      mutation-tested three ways: dropping `day.timezone`, adding nullable `day.city`, adding nullable
+      `event.kind`. `_EveryNumericColumnMatchesTheSchema` beside it does the same for the integer
+      columns and was mutation-tested both ways.
+      **A NOT NULL column that is ALSO a value-shaped one draws two sentences, and it took two goes
+      to close.** `day_type` is a NOT NULL enum, so a null on it satisfied item 5's caveat loop as
+      well as this one and drew the enum sentence first — "day_type is cleared, which is not one of
+      the values this column can hold (show, travel, off, press, rehearsal)", naming `cleared` as a
+      proposed word and diagnosing the wrong failure. `sort_order` and `visibility` are the same shape
+      one type over. `probe:dates` found those three. **`clearedAndRefused` then guarded two of the
+      four value-shaped loops while its own comment claimed all four**, which is the born-false shape
+      on the sentence describing the fix, and PR #71's review found it: `date` is NOT NULL on `day`
+      _and_ a `CALENDAR_DATE_COLUMNS` member, so `{"date": null}` drew "date is not written
+      YYYY-MM-DD…" — a formatting rule about a value nobody proposed, on the column deciding which Day
+      the item lands on. All four loops consult the set now. The time loop is guarded too and is
+      latent: `DATE_TIME_COLUMNS ∪ WALL_TIME_COLUMNS` and the NOT NULL columns of the eight targets do
+      not intersect, which is a fact about the schema rather than about the code.
+      **Three more from that review, all fixed.** `sort_order` was the one of the five integer columns
+      missing from `MONO_COLUMNS`, which nothing saw until a second branch started reading a column's
+      `mono` — a stored `3` drew in the mono face and a proposed `"3"` in Archivo, struck through
+      beside it. A comment named `check ((day_offset >= 0) …)` on `public.travel`, which has no such
+      column: the constraints are `event_day_offset_check` and `travel_arrive_day_offset_check`, read
+      out of `pg_constraint`. And **`REQUIRED_ON_CREATE` is a near-twin of `NOT_NULL` a hundred lines
+      away in the same file and neither named the other** — six of eight rows identical, the
+      difference being exactly the NOT NULL columns carrying a default.
+      `_EveryRequiredColumnIsNotNull` now holds the containment and the two docstrings name each
+      other; the difference is deliberately not asserted, because `day.day_type` and `day.timezone`
+      are in both despite having defaults and a rule would be false by design on those two rows.
+      **What asserts it.** `npm run probe:dates` went from 89 assertions to 122 — fifteen new
+      `renderValue` cases, thirteen on the sentences, and five `NUMERIC_COLUMNS` snapshot rows in the
+      shape the `ENUM_COLUMNS` ones are. Both counts measured by running the probe at `be2c635` and
+      again here, after PR #71's review found the first version of this sentence wrong three ways.
+      Five mutations were run against them: dropping the numeric arm of the empty-string guard fails
+      2, dropping the numeric string branch fails 5, dropping the not-null flag fails 5, dropping all
+      four `clearedAndRefused` skips fails 4, dropping `Number.isInteger` fails 1. The type assertions
+      were mutation-tested separately — two ways for the numeric one, three for the nullability one,
+      one for the containment. `NOT_NULL_COLUMNS` gets no probe snapshot on purpose: the typecheck is
+      the stronger assertion, and a copy of the list beside it would be the thing that goes stale.
 
 ---
 

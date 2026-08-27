@@ -16,7 +16,14 @@ import {
   parseCalendarDate,
   weekdayLabel,
 } from "./dates";
-import { COLUMN_ORDER, ENUM_COLUMNS, REFERENCE_COLUMNS, type RefusedProposal } from "./extract";
+import {
+  COLUMN_ORDER,
+  ENUM_COLUMNS,
+  NOT_NULL_COLUMNS,
+  NUMERIC_COLUMNS,
+  REFERENCE_COLUMNS,
+  type RefusedProposal,
+} from "./extract";
 
 /**
  * Reading a Changeset back out and turning it into something a tour manager can decide on (M2-05)
@@ -456,6 +463,18 @@ const MONO_COLUMNS = new Set([
   "arrive_timezone",
   "day_offset",
   "arrive_day_offset",
+  /*
+   * The fifth integer column, added by M2-28 item 7's review. It was the only one of the five
+   * `NUMERIC_COLUMNS` names that was not here, and the omission became visible the moment a second
+   * branch started reading the column's `mono`: the number branch below answers `mono: true`
+   * unconditionally, so a stored `3` drew in IBM Plex Mono and a proposed `"3"` drew in Archivo,
+   * struck through beside it. Digits are tabular here for the reason every other number column is.
+   *
+   * **The asymmetry that produced it is still there and is not this list's to fix**: a number on
+   * ANY column renders mono, so `title: 3` is mono where `title: "3"` is not. Unreachable from a
+   * validated model call and left alone rather than widened into during triage.
+   */
+  "sort_order",
 ]);
 
 /**
@@ -529,6 +548,16 @@ const WALL_TIME_COLUMNS = new Set([
  * same assumption `dateLabel` above and every date on the Day Sheet already rest on.
  */
 const CALENDAR_DATE_COLUMNS = new Set(["date"]);
+
+/**
+ * The one form of integer this screen reads, and it is narrower than Postgres's on purpose.
+ *
+ * Anchored at both ends, which is the bug `wallTimeLabel` and `localDateTime` both shipped with
+ * (AGENTS.md): an unanchored `\d+` matches the digits inside `"6 rooms"` and calls it a number. A
+ * leading sign is admitted because it is what a human writes; everything else Postgres 17 accepts —
+ * `0x10`, `1_0` — is declined, and `renderValue` records why beside the branch that uses this.
+ */
+const WHOLE_NUMBER = /^[+-]?\d+$/;
 
 /**
  * What `visibility` means, in the words a reader checks rather than the schema's (M2-24).
@@ -615,16 +644,23 @@ export function renderValue(column: string, value: unknown): Rendered | null {
        * proposable rather than by remembering this line. Raised by PR #67's review; the three that
        * were left became M2-28.
        *
-       * **The integer columns are the same hole and are deliberately still open.** `""` on any of
-       * the five — `room_count`, `capacity`, `sort_order`, `day_offset`, `arrive_day_offset` — is
-       * `ERROR: invalid input syntax for type integer: ""` (measured) and falls through here to
-       * `cleared`. **So is a JSON `null` on a NOT NULL enum column**, which is a third case again:
-       * `renderValue`'s first line answers null for it, so `day_type` draws `cleared` for a write the
-       * not-null constraint refuses — and `event.kind` is nullable, where the same value is a
-       * legitimate clearing. Both want sentences the enum one below cannot say, so both are recorded
-       * against M2-28 rather than folded in.
+       * **The integer columns are the fourth case and were left open until M2-28 item 7.** `""` on
+       * any of the five — `room_count`, `capacity`, `sort_order`, `day_offset`, `arrive_day_offset`
+       * — is `ERROR: invalid input syntax for type integer: ""` (measured) and fell through here to
+       * `cleared`, in ordinary ink, beside a `day_type` correctly flagged amber for the same
+       * failure. `NUMERIC_COLUMNS` is derived from the same declarations `ENUM_COLUMNS` is.
+       *
+       * **A JSON `null` on a NOT NULL column is the fifth and is not answered here at all**, because
+       * this function is handed a column and the fact is per table: `timezone` is NOT NULL on `day`
+       * and nullable on `event`, `venue` and `accommodation` (measured out of `information_schema`).
+       * `describeItem` has the target and answers it there — see `clearedValue`. **An empty string
+       * is not that case**: Postgres takes `""` on a NOT NULL `text` column happily, so `venue.name`
+       * of `""` is a clearing this line is right to return null for.
        */
-      return isTimeColumn(column) || CALENDAR_DATE_COLUMNS.has(column) || ENUM_COLUMNS.has(column)
+      return isTimeColumn(column) ||
+        CALENDAR_DATE_COLUMNS.has(column) ||
+        ENUM_COLUMNS.has(column) ||
+        NUMERIC_COLUMNS.has(column)
         ? { text: "(empty)", mono, unresolved: true }
         : null;
     }
@@ -726,6 +762,43 @@ export function renderValue(column: string, value: unknown): Rendered | null {
         : { text: trimmed, mono, unresolved: true };
     }
 
+    /*
+     * The integer columns — the same failure as the branch above wearing a different type, and the
+     * one M2-24's fix and M2-28 item 5's widening both left open (M2-28 item 7).
+     *
+     * **Two refusals, and `DAY_OFFSET`'s is the second.** A value Postgres cannot read as an
+     * integer is refused by `jsonb_populate_record` — `""`, `"six"` and `"6.0"` each measured — and
+     * `apply_changeset` takes the whole queue down with it. A value it *can* read and the column's
+     * CHECK constraint refuses is the same outcome one step later: `event_day_offset_check` is
+     * `check ((day_offset >= 0) and (day_offset <= 1))` and `travel_arrive_day_offset_check` is the
+     * same test on `arrive_day_offset` — two constraints on two differently-named columns, which
+     * this sentence had as one constraint on a `travel.day_offset` that does not exist until PR
+     * #71's review read `pg_constraint`. That is why `NUMERIC_COLUMNS` carries the two literals
+     * rather than being a bare set. Drawn plainly, either is a proposal an
+     * approver has no way to tell from a good one.
+     *
+     * **`WHOLE_NUMBER` declines three forms Postgres 17 would take**, which is deliberate and is
+     * the same false decline `CALENDAR_DATE_COLUMNS` accepts: `"0x10"` is 16, `"1_0"` is 10 and
+     * `"+6"` is 6, all measured. `+` is admitted because it is a form a human writes; the
+     * non-decimal literals are not, and a room count nobody can read as a number is worth an amber
+     * chip. The caveat below states the rule rather than asserting a refusal, for exactly this
+     * reason.
+     *
+     * **What it does not catch is an integer too big for the column**, and that is a stated gap
+     * rather than an oversight: `"99999999999"` is `ERROR: value "99999999999" is out of range for
+     * type integer` (measured), and nothing in `COLUMNS` says whether a column is `smallint`,
+     * `integer` or `bigint` — `z.number().int()` is the same declaration for all three. Closing it
+     * means a fourth derived set carrying Postgres's widths, which is more than this is worth.
+     */
+    const numeric = NUMERIC_COLUMNS.get(column);
+
+    if (numeric) {
+      const whole = WHOLE_NUMBER.test(trimmed) ? Number(trimmed) : null;
+      const allowed = whole !== null && (numeric.literals?.includes(whole) ?? true);
+
+      return allowed ? { text: trimmed, mono } : { text: trimmed, mono, unresolved: true };
+    }
+
     // Everything else is text, including the mono columns — a confirmation code is rendered in the
     // mono face because digits should be tabular, not because it is a time.
     return { text: trimmed, mono };
@@ -741,9 +814,38 @@ export function renderValue(column: string, value: unknown): Rendered | null {
      * pointed it at the same derived set the string branch uses, so the other three closed columns
      * behave the same way.
      */
-    return ENUM_COLUMNS.has(column)
-      ? { text: String(value), mono: true, unresolved: true }
-      : { text: String(value), mono: true };
+    if (ENUM_COLUMNS.has(column)) {
+      return { text: String(value), mono: true, unresolved: true };
+    }
+
+    /*
+     * And a numeric column is flagged here for the mirror-image reason (M2-28 item 7): this is the
+     * branch a `true` or a `3.5` arrives on, and both are refused — `'{"room_count":true}'` is
+     * `ERROR: invalid input syntax for type integer: "true"` and `'{"room_count":3.5}'` names
+     * `"3.5"`, both measured. `Number.isInteger` is false for a boolean, so the one test covers
+     * both.
+     *
+     * **`3.5` cannot reach here from a JSON round trip and can reach here from a migration.** JSON
+     * has one number type and `JSON.stringify(6.0)` is `"6"`, so a JS `6.0` is stored as jsonb `6`;
+     * `proposed` written in SQL is where a `6.0` survives, and jsonb keeps it — measured,
+     * `'{"room_count":6.0}'` is refused where `'{"room_count":6}'` is not. That is the same "a
+     * migration or a later pipeline could write anything" reachability every other guard on this
+     * screen rests on.
+     */
+    const numeric = NUMERIC_COLUMNS.get(column);
+
+    if (numeric) {
+      const allowed =
+        typeof value === "number" &&
+        Number.isInteger(value) &&
+        (numeric.literals?.includes(value) ?? true);
+
+      return allowed
+        ? { text: String(value), mono: true }
+        : { text: String(value), mono: true, unresolved: true };
+    }
+
+    return { text: String(value), mono: true };
   }
 
   // An object or an array in a column map is not something a human can approve, and it is not
@@ -833,6 +935,36 @@ function orderedColumns(target: ChangesetTarget, proposed: Record<string, unknow
 }
 
 /**
+ * What a column with no value renders as, and whether that is a clearing or a refusal (M2-28 item 7).
+ *
+ * **`renderValue` answers null for two different things and only one of them is a clearing.** A
+ * JSON `null` in `proposed` is one; an empty string on a free-text column is the other. Postgres
+ * takes `""` on a NOT NULL `text` column, so `venue.name` of `""` is a write that succeeds and
+ * `venue.name` of `null` is one that is refused — and both drew the same `cleared`, in ordinary
+ * ink, until this. The `value === null` test is what separates them, and it is the reason this
+ * takes the raw value rather than just the column.
+ *
+ * **Per target and not per column**, which is why this is here and not in `renderValue`. Measured
+ * out of `information_schema.columns` over the eight targets: `timezone` is NOT NULL on `day` and
+ * nullable on `event`, `venue` and `accommodation`, so a column-keyed answer would either flag a
+ * legitimate `venue.timezone` clearing or miss a `day.timezone` one that fails the whole queue.
+ * `event.kind` is the same shape one enum over: nullable, where the identical value is a
+ * legitimate clearing and a caveat would be wrong.
+ *
+ * **A create is covered as well as an update, and for the same reason.** `apply_changeset` builds
+ * its column list from the keys of `proposed`, so an absent column takes its default and a present
+ * null is written as null — measured against the seeded Tour, where a `day` inserted with
+ * `day_type` absent came back `show` and the same insert with `day_type` null was refused.
+ */
+function clearedValue(target: ChangesetTarget, column: string, value: unknown): Rendered {
+  return {
+    text: "cleared",
+    mono: false,
+    unresolved: value === null && NOT_NULL_COLUMNS[target].has(column),
+  };
+}
+
+/**
  * Everything the card needs, from the item and what was read — no client, no further queries.
  *
  * The order of `fields` is `orderedColumns` above, which is `extract.ts`'s declaration order.
@@ -853,7 +985,7 @@ export function describeItem(
     const referenced = references.get(column);
     const after = referenced
       ? renderReference(referenced, value, rows, itemsBySortOrder)
-      : (renderValue(column, value) ?? { text: "cleared", mono: false });
+      : (renderValue(column, value) ?? clearedValue(item.target, column, value));
 
     /*
      * NO BEFORE ONCE THE ITEM HAS BEEN WRITTEN, and it is a correctness point rather than a tidy
@@ -876,12 +1008,48 @@ export function describeItem(
   });
 
   /*
-   * An amber value with nothing saying why is a colour, not a warning. `unresolved` now means five
+   * The columns whose amber is "this cannot be empty" rather than "this value is wrong" (M2-28
+   * item 7), computed once because three loops below need the same answer.
+   *
+   * **Found by the probe rather than by reading the code, and then found again by PR #71's review.**
+   * `day_type` is a NOT NULL enum column, so a null on it satisfies both the enum loop's test and
+   * this one's, and it drew two sentences: the enum one first, reading "day_type is cleared, which
+   * is not one of the values this column can hold (show, travel, off, press, rehearsal)" — naming
+   * `cleared` as though somebody had proposed that word, and diagnosing the wrong failure.
+   * `sort_order` and `visibility` are the same shape one type over.
+   *
+   * **The first fix guarded two of the four value-shaped loops and its comment claimed all four**,
+   * which is the born-false shape on the very sentence that describes the fix. `date` is NOT NULL on
+   * `day` AND a `CALENDAR_DATE_COLUMNS` member, so `{"date": null}` drew "date is not written
+   * YYYY-MM-DD…" — a formatting rule about a value nobody proposed, on the column that decides which
+   * Day the item lands on — above the true sentence. The time loop has the same shape and is latent:
+   * `DATE_TIME_COLUMNS ∪ WALL_TIME_COLUMNS` and the NOT NULL columns of the eight targets do not
+   * intersect today, which is a fact about the schema and not about the code, so it is guarded too.
+   * All four loops consult this set now, and a case in `probe:dates` holds each that can be reached.
+   *
+   * `clearedValue` is asked rather than its test restated: the predicate that decided the amber is
+   * the predicate that decides the sentence. References are excluded because `renderReference`
+   * already says it in its own text — a null `day_id` renders as `no day named`, not as `cleared`.
+   */
+  const clearedAndRefused = new Set(
+    fields
+      .filter(
+        (field) =>
+          !references.has(field.column) &&
+          clearedValue(item.target, field.column, item.proposed[field.column]).unresolved === true,
+      )
+      .map((field) => field.column),
+  );
+
+  /*
+   * An amber value with nothing saying why is a colour, not a warning. `unresolved` now means seven
    * things — a reference that would not resolve, a value that is not JSON a column map can carry, a
-   * time the column's own matcher declined, a calendar date that is not `YYYY-MM-DD`, and a value
-   * outside a closed column's enum — and only the first says so in its own text. This names the
-   * columns for the third, because "would not be written as shown" is the whole complaint and the
-   * approver cannot infer it from an orange string. **The last two get their own sentences below.**
+   * time the column's own matcher declined, a calendar date that is not `YYYY-MM-DD`, a value
+   * outside a closed column's enum, a value an integer column cannot hold, and a null on a column
+   * that cannot be empty — and only the first says so in its own text. This names the columns for
+   * the third, because "would not be written as shown" is the whole complaint and the approver
+   * cannot infer it from an orange string. **The other five get their own sentences below**, the
+   * last three added by M2-28: the enum one by item 5, the integer and null ones by item 7.
    * M2-24 added the enum meaning for `visibility` and did not add the caveat, so this comment stated
    * the rule and the code broke it four lines later; PR #67's review caught it on the field the task
    * argues is the one that matters most, and M2-28 found the same gap on the three enum columns
@@ -889,7 +1057,12 @@ export function describeItem(
    * amber and the sentence in the same edit.
    */
   const unreadableTimes = fields
-    .filter((field) => field.after.unresolved && isTimeColumn(field.column))
+    .filter(
+      (field) =>
+        field.after.unresolved &&
+        isTimeColumn(field.column) &&
+        !clearedAndRefused.has(field.column),
+    )
     .map((field) => field.column);
 
   if (unreadableTimes.length > 0) {
@@ -912,7 +1085,12 @@ export function describeItem(
    * that some other forms do each of those things — which is why the rule is this strict.
    */
   const unreadableDates = fields
-    .filter((field) => field.after.unresolved && CALENDAR_DATE_COLUMNS.has(field.column))
+    .filter(
+      (field) =>
+        field.after.unresolved &&
+        CALENDAR_DATE_COLUMNS.has(field.column) &&
+        !clearedAndRefused.has(field.column),
+    )
     .map((field) => field.column);
 
   if (unreadableDates.length > 0) {
@@ -944,7 +1122,7 @@ export function describeItem(
   for (const field of fields) {
     const allowed = ENUM_COLUMNS.get(field.column);
 
-    if (!field.after.unresolved || !allowed) {
+    if (!field.after.unresolved || !allowed || clearedAndRefused.has(field.column)) {
       continue;
     }
 
@@ -954,6 +1132,54 @@ export function describeItem(
         (field.column === "visibility" ? " It says who may read the record." : "") +
         " It would be refused when the changeset is written, and that fails every other item " +
         "with it. Check it against the source before approving.",
+    );
+  }
+
+  /*
+   * The fifth meaning, and it needs TWO sentences where the enum one needed one (M2-28 item 7).
+   *
+   * A `day_offset` of `7` has a list to print and gets the enum sentence, because `DAY_OFFSET`
+   * declares its two literals and the CHECK constraint enforces them. A `room_count` of `"six"`
+   * has no list, so the sentence has to state the rule instead — and it states the rule rather than
+   * asserting a refusal because `WHOLE_NUMBER` is narrower than Postgres 17's integer input:
+   * `"0x10"` and `"1_0"` are flagged here and stored correctly (measured), which is the same false
+   * decline, and the same shape of sentence, as the calendar-date caveat above.
+   */
+  for (const field of fields) {
+    const numeric = NUMERIC_COLUMNS.get(field.column);
+
+    if (!field.after.unresolved || !numeric || clearedAndRefused.has(field.column)) {
+      continue;
+    }
+
+    caveats.push(
+      numeric.literals && WHOLE_NUMBER.test(field.after.text)
+        ? `${field.column} is ${field.after.text}, which is not one of the values this column can ` +
+            `hold (${numeric.literals.join(", ")}). It would be refused when the changeset is ` +
+            "written, and that fails every other item with it. Check it against the source before " +
+            "approving."
+        : `${field.column} is ${field.after.text}, which is not written as a whole number, which ` +
+            "is the only form this screen can read. Some other forms are refused when the " +
+            "changeset is written, which fails every other item with it; some are read as a " +
+            "different number, and 0x10 is stored as 16. Check it against the source before " +
+            "approving.",
+    );
+  }
+
+  /*
+   * The sixth, and the one that is about the column rather than the value (M2-28 item 7). A null in
+   * `proposed` on a NOT NULL column is refused, `apply_changeset` has no exception handler, and it
+   * drew `cleared` in ordinary ink — the word for a write that would have succeeded — until
+   * `clearedValue` above. `event.kind` is the nullable enum where the same value is a legitimate
+   * clearing and earns nothing, which is why the list is per target.
+   *
+   * The membership is `clearedAndRefused` above, which is where the two exclusions are argued.
+   */
+  for (const column of clearedAndRefused) {
+    caveats.push(
+      `${column} is cleared, and this column cannot be empty. It would be refused when the ` +
+        "changeset is written, and that fails every other item with it. Check it against the " +
+        "source before approving.",
     );
   }
 
