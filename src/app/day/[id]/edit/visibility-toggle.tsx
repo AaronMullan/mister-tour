@@ -7,7 +7,7 @@ import type { Visibility } from "@/lib/supabase/types";
 
 import { setBookingVisibility } from "./actions";
 import { IDLE } from "./write-state";
-import { SaveState } from "./save-state";
+import { SaveState } from "@/components/save-state";
 
 /**
  * The STAFF ONLY switch on the HOTEL card, from `design/DayEditor.dc.html` (M1c-07).

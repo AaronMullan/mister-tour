@@ -8,7 +8,7 @@ import { DAY_TYPES } from "@/lib/supabase/types";
 
 import { setDayType } from "./actions";
 import { IDLE } from "./write-state";
-import { SaveState } from "./save-state";
+import { SaveState } from "@/components/save-state";
 
 /**
  * The five day-type chips, from `design/DayEditor.dc.html`.

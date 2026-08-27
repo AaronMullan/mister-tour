@@ -2,10 +2,30 @@
 
 import { useSyncExternalStore } from "react";
 
-import type { WriteState } from "./write-state";
+/**
+ * The shape this accepts, declared here rather than imported (M2-23).
+ *
+ * Every route that writes owns its own `write-state.ts` — the day editor's, the changeset screen's
+ * and now the Tour view's — and `src/app/changeset/[id]/write-state.ts` argues that duplication
+ * rather than falling into it: four lines, against a shared module two unrelated route segments
+ * must agree about forever. That decision stands and this does not reopen it. Structural typing is
+ * what lets one component serve two of them without importing either — the day editor's and the
+ * Tour view's. **Two, not three**: `src/app/changeset/[id]/decision.tsx` names this file in a
+ * comment and renders its own `Failure`, deliberately, because that screen has no "saved" receipt to
+ * print. It would fit if it ever wanted one. PR #72's review caught this sentence claiming three.
+ */
+type Saveable =
+  | { status: "idle" }
+  | { status: "saved"; at: string }
+  | { status: "refused"; message: string }
+  | { status: "failed"; message: string };
 
 /**
  * What a save looks like when it worked, and when it did not (M1c-07).
+ *
+ * **In `src/components/` since M2-23**, when the Tour view's own note editor became its second
+ * caller — the same move, for the same reason, that M2-24 made with `StaffOnlyBadge`. It was
+ * `src/app/day/[id]/edit/save-state.tsx` and nothing about it was ever about that route.
  *
  * `design/DayEditor.dc.html` draws a green dot and `saved 11:04` in the header and nothing else,
  * because an artboard only ever draws the happy path. Three of the four states below are the ones
@@ -21,7 +41,7 @@ import type { WriteState } from "./write-state";
  * write over PostgREST is a `204 No Content` with no error attached (see `actions.ts`), so
  * "loudly" is something this app has to construct rather than something it gets.
  */
-export function SaveState({ state }: { state: WriteState }) {
+export function SaveState({ state }: { state: Saveable }) {
   if (state.status === "idle") {
     return null;
   }

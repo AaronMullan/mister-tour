@@ -208,7 +208,7 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
            * read it. So it takes the `unresolved` role rather than introducing a sixth hue.
            */}
           <NoteIcon size={16} className="text-unresolved mt-px shrink-0" />
-          <p className="text-ink-soft text-13 text-pretty">{day.notes}</p>
+          <p className="text-ink-soft text-13 min-w-0 text-pretty break-words">{day.notes}</p>
         </div>
       )}
 

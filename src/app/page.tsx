@@ -15,10 +15,12 @@ import {
   tourCountsLabel,
 } from "@/lib/tour/day-list";
 import { setTimeOf } from "@/lib/tour/day-sheet";
+import { canAdminTour } from "@/lib/tour/source";
 import { type DayViewStamps, changedSince, lastViewedAt } from "@/lib/tour/day-view";
 
 import { signOut } from "./auth/actions";
 import { DayRow } from "./day-row";
+import { TourNotes } from "./tour-notes";
 import { TourHeader, TourNav } from "./tour-chrome";
 
 /**
@@ -61,7 +63,7 @@ export default async function TourPage() {
 
   const { data: tours, error: toursError } = await supabase
     .from("tour")
-    .select("id, name, starts_on, ends_on, act(name)")
+    .select("id, name, starts_on, ends_on, notes, act(name)")
     .is("archived_at", null)
     // `chooseCurrentTour` reads this order — the first future Tour is the next one to start.
     .order("starts_on", { ascending: true, nullsFirst: false })
@@ -149,10 +151,26 @@ export default async function TourPage() {
    * One query for the whole tour rather than one per row, and no `person_id` filter: RLS scopes
    * `day_view` to the reader (docs/adr/0002), so what comes back is already theirs.
    */
-  const viewed = await lastViewedAt(
-    supabase,
-    days.map((day) => day.id),
-  );
+  /*
+   * Both of these are about the whole Tour and neither depends on the other, so they go together
+   * rather than one after the other — the same shape `/chat` uses for its pair.
+   *
+   * `canAdminTour` decides whether the note panel draws an edit button and nothing else; the write
+   * asks Postgres again (`tour-actions.ts`). Its third answer is folded to false here, which is the
+   * fail-closed direction and costs an admin one press to reload: `unknown` means the RPC did not
+   * come back, and this screen — unlike `/chat`, which has to print a sentence about access either
+   * way (M2-07) — never has to say anything about who the reader is. What it draws instead depends
+   * on whether there is a note: the note without the button, or, when there is not one either, no
+   * panel at all. Both assert nothing, which is the property that matters; PR #72's review found
+   * this sentence describing only the first of them.
+   */
+  const [viewed, mayEditTour] = await Promise.all([
+    lastViewedAt(
+      supabase,
+      days.map((day) => day.id),
+    ),
+    canAdminTour(supabase, tour.id),
+  ]);
 
   /*
    * Both ends of a Tour are nullable, and a run whose last date is not booked yet is an ordinary
@@ -186,6 +204,13 @@ export default async function TourPage() {
       ) : (
         <DayList days={days} todayId={today?.id ?? null} setTime={setTime} viewed={viewed} />
       )}
+
+      {/*
+        Below the days and not above them, asked for directly: "notes on the main page should be
+        below the dates". The rows are what the screen is for; the note is what is true of all of
+        them, which is looked up rather than read on the way past.
+      */}
+      <TourNotes tourId={tour.id} notes={tour.notes} mayEdit={mayEditTour === "yes"} />
 
       <TourNav current="days" />
     </Screen>

@@ -4742,7 +4742,7 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       file under `src/` writes `travel`, so the route in is `/chat` — paste the email, approve the
       Changeset, and `public.apply_changeset` writes the row.
 
-- [ ] **M2-23** A Tour has nowhere to keep what is true of the whole run. Asked for while using it:
+- [x] **M2-23** A Tour has nowhere to keep what is true of the whole run. Asked for while using it:
       "we
       also need a notes section for the tour as a whole. Like, I want to have the Square information
       in one place."
@@ -4778,6 +4778,141 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       Tour member and by anyone with database access. A Square device, its location, the account it
       settles to and who to ring belong there. A login or a reader PIN does not, and nothing in the
       schema will stop one being pasted in.
+      **Done, and the sentence above is on the screen rather than only here** — under the textarea,
+      because a warning nobody reading the box will ever see is not a warning.
+      **The migration needed no revoke and that is a measurement.** `anon` holds a COLUMN-level grant
+      on `tour` and `authenticated` and `service_role` hold TABLE-level ones — read out of
+      `information_schema.role_table_grants` and `.column_privileges` — so the new column arrived
+      unreadable to a Share Link holder and writable by a signed-in member's role, which is what
+      `tour_update_admin` then decides on. Confirmed after applying:
+      `has_column_privilege('anon','public.tour','notes','select')` is false and the `authenticated`
+      pair are true. A `revoke select (notes) … from anon` in the migration would have read as the
+      thing keeping that true and would not be — Postgres refuses to subtract a column privilege from
+      a role holding the table-level one — so the migration says why it is absent.
+      **`rls.sql` gained three assertions, not one.** `('tour','notes')` in the withheld list, proved
+      live by granting `anon` the column and watching `anon may select tour.notes` fail. And the pair
+      the table had never had: `tour` was a table nothing wrote until now, so a member's UPDATE
+      matching zero rows and an admin's matching one were both unasserted. Both are in now — **173
+      write assertions to 176, which is +3 and not the +2 this sentence first claimed**: the withheld
+      column feeds `_writes` too, so the figure taken before the update pair had already counted it.
+      Caught by PR #72's review, which replayed `main`'s suite rather than trusting the number here.
+      The admin half was proved live by expecting `9 rows` and watching it report `1 rows`.
+      **Measured end to end against a production build**, not against `next dev`: `npm run build` and
+      `npx next start`, signed in as the seeded admin. Empty note draws the prose and ADD A NOTE;
+      writing one through the Server Function answers `● saved 13:24` and the panel then draws the
+      note and EDIT NOTE; clearing it goes back to the prose. The three renderings were also read out
+      of the HTML with a rebuilt session cookie, so the states are asserted by string rather than by
+      a screenshot.
+      **Two deviations, both stated rather than cited as approved.** The panel is not on
+      `design/TourView.dc.html`, which draws the header, eight Day rows and the nav and no note — the
+      same shape of deviation `src/app/day/[id]/edit/day-notes.tsx` states about its own. And the
+      panel borrows the Day Sheet's note band — `bg-selected`, the amber lamp, `text-ink-soft` at 13 —
+      rather than inventing a seventh thing, because it means the same thing one level up.
+      **The form is behind a press**, unlike the day editor's, because this screen is the day list and
+      a permanently open textarea above the rows would make the front door a form. A save does not
+      close it: the receipt is `SaveState`'s and a form that vanished as it printed one would take the
+      receipt with it.
+      **`SaveState` moved to `src/components/`** when this became its second caller, which is the move
+      M2-24 made with `StaffOnlyBadge` for the same reason. Its prop type is declared in that module
+      instead of imported: the three `write-state.ts` copies stay copies, on the argument
+      `src/app/changeset/[id]/write-state.ts` already makes, and structural typing is what lets one
+      component read two of them without importing either. Two and not three — the changeset screen
+      renders its own failure line and has no receipt to print, which PR #72's review caught this
+      sentence claiming otherwise. Two comments naming the old path were corrected in the same commit.
+      **What was NOT done, deliberately.** `tour.notes` is not in `GROUNDING_TOUR_COLUMNS`, so the
+      extraction model does not see it — that is a change to the context the eval set grades and wants
+      an arm, not a line. And the third-screen trigger for extracting the `write` helper fired here;
+      it is **M2-29** rather than this PR.
+      **Below the day list, not above it**, asked for after the first version shipped above: "notes on
+      the main page should be below the dates". The rows are what the screen is for; the note is what
+      is true of all of them, which is looked up rather than read on the way past.
+      **PR #72's review found three real defects and the worst of them was already on the Day Sheet.**
+      One unbroken token in a note took the whole document sideways — measured in a 390px popup,
+      `documentElement.scrollWidth` 1302 against a `clientWidth` of 390, every Day row dragged off the
+      screen. **`break-words` alone does not fix it and that is the part worth keeping**: the text is a
+      flex item beside the lamp, `min-width` on a flex item is `auto`, so the paragraph is sized to its
+      max-content and never gives the long word a line box to overflow. Measured with
+      `overflow-wrap: break-word` computed and no `min-w-0`: still 1302. Both properties, both bands —
+      the Day Sheet's copy had the bug already and this task would have made it live on the front
+      door, which is the widening rule in AGENTS.md. Both read 390 of 390 after.
+      **The textarea is controlled, for the reason `/chat`'s paste box is.** React resets an
+      uncontrolled field when a Server Function answers, so a refused save printed "reload to see where
+      it stands" over the words it had just destroyed — measured before the fix at 46 characters typed
+      and `""` left behind, and after the fix a forced zero-row refusal leaves the typed sentence in
+      place. It also makes CLOSE non-destructive, which it was not: the draft outlives the toggle where
+      a remounted `defaultValue` reset to the last saved value, one `gap-4` from SAVE NOTE.
+      **An over-length note was `failed` — "check your signal and try again" — for the one condition
+      retrying can never fix**, which is exactly the distinction `save-state.tsx` exists to draw. It is
+      `refused` now and names both numbers: "That note is 4,500 characters and the limit is 4,000."
+      Measured through the real form. No `maxLength` on the textarea to go with it, deliberately —
+      that truncates a paste silently, which is the day editor's stated reason for bounding in the
+      action instead.
+      **And the receipt no longer outlives the form it describes.** It rendered beside EDIT NOTE as
+      well, so a refusal sat under the note indefinitely as a `role="alert"` about a textarea that was
+      no longer on screen. Measured after: CLOSE leaves no alert.
+      **A second review round, and the headline finding was a defect the first triage introduced** —
+      which is the round-on-round shape AGENTS.md names, caught rather than shipped. `useActionState`
+      lived on `TourNotes`, which never unmounts across the toggle, so a refusal survived CLOSE and was
+      re-announced on the next ADD A NOTE. Invisible until the same triage made the message name
+      numbers and made the draft persist: "That note is 4,500 characters" over a box holding 37 is a
+      false statement about text on the screen, where a generic sentence over an emptied box
+      contradicted nothing. Two fixes that were each right made a third thing wrong. The form and its
+      action state are their own component now, so CLOSE unmounts them, and the receipt is drawn only
+      while the draft is still what was sent — measured across all four states, plus CLOSE disabled
+      while the action is in flight, which it was not (ADR 0004).
+      **Two more born-false sentences, both written by the first triage.** It said a revalidate from
+      another admin's save "updates the collapsed view and leaves the typing alone" — a mechanism that
+      does not exist, since `revalidatePath` refreshes the client that invoked it and nobody else, so a
+      mounted page never learns of another admin's write at all. The real consequence is last-write-
+      wins on a stale seed, which `day.notes` already has, and it is **M2-30** rather than a sentence.
+      And the `min-w-0` paragraph explained the mechanism against the wrong element: the row-flex item
+      beside the lamp is the wrapper, not the `<p>`, so "the paragraph is sized to its max-content" was
+      false of the paragraph it sat above. The shipped code was right in both bands; only the
+      explanation was wrong, in the paragraph whose stated purpose was to be the part worth writing
+      down.
+      **`can_admin_tour`'s COMMENT in the database still said Sources**, which the TypeScript fix could
+      not reach — `obj_description` is what `\df+` and the dashboard serve, so correcting the docstring
+      left the database saying the old thing. `20260827140000_can_admin_tour_comment.sql` is one
+      statement and touches no definition.
+      **And the length check ran before `requireSignedInPerson`** in a file whose docstring says it
+      starts with one. Nothing leaked either way; the sentence was wrong and the swap was free.
+      **A third round, and it found round two's fix had done the same thing round two's had.** The
+      receipt was gated on `submitted === draft`, so a keystroke landing while the action was in
+      flight made the comparison false before the result arrived and the outcome was never drawn —
+      measured both ways on a production build, including on a save that LANDED and printed no
+      receipt, with the button reverting from "Saving" identically for saved, refused and failed. A
+      write with no feedback is what ADR 0004 forbids, cited by name six lines below in the comment
+      the same commit added.
+      **The replacement was racy in the same direction, so the mechanism was deleted rather than
+      fixed a third time.** An "edited since a result came back" flag guarded on `pending` reads
+      `pending` as false 15ms after `requestSubmit()`, because React has not committed the pending
+      render yet — measured, and it swallowed the outcome exactly as the version before it had. Two
+      attempts, two swallowed writes, for a complaint that is a wording problem: a refusal reading
+      "that note IS 4,500 characters" stops being true when the reader trims the box. **So the
+      sentence went past tense and the gate went away.** "That note WAS 4,500 characters" is true
+      about the attempt whatever the box holds afterwards, `SaveState` renders unconditionally the
+      way the day editor has always used it, and there is no state, no race and no third mechanism.
+      Measured after: a keystroke 15ms into a refusal AND into a save that lands both leave the
+      receipt on screen.
+      **The `min-w-0` paragraph has now been wrong twice, in opposite directions**, which is why it
+      ends in a table rather than a sentence. The first version said `break-words` alone was the fix;
+      the second said the split across two elements meant this panel had never been broken, and put
+      "measured 390 before that edit" against a state that measures **1302** — re-measured here rather
+      than taken from the review. Both properties are needed in both bands; they just sit on different
+      elements. The shipped CSS was right all three times.
+      **Nine prose corrections across the three triages**, each the stale or born-false half rather
+      than a typo: `canAdminTour`'s docstring still said "may this reader drop a Source into this Tour" after
+      this task made a third caller of it, and its log prefix said `[source]` for a failure on the
+      front door; `save-state.tsx` claimed to serve all three `write-state.ts` copies where the
+      changeset screen renders its own; AGENTS.md's `src/components/` list is exhaustive and did not
+      name `SaveState`; `tour-actions.ts` attributed the third-screen quote to the day editor rather
+      than to the changeset screen; `page.tsx` described one of the two renderings the `unknown` fold
+      produces; this entry's own write-assertion count was +2 from 174 rather than +3 from 173; "reads
+      all three" survived in two more places after being corrected in one, including in the M2-29 entry
+      the first triage itself wrote; and AGENTS.md's `src/components/` list, corrected to name
+      `SaveState`, still claimed to be exhaustive without naming `NextDayBadge`; and this action's
+      comment cited the day editor as refusing an over-long note where it in fact nulls it, which is
+      the defect recorded in M2-30.
 
 - [x] **M2-24** The Changeset screen draws `visibility` as ordinary free text, on the one field whose
       wrong value is a disclosure. Fallen out of M2-17, which made the model propose it.
@@ -5181,6 +5316,74 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       were mutation-tested separately — two ways for the numeric one, three for the nullability one,
       one for the containment. `NOT_NULL_COLUMNS` gets no probe snapshot on purpose: the typecheck is
       the stronger assertion, and a copy of the list beside it would be the thing that goes stale.
+
+- [ ] **M2-29** Three screens now write, and `src/app/changeset/[id]/actions.ts` says that is the
+      moment. Its `write` helper's docstring — "It is deliberately not shared with the day editor's
+      copy… If a third screen writes, that is the moment to extract it" — is a trigger somebody wrote
+      down, and M2-23 is the third screen and did not pull it, so the trigger is recorded here rather
+      than lost by being noticed.
+      **What the three have in common is one measured fact**: Postgres does not raise on an `UPDATE`
+      no policy admits — it matches zero rows and reports success, which over PostgREST is a bare
+      `204` and reaches supabase-js as `{ error: null }`, so `if (error)` reports a save that never
+      happened for exactly the reader who was not allowed to make it. All three ask for the rows back
+      and count them. `src/app/day/[id]/edit/actions.ts` carries the measurement.
+      **What they do not have in common is what makes this a task and not a chore.** The day editor's
+      copy takes `stampDay` and calls `markDayViewed`; the changeset screen's reads two extra
+      sqlstates (`42501` and the `changeset_item_applied_only_when_approved` CHECK) and reads its
+      `READER` marker out of the error, and has a third refusal sentence for a write that
+      succeeded and wrote nothing; the Tour view's is one update with none of that. Every one carries
+      a different `REFUSED` sentence and a different log prefix. A single function with a parameter for
+      each of those is the thing that comment says is worse than three copies, so the shape worth
+      finding is probably smaller than `write` — the row count and its refusal, with each screen
+      keeping its own sentences.
+      **Do not fold in the `write-state.ts` copies.** There are three of those too and they are
+      four lines each; `src/app/changeset/[id]/write-state.ts` argues that duplication explicitly and
+      that decision is settled. `SaveState` in `src/components/` reads two of the three structurally
+      and would read the third (M2-23), which is the shape that already works — the changeset screen
+      renders its own failure line and has no receipt to print.
+      **Nothing is broken today**, which is why this is a task rather than a defect: `rls.sql` asserts
+      the zero-row refusal on `day` and on `tour`, and all three callers count rows. The risk is the
+      fourth screen, written from whichever copy was open.
+
+- [ ] **M2-30** A write that does not land takes the words with it, on every screen that types. Two
+      halves, both found by PR #72's second review and both about what happens to a person's typing
+      when the save does not happen.
+      **The day editor's fields are uncontrolled, and that is the one that loses data.**
+      `src/app/day/[id]/edit/day-notes.tsx` renders `defaultValue={notes ?? ""}` inside a
+      `<form action={formAction}>`, and React resets an uncontrolled field when a Server Function
+      answers — the fact AGENTS.md already records, measured there for a file input. Measured here by
+      that review, on a production build as the seeded tour admin: 81 characters typed into the Day
+      note, a forced zero-row match, and when the action answered the textarea held the SERVER's 71
+      characters under "That didn't save… reload to see where it stands." **The `failed` case is
+      worse than the refusal**: flaky signal at a load-in tells the tour manager to try again, and
+      the words to try again with are already gone. M1c-07's entry records that a note is the only
+      content three of the eight Days have.
+      **The fix is one line per field and the reason it is a task is that there are five.**
+      `day-notes.tsx` is the measured one; `schedule-editor.tsx` has the same shape on
+      `starts_at_local`, `title`, `location` and `kind`. `src/app/tour-notes.tsx` is the worked
+      example of the fix — a `useState` draft, as `/chat`'s paste box already does for the same
+      reason. M2-23 did not pull it in: it is a pre-existing defect on a screen that task does not
+      otherwise touch, and fixing one of five fields is arbitrary while fixing all five is a redesign
+      of another screen inside somebody else's PR.
+      **A third thing, and it is the worst of the three: an over-long Day note is written as NULL and
+      reported as saved.** `text()` in `src/app/day/[id]/edit/actions.ts` returns null over the limit,
+      `setDayNotes` passes that straight into the update, and `write()` sees one matching row and
+      answers `saved` — so a tour admin pasting a long email into a Day note destroys the note that
+      was there and gets a green `● saved` for it. There is no `maxLength` on the field. The shape
+      that entry's own comment describes — "the caller gets the ordinary refusal rather than silent
+      truncation" — holds only for `title`, where NOT NULL turns it into a refusal. Established by PR
+      #72's third review, by reading the three functions end to end rather than by writing into the
+      seed. `src/app/tour-actions.ts` refuses instead and names the two numbers, which is the shape
+      the day editor should take.
+      **The second half is last-write-wins on a shared note, and it is not a regression.** Nothing
+      propagates another admin's save to a mounted page — no realtime, no `router.refresh`, and
+      `revalidatePath` in a Server Function refreshes the client that invoked it and nobody else. So
+      an editor seeded at mount stays seeded: an admin whose page has been open an hour appends a
+      line to what the note said an hour ago and saves over the other edit. True of `day.notes`
+      through `defaultValue` and of `tour.notes` through its draft, so it predates both. Worth a
+      decision rather than a fix by reflex — the cheap end is re-seeding from the server value when
+      the field is untouched, and the expensive end is optimistic concurrency, which is a column and
+      an ADR.
 
 ---
 

@@ -190,7 +190,7 @@ export function RejectRemaining({
 /**
  * Refused and failed are told apart because the recovery differs — a refusal never succeeds
  * however many times it is pressed, and a transport failure usually does on the next try
- * (docs/adr/0004, and `src/app/day/[id]/edit/save-state.tsx` records the same reasoning).
+ * (docs/adr/0004, and `src/components/save-state.tsx` records the same reasoning).
  */
 function Failure({ state }: { state: WriteState }) {
   if (state.status !== "refused" && state.status !== "failed") {

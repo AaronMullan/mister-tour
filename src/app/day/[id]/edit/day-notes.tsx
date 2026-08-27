@@ -4,7 +4,7 @@ import { useActionState } from "react";
 
 import { setDayNotes } from "./actions";
 import { IDLE } from "./write-state";
-import { SaveState } from "./save-state";
+import { SaveState } from "@/components/save-state";
 
 /**
  * The Day's own note (M1c-07).

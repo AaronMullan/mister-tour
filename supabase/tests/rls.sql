@@ -470,6 +470,17 @@ begin
   execute 'set local role none';
   insert into _writes values ('crew updates a Day', '0 rows', affected || ' rows');
 
+  -- ...and the Tour's own note, which is the same shape one level up and had no assertion at all
+  -- until M2-23 gave `tour` a column the app writes. `tour_update_admin` is the policy; a member
+  -- reads the row and matches none of it, which is the silent-refusal asymmetry `tour-actions.ts`
+  -- counts rows for. The admin half is asserted below, because a refusal nobody can pass is a
+  -- refusal that proves nothing.
+  set local role authenticated;
+  update public.tour as t set notes = 'crew tried this' where t.id = tour;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew updates the Tour note', '0 rows', affected || ' rows');
+
   set local role authenticated;
   delete from public.event where day_id = day1;
   get diagnostics affected = row_count;
@@ -1002,6 +1013,10 @@ begin
     ('day', 'source_id'), ('event', 'source_id'), ('venue', 'source_id'),
     -- The shape of the whole routing, from a link to one Day of it.
     ('tour', 'starts_on'), ('tour', 'ends_on'),
+    -- What is true of the whole run, which a promoter holding a link to one Day is not owed
+    -- (M2-23). `anon` holds a column-level grant on `tour`, so the column arrived shut; this is
+    -- what makes that a fact rather than a sentence in the migration.
+    ('tour', 'notes'),
     -- Commercially somebody else's, and drawn by no artboard.
     ('venue', 'capacity'),
     -- `act` and `tour_person` had no shut column at all until a review pointed out what that
@@ -1331,6 +1346,15 @@ begin
   perform set_config('request.jwt.claims',
     json_build_object('sub', (select v from _fx where k = 'au_admin'), 'role', 'authenticated')::text,
     true);
+
+  -- The other half of the Tour-note pair above (M2-23), taken here because this is where the admin
+  -- claim is already set.
+  set local role authenticated;
+  update public.tour as t set notes = 'admin wrote this' where t.id = tour;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('admin updates the Tour note', '1 rows', affected || ' rows');
+
   set local role authenticated;
   select count(*) into written from public.apply_changeset(cs);
   execute 'set local role none';

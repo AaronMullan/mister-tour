@@ -14,7 +14,7 @@ import { useSyncExternalStore } from "react";
  * Every other time on every other screen is local wall time at the place it happens (docs/adr/0001)
  * — a set time is the venue's 20:45 wherever you read it. "When did somebody paste this email" is
  * not a question about a Day at all; it is a question about the person at the keyboard, the way
- * `saved 11:04` is (`src/app/day/[id]/edit/save-state.tsx`). So it is deliberately not run through
+ * `saved 11:04` is (`src/components/save-state.tsx`). So it is deliberately not run through
  * `src/lib/tour/dates.ts`, which answers questions about a Day in a Day's zone.
  *
  * `useSyncExternalStore` for the same reason that file gives: the server and the browser are not in

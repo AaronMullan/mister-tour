@@ -148,7 +148,13 @@ export async function createTextSource(
 }
 
 /**
- * May this reader drop a Source into this Tour? Three answers, not two.
+ * May this reader administer this Tour? Three answers, not two.
+ *
+ * **It was "may this reader drop a Source into this Tour" until M2-23, which is a widening**: the
+ * Tour view's note panel is a third caller and has nothing to do with Sources. The question the RPC
+ * asks was always the general one — `private.is_tour_admin` — and only this docstring was scoped to
+ * the first two callers. Found by PR #72's review, which is also where the widening grep would have
+ * put it had this file's name been the thing grepped for.
  *
  * Asked of the database rather than worked out here, exactly as `canAdminDay` is and for the
  * reason written out there: `tour_person` is readable to anyone on the Tour, so the app *could*
@@ -156,17 +162,23 @@ export async function createTextSource(
  * `public.can_admin_tour` is a `security definer` wrapper over the same `private.is_tour_admin`
  * that `source_insert_admin` calls, so the screen and the policy cannot disagree.
  *
- * Used to decide what to draw, never what to allow. The insert is still RLS's answer.
+ * Used to decide what to draw, never what to allow. The write is still RLS's answer, whichever
+ * write it is — `source_insert_admin` for the two Source screens, `tour_update_admin` for the note.
  *
  * **`unknown` is a third state, and the first version of this did not have one.** It answered
  * `false` on any failure, on `canAdminDay`'s fail-closed reasoning — and a review pointed out that
  * the two screens are not in the same position. `canAdminDay` false sends a reader to the Day Sheet,
  * where "not permitted" and "not there" are one 404 and nothing is asserted about them (M1c-04).
- * This screen *renders*, and what it renders on a false is the sentence "only a tour admin can add
- * an email to this tour" — so one RPC blip tells a tour admin something untrue about their own
- * access, confidently, which is the failure this whole repo is organised around. Fail-closed is
+ * The Source screens *render*, and what they render on a false is the sentence "only a tour admin
+ * can add a source to this tour" — so one RPC blip tells a tour admin something untrue about their
+ * own access, confidently, which is the failure this whole repo is organised around. Fail-closed is
  * still the right direction and is what `unknown` does: no box either way, and a sentence that says
  * the check did not come back rather than one that says who you are.
+ *
+ * **The Tour view is the caller that does not need the third state and gets it anyway.** It folds
+ * `unknown` to false and draws the note without an edit button — asserting nothing about the reader,
+ * so the blip costs an admin one reload rather than a false sentence. `src/app/page.tsx` argues
+ * that where it makes the fold.
  */
 export type TourAdminAnswer = "yes" | "no" | "unknown";
 
@@ -177,7 +189,7 @@ export async function canAdminTour(
   const { data, error } = await supabase.rpc("can_admin_tour", { p_tour_id: tourId });
 
   if (error) {
-    console.error("[source] can_admin_tour failed", error.code, error.message);
+    console.error("[tour-admin] can_admin_tour failed", error.code, error.message);
     return "unknown";
   }
 

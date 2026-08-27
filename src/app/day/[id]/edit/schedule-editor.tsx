@@ -8,7 +8,7 @@ import type { EditorEvent } from "@/lib/tour/day-editor";
 
 import { deleteEvent, saveEvent } from "./actions";
 import { IDLE } from "./write-state";
-import { SaveState } from "./save-state";
+import { SaveState } from "@/components/save-state";
 
 /**
  * The schedule table, from `design/DayEditor.dc.html` (M1c-07).

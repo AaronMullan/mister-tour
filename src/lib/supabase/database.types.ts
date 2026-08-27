@@ -847,6 +847,7 @@ export type Database = {
           ends_on: string | null
           id: string
           name: string
+          notes: string | null
           organization_id: string
           starts_on: string | null
           updated_at: string
@@ -858,6 +859,7 @@ export type Database = {
           ends_on?: string | null
           id?: string
           name: string
+          notes?: string | null
           organization_id: string
           starts_on?: string | null
           updated_at?: string
@@ -869,6 +871,7 @@ export type Database = {
           ends_on?: string | null
           id?: string
           name?: string
+          notes?: string | null
           organization_id?: string
           starts_on?: string | null
           updated_at?: string
