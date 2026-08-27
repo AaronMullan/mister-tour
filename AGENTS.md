@@ -607,7 +607,7 @@ so Preflight resolves `--default-font-family` against a variable that does not e
 whole document falls back to the system stack. That failure is visible only in the built CSS.
 
 Primitives live in `src/components/` — `SectionRule`, `DayTypeChip`, `MonoTime`, `PanelButton`,
-`UnresolvedChip`, `PastedAt`. `cn` in `src/lib/cn.ts` joins class names and nothing else; there is no
+`UnresolvedChip`, `PastedAt`, `StaffOnlyBadge`. `cn` in `src/lib/cn.ts` joins class names and nothing else; there is no
 `tailwind-merge`, so a `className` that conflicts with a base class resolves by stylesheet order
 and is a coin toss. **Choose each class once, per branch, from a table** — `PanelButton` and
 `src/app/day-row.tsx` both show the shape. If a primitive needs to vary, add a prop rather than

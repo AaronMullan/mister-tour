@@ -1417,7 +1417,7 @@ travel`; `tour(tour_person(…))` alone → `42501 … tour_person`; the five gr
       edit control at all**, so its size was invented by M1c-07 rather than taken from a drawing.
       **The `tel:` half of this finding is withdrawn.** It said the 16px-tall phone numbers were a
       rule violation; they are the design. `design/Main.dc.html:131` draws the number as an inline
-      `<a>` inside a 15px baseline-aligned line, and `sections.tsx:118` matches it exactly. A 16px
+      `<a>` inside a 15px baseline-aligned line, and `sections.tsx:127` matches it exactly. A 16px
       tap target for the number you call at a load-in is still worth raising — but as a question for
       the artboards, not as an implementation bug, and this entry asserted a violation without
       checking the drawing it was citing.
@@ -4364,8 +4364,15 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
       `.describe()` can stop the model doing something and cannot make it start.** M2-17 ran the
       `visibility` change in two halves against a new case, twenty calls, and the split is clean.
       The description alone — the one this entry was opened to write — moved **0 of 10 to 0 of 10**,
-      with `visibility` absent on all thirty proposed records both times and the input up 424 tokens
-      for nothing. Adding a `# who may read a booking or a flight` section to `INSTRUCTIONS` took
+      with `visibility` absent on every record that can carry one both times — **20 of 20 across the
+      10 runs**, not the thirty an earlier draft counted, since each run's third record is an
+      `accommodation` and has no `visibility` column — and the input up for nothing.
+      **The "424 tokens" this sentence used to give is wrong, and M2-25 measured the real one: 238.**
+      Stated here as a measurement and it cannot have been one — 424 tokens for the 662 characters
+      that are the entire difference between the two prompts is 1.56 characters a token, which no
+      tokenizer does to English prose; 238 is 2.78 and is ordinary. Corrected at the point the
+      number was made rather than only where it was quoted, because that is where a reader lands.
+      Both raised by PR #67's review. Adding a `# who may read a booking or a flight` section to `INSTRUCTIONS` took
       the same case to **10 of 10**, and 4 of 5 more on the regression sweep, so 14 of 15 overall.
       **The reason is that `INSTRUCTIONS` outranks the schema, and it had a rule pointed straight at
       this**: "Never fill a field with a plausible value the Source does not contain". A field
@@ -4391,12 +4398,15 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
       van run lands staff-only and stays there until somebody writes the screen M2-22 needs.
       `where-the-party-sleeps` asserts `staff` on a booking and on a Travel leg as two separate
       assertions precisely so the two can be moved apart if that is the wrong trade.
-      **The review screen renders it as the bare word `staff` in ordinary ink**, which is checked
-      rather than assumed: `renderValue` in `src/lib/tour/changeset-review.ts` has no branch for
-      `visibility`, so a string that is not a time, a date or a reference falls through to
-      `{ text: trimmed, mono }`. Legible and not wrong, and not the green STAFF ONLY badge the Day
-      Sheet draws for the same fact — so the one field on the card whose wrong value is a disclosure
-      reads exactly like the free text beside it. Cosmetic rather than a defect, and carried as
+      **The review screen rendered it as the bare word `staff` in ordinary ink** — past tense since
+      M2-24, which fixed it; the paragraph is kept because it is the finding, not the state.
+      `renderValue` in `src/lib/tour/changeset-review.ts` had no branch for `visibility`, so a string
+      that is not a time, a date or a reference fell through to `{ text: trimmed, mono }`. Legible
+      and not wrong, and not the green STAFF ONLY badge the Day Sheet draws for the same fact — so
+      the one field on the card whose wrong value is a disclosure read exactly like the free text
+      beside it. (It said "renders" in the present, badged "checked rather than assumed", for as
+      long as it took M2-24 to ship and PR #67's review to notice — the _gone stale_ half of the
+      comment bug, in the file that describes it.) Cosmetic rather than a defect, and carried as
       **M2-24** rather than left as a sentence inside a finished task, which is where it sat until
       somebody asked whether the backlog had it.
       **Production had the defect live while this was being measured**, which is the corroboration
@@ -4685,7 +4695,7 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       `--color-blue` through hover, and neither responds at all. **Four controls, none of them with
       hover feedback, and one accidental exception.** Back chevron and `EditLink` as above; two real
       `<button>`s in `SheetActions` — COPY AS TEXT and print — on a `PanelButton` that carries no
-      `hover:` class; and the `tel:` anchors in `sections.tsx:142`, which set no colour utility and
+      `hover:` class; and the `tel:` anchors in `sections.tsx:127`, which set no colour utility and
       are therefore the only thing on the Day Sheet that changes on hover. That is the state to fix
       and it is the opposite of the one an earlier draft of this entry asserted, which had the two
       links hovering and the phone numbers unmentioned — wrong against a comment already in the
@@ -4769,7 +4779,7 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       settles to and who to ring belong there. A login or a reader PIN does not, and nothing in the
       schema will stop one being pasted in.
 
-- [ ] **M2-24** The Changeset screen draws `visibility` as ordinary free text, on the one field whose
+- [x] **M2-24** The Changeset screen draws `visibility` as ordinary free text, on the one field whose
       wrong value is a disclosure. Fallen out of M2-17, which made the model propose it.
       **Measured by reading the function rather than the screen.** `renderValue` in
       `src/lib/tour/changeset-review.ts` branches on date-time, wall-time, calendar-date and
@@ -4789,8 +4799,29 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       it.
       **Cosmetic rather than a defect**, which is why it is separate from M2-17 rather than a triage
       fix in it.
+      **What shipped.** A `visibility` branch in `renderValue` that spells both values out — `staff`
+      as "Staff only", `tour` as "Everyone on the tour" — and a `visibility` discriminator on
+      `Rendered` so the screen can draw the fact rather than the word. `staff` gets the green badge
+      the Day Sheet already draws for it; `tour` does not, because a badge on both is decoration and
+      the value that has to be noticed is the one that reads as ordinary.
+      **The badge moved to `src/components/staff-only-badge.tsx`.** It was written in
+      `src/app/day/[id]/sections.tsx` and stopped belonging there the moment a second screen drew
+      the same fact — AGENTS.md puts primitives in `src/components/`, and the point is that an
+      approver checks the same badge the sheet will show once they approve. One importer to
+      repoint, no behaviour change.
+      **The classification is in `renderValue`, not in the page**, because that function is what
+      `probe:dates` asserts and a screen deciding it itself would be a second copy of the rule —
+      the same argument the probe's own docstring makes about re-implementing the dispatch.
+      **Four probe cases, and they were mutation-tested rather than trusted.** `staff`, `tour`, an
+      off-enum value (`unresolved`, since `proposed` is `jsonb` a later pipeline could put anything
+      in), and `"staff"` on a `notes` column to pin that the branch is keyed on the column. With the
+      branch disabled the suite reports `visibility "staff" -> "staff"`, which is the defect this
+      task exists for, so the check fires on the thing being written. 51 pass, 0 fail.
+      **Not verified in a browser**, which is worth saying on a task whose whole subject is what a
+      screen looks like: the classification is asserted and the badge markup is the Day Sheet's
+      verbatim, but nobody has looked at the row. The adversarial review read it; a human should.
 
-- [ ] **M2-25** Run the arm M2-17 never ran — a fourth, not the "third arm" three comments call it:
+- [x] **M2-25** Run the arm M2-17 never ran — a fourth, not the "third arm" three comments call it:
       the `# who may read a booking or a flight` section **without** the `VISIBILITY` description.
       Ten calls, about $0.26.
       **What it settles.** M2-17 measured two of the three arms — unchanged (0 of 10), plus the
@@ -4813,6 +4844,43 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       well as the without, or the comparison is against a prompt that no longer exists.
       **The trap this task exists inside.** Triage of PR #65 measured that editing the prompt around
       here moves unrelated cases by forty points, so change one thing and change it back.
+      **The answer: the description does nothing in combination either.** Both arms 10 of 10, and
+      `staff` on 20 of 20 records that can carry it in both — read back out of
+      `changeset_item.proposed` rather than off the report, because a case pass rate is six
+      assertions at once and "absent" and "`tour`" are different failures. The `accommodation` row
+      has no `visibility` column and is `(absent)` in both, which is the structural 10 the 0-of-30
+      figure used to include.
+
+  | arm     | prompt                          | pass  | `staff` on booking / travel | input tokens |
+  | ------- | ------------------------------- | ----- | --------------------------- | ------------ |
+  | with    | shipped                         | 10/10 | 10 / 10                     | 9,251        |
+  | without | `VISIBILITY.describe()` removed | 10/10 | 10 / 10                     | 9,013        |
+
+  **Four arms on one enum**: unchanged 0/10, description alone 0/10, section 14/15 then 10/10,
+  section-without-description 10/10. The section is what moves this field, and that is a statement
+  about `VISIBILITY` on `where-the-party-sleeps` — not about the other fifteen `.describe()` calls
+  in `extract.ts`, only one of which (`EVENT_KIND`) has arm data at all. A draft of this entry and
+  of the docstring said "no instance of a `.describe()` starting a behaviour", which is the same
+  universal PR #65's review struck out, restated from two negatives instead of one. PR #67's review
+  caught the restatement.
+  **What ten runs an arm can and cannot settle.** Both arms are at the top of the scale, so the
+  design rules out a large effect and not a small one: at n=10 a true 60% shows 10/10 about 0.6% of
+  the time and a true 80% about 11%, so the ~40-point swing PR #65's triage measured is excluded and
+  a 10-to-20-point one is not. This repo's precedent is 20 runs before calling a difference
+  non-noise, and a null needs more power than a difference, so the honest reading is "no large
+  effect on this case", not "no effect".
+  **It costs 238 input tokens a call, and the 424 M2-17's entry gave was wrong rather than
+  estimated** — corrected there, at the point it was made. 238 is the difference between the two
+  arms, which is the honest way to price a description, and it is 2.6% of a call.
+  **Removing it is NOT done, and that is a decision rather than an omission.** The task said "if it
+  is inert it costs 424 tokens and should come out". It is inert, the figure was 238, and it is
+  staying, because the
+  saving is 2.6% and triage of PR #65 measured that editing this section moves unrelated cases by
+  forty points — so a deletion needs the full case set behind it, which is a 50-call sweep and its
+  own task. Recorded here rather than left as a sentence: **M2-27**.
+  **The baseline question this inherited is answered too.** PR #66 deleted a false clause from
+  `VISIBILITY.describe()` after M2-17 measured it, so the with-arm was re-run rather than compared
+  against; it is 10 of 10 on the post-deletion prompt, so the deletion cost nothing.
 
 - [ ] **M2-26** A record that is empty and a record that is absent read the same on the Day Sheet.
       Findings 7 and 8 of M1d-04's dogfood walk, which that entry left with "whoever next touches the
@@ -4831,6 +4899,74 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       dogfooding tour actually shows, not a hypothetical.
       **Wants an artboard before code.** `design/Main.dc.html` is the Day Sheet and draws neither
       case; `design/*.dc.html` are the source and the generated bundle is not.
+
+- [ ] **M2-27** Decide whether `VISIBILITY.describe()` comes out, with the whole case set behind it.
+      M2-25 measured it inert alone **and** in combination — four arms, no effect on either — at a
+      cost of 238 input tokens a call. That is the entire case for deleting it, and it is a weak one:
+      2.6% of a call.
+      **The case against is measured and is why this is not a free deletion.** Triage of PR #65
+      changed prose four sections away from this enum and moved `where-the-party-sleeps` from 14 of
+      15 to 11 of 20 while improving `hotel-word-leak` from 15 of 20 to 10 of 10. So a prompt edit
+      here is not local, and a description that is inert on the one case built to see it is not
+      thereby inert on the others.
+      **What settles it** is a sweep across the case set with and without, not another run of
+      `where-the-party-sleeps` — roughly 50 calls a side. **Do not do it for the 238 tokens.** Do it
+      if something else is already sweeping, and take the answer as a by-product.
+
+- [ ] **M2-28** Four things from using it, kept as one entry on purpose — none of these is worth a
+      ticket and a review cycle of its own, and they are recorded together so they can be taken
+      together.
+      **1. Orange out, green in. A preference, and it is not a token swap.** Asked for directly: "I
+      want to use the Green color instead of the Orange in general… I just want to see the color
+      green and I don't really like orange", with permission to find another way to say approved.
+      **The collision is that green is already carrying three meanings and one of them is a day
+      type.** `--color-green` is confirmed / saved / staff-only _and_ `--color-day-off`;
+      `--color-orange` is set time / van call / primary action _and_ `--color-day-show`. Repoint one
+      at the other and a show day and an off night are the same colour on the Tour view spine, and
+      the STAFF ONLY badge reads as a set time. So this needs a palette that still discriminates,
+      not a find-and-replace.
+      **What it touches**, read off a grep rather than guessed: `--color-orange` and
+      `--color-day-show` in `src/app/globals.css` (including the light-mode `#c4500d` override and
+      the `[class*="bg-orange"]` rule), `mono-time.tsx`, `panel-button.tsx`, `day-type-chip.tsx`,
+      `schedule.tsx`, `decision.tsx`, `day-type-picker.tsx`, `schedule-editor.tsx`, plus about a
+      dozen comments that say "orange has exactly three uses" and would go stale in the same commit.
+      **Wants artboards first.** The palette is `design/*.dc.html`'s and AGENTS.md says read them for
+      exact values rather than inventing any; a recolour decided in CSS would contradict six approved
+      screens. CONTEXT.md and `globals.css` both describe the roles as a system rather than a mood,
+      so the system is what changes.
+      **2. The approval list draws `ends_at_local` before `starts_at_local`, and Postgres is why.**
+      Not a UI ordering choice and not the model's: `describeItem` maps `Object.entries(item.proposed)`
+      in whatever order the column comes back, and `proposed` is `jsonb`, which stores object keys
+      sorted by **length first, then bytewise**. Measured:
+      `select jsonb_build_object('starts_at_local','20:45','ends_at_local','22:00','title','Set','day_id','x')`
+      returns `{"title":…, "day_id":…, "ends_at_local":…, "starts_at_local":…}` — `ends_at_local` is
+      13 characters and `starts_at_local` is 15, so the end time sorts first on every Event the app
+      will ever propose. Every field order on that screen is this, not just the times.
+      **The fix is an order that is a rule rather than a list.** `COLUMNS` in `extract.ts` already
+      declares each target's fields in a deliberate order and is the same definition the model is
+      given, so `Object.keys(COLUMNS[target].shape)` sorts the row without a sixty-column lookup
+      table — which is the "that is a list, not a rule" hazard `src/app/changeset/[id]/page.tsx:560`
+      already refuses for exactly this screen. A column absent from the schema keeps its jsonb
+      position at the end rather than vanishing.
+      **3. There is no way to edit a Person.** AGENTS.md has called this "the PEOPLE screen nothing
+      has built" since M1c, and M1a-04's contacts have been waiting on it since. Note the constraint
+      before starting: `insert … returning` is refused on `person` by `person_select_colleague`, so
+      a create goes through a function that generates the id and counts with `get diagnostics`, the
+      way `public.apply_changeset` does. Editing an existing row does not have that problem.
+      **4. There is no way to edit a Travel record either**, which is the other half of M2-22 — that
+      entry established that **no file under `src/` writes `travel` at all**, so the only route in is
+      `/chat` and an approved Changeset. That is also why a Travel leg's `visibility` cannot be
+      changed from any screen in either direction, which M2-17's write-up leans on.
+      **Take 3 and 4 together and probably with M2-22**: one editor pattern, `day-notes.tsx` and
+      `schedule-editor.tsx` are the precedents, and the write policies already exist.
+      **5. An empty string on an enum column draws `cleared` for a value Postgres refuses.** Found by
+      PR #67's review while checking M2-24. `renderValue`'s empty-string guard names the time and
+      calendar-date columns, so `""` on an enum falls to `describeItem`'s `?? "cleared"` — ordinary
+      ink, no caveat, for a write that fails the whole transaction. M2-24 fixed `visibility`;
+      `day_type`, `mode` and `kind` have the identical defect and are untouched. Measured: writing
+      `""` into `day.day_type` through `jsonb_populate_record` is refused with "invalid input value
+      for enum day_type". The guard's column list has never covered enums, which is the "list, not
+      a rule" hazard again — the fix is to ask the schema rather than to extend the list.
 
 ---
 

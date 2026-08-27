@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { after } from "next/server";
 
 import { DayTypeChip } from "@/components/day-type-chip";
+import { StaffOnlyBadge } from "@/components/staff-only-badge";
 import { UnresolvedChip } from "@/components/unresolved-chip";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { canAdminDay } from "@/lib/tour/day-editor";
@@ -34,14 +35,7 @@ import { ChevronLeftIcon, NoteIcon } from "../../icons";
 import { EditLink } from "./edit-link";
 import { Schedule } from "./schedule";
 import { SheetActions } from "./sheet-actions";
-import {
-  ChangedChip,
-  Contact,
-  LabelledLine,
-  Section,
-  SectionHeading,
-  StaffOnlyBadge,
-} from "./sections";
+import { ChangedChip, Contact, LabelledLine, Section, SectionHeading } from "./sections";
 
 /**
  * The Day Sheet (M1c-04) — `design/Main.dc.html`, and the thing this product is for.

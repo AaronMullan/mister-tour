@@ -5,6 +5,7 @@ import type {
   ChangesetOperation,
   ChangesetTarget,
   Database,
+  Visibility,
 } from "@/lib/supabase/types";
 
 import {
@@ -403,6 +404,12 @@ export type Rendered = {
   mono: boolean;
   /** Set when the value names another record, so the screen can say what it could not resolve. */
   unresolved?: boolean;
+  /**
+   * Set on `visibility`, so the screen can draw the fact rather than the enum word (M2-24). The
+   * classification is here rather than in the page because this function is what `probe:dates`
+   * asserts, and a screen that decided it itself would be a second copy of the rule.
+   */
+  visibility?: Visibility;
 };
 
 export type ReviewField = {
@@ -524,6 +531,28 @@ const WALL_TIME_COLUMNS = new Set([
 const CALENDAR_DATE_COLUMNS = new Set(["date"]);
 
 /**
+ * What `visibility` means, in the words a reader checks rather than the schema's (M2-24).
+ *
+ * **`Record<Visibility, string>` rather than `Record<string, string>`**, so a third value added to
+ * the enum fails the typecheck here instead of rendering as an unexplained amber string — the same
+ * assertion-over-claim shape `src/lib/supabase/types.ts` uses for `changeset_target`. Raised by
+ * PR #67's review.
+ *
+ * **Read it with `Object.hasOwn` and nothing else.** A plain object literal inherits from
+ * `Object.prototype`, so `VISIBILITY_LABELS["toString"]` is a function and `["__proto__"]` is an
+ * object — six inputs that a `!== undefined` guard reads as *found*, on the one column where being
+ * wrong is a disclosure. Measured on the real `renderValue` before the fix: `"constructor"` came
+ * back `{ visibility: "constructor" }` with `unresolved` unset and a **function** in `text`, which
+ * React renders as nothing at all — a blank value in ordinary ink where the badge should be. Every
+ * other dispatch in this file is a `Set`, which has no such property; this was the first plain
+ * object, and its own docstring claimed the opposite. Also found by PR #67's review.
+ */
+const VISIBILITY_LABELS: Record<Visibility, string> = {
+  tour: "Everyone on the tour",
+  staff: "Staff only",
+};
+
+/**
  * True for any column whose value this screen tries to read as a time.
  *
  * `CALENDAR_DATE_COLUMNS` is deliberately not folded in: this gates a caveat that says the value
@@ -573,8 +602,17 @@ export function renderValue(column: string, value: unknown): Rendered | null {
        * transaction. Measured: `select jsonb_populate_record(null::public.day, '{"date":""}')` is
        * `ERROR: invalid input syntax for type date: ""`, and the same for the `time` and
        * `timestamp` columns. Found by PR #57's review.
+       *
+       * **`visibility` is here for the same reason and was missed for a milestone**: it is an enum,
+       * and Postgres refuses `""` on an enum exactly as it refuses one on a date — measured,
+       * `select jsonb_populate_record(null::public.travel, '{"visibility":""}')` is `ERROR: invalid
+       * input value for enum visibility: ""`. Without this it drew `visibility  cleared` in
+       * ordinary ink with no caveat, for a value that fails the whole transaction. Raised by
+       * PR #67's review, which also established that this list has never covered enums —
+       * `day_type`, `mode` and `kind` have the identical defect and are M2-28, because they are a
+       * pre-existing hole rather than one this change opened.
        */
-      return isTimeColumn(column) || CALENDAR_DATE_COLUMNS.has(column)
+      return isTimeColumn(column) || CALENDAR_DATE_COLUMNS.has(column) || column === "visibility"
         ? { text: "(empty)", mono, unresolved: true }
         : null;
     }
@@ -622,13 +660,51 @@ export function renderValue(column: string, value: unknown): Rendered | null {
         : { text: trimmed, mono, unresolved: true };
     }
 
+    /*
+     * **`visibility` is the one proposed column whose wrong value is a disclosure rather than a
+     * correction, and it fell through to the line below until M2-24** — `"staff"` in ordinary ink,
+     * the same as a `notes` value beside it, on the field the approver's whole job is to check.
+     * Unreachable before M2-17, which is what made the model propose the field at all: 0 of 20
+     * records that can carry one, across 10 runs, until that task added the section the model
+     * answers from.
+     *
+     * The word is not what a reader checks. `staff` and `tour` are the schema's spelling of "Tour
+     * admins only" and "everyone on this Tour", and the second is the one nobody notices, so both
+     * are spelled out and `staff` carries the badge the Day Sheet draws for the same fact
+     * (`StaffOnlyBadge`, moved to `src/components/` by this task for that reason). An approver is
+     * then reading, before they approve, the thing the Day Sheet will show after they do.
+     *
+     * **A value that is neither is `unresolved` rather than drawn plainly.** `VISIBILITY` in
+     * `extract.ts` is a two-value `z.enum`, so a third value cannot arrive from a model call that
+     * validated — but `proposed` is `jsonb` a migration or a later pipeline could put anything in,
+     * and the failure to avoid is a disclosure rendered as though somebody had checked it.
+     */
+    if (column === "visibility") {
+      return Object.hasOwn(VISIBILITY_LABELS, trimmed)
+        ? {
+            text: VISIBILITY_LABELS[trimmed as Visibility],
+            mono: false,
+            visibility: trimmed as Visibility,
+          }
+        : { text: trimmed, mono, unresolved: true };
+    }
+
     // Everything else is text, including the mono columns — a confirmation code is rendered in the
     // mono face because digits should be tabular, not because it is a time.
     return { text: trimmed, mono };
   }
 
   if (typeof value === "number" || typeof value === "boolean") {
-    return { text: String(value), mono: true };
+    /*
+     * `visibility` is flagged here too. The branch above lives inside `typeof value === "string"`,
+     * so a `true` in that column reached this line and drew `visibility  true` in plain mono ink —
+     * a value no enum can hold, rendered as though somebody had checked it, which is the failure
+     * the string branch exists to prevent. PR #67's review found the guard was true only of
+     * strings while its comment said it was true of values.
+     */
+    return column === "visibility"
+      ? { text: String(value), mono: true, unresolved: true }
+      : { text: String(value), mono: true };
   }
 
   // An object or an array in a column map is not something a human can approve, and it is not
@@ -736,11 +812,14 @@ export function describeItem(
   });
 
   /*
-   * An amber value with nothing saying why is a colour, not a warning. `unresolved` now means three
-   * things — a reference that would not resolve, a value that is not JSON a column map can carry,
-   * and a time the column's own matcher declined — and only the first says so in its own text. This
-   * names the columns for the third, because "would not be written as shown" is the whole complaint
-   * and the approver cannot infer it from an orange string.
+   * An amber value with nothing saying why is a colour, not a warning. `unresolved` now means four
+   * things — a reference that would not resolve, a value that is not JSON a column map can carry, a
+   * time the column's own matcher declined, and a `visibility` outside the enum — and only the
+   * first says so in its own text. This names the columns for the third, because "would not be
+   * written as shown" is the whole complaint and the approver cannot infer it from an orange
+   * string. **The fourth gets its own sentence below.** M2-24 added that meaning and did not add
+   * the caveat, so this comment stated the rule and the code broke it four lines later; PR #67's
+   * review caught it on the field the task argues is the one that matters most.
    */
   const unreadableTimes = fields
     .filter((field) => field.after.unresolved && isTimeColumn(field.column))
@@ -776,6 +855,26 @@ export function describeItem(
         "when the changeset is written, which fails every other item with it; some are read as a " +
         "different day, and 04/09/2026 is stored as 9 April. Check it against the source before " +
         "approving.",
+    );
+  }
+
+  /*
+   * The fourth meaning, and the sentence says what will happen rather than classifying the value —
+   * the correction the calendar-date caveat above records. A `visibility` Postgres cannot read is
+   * refused when the changeset is written, and `apply_changeset` refuses the whole transaction with
+   * it, so this fails every other item in the queue too. That is worth saying plainly on a column
+   * whose two legal values are a disclosure decision.
+   */
+  const unreadableVisibility = fields
+    .filter((field) => field.after.unresolved && field.column === "visibility")
+    .map((field) => field.after.text);
+
+  if (unreadableVisibility.length > 0) {
+    caveats.push(
+      `visibility is ${unreadableVisibility.join(" and ")}, which is not one of the two values ` +
+        "this column can hold. It says who may read the record, it would be refused when the " +
+        "changeset is written, and that fails every other item with it. Check it against the " +
+        "source before approving.",
     );
   }
 

@@ -69,21 +69,6 @@ export function SectionHeading({
 }
 
 /**
- * The green STAFF ONLY badge, drawn on the section a staff-visibility record is in.
- *
- * It is a label for the reader who *can* see the record — "do not read this out to the promoter" —
- * and never an admission to one who cannot, because a reader who cannot see the record never
- * receives the section that carries it.
- */
-export function StaffOnlyBadge() {
-  return (
-    <span className="font-label text-ground bg-green text-11 tracking-16 px-1.5 py-0.5 font-medium uppercase">
-      Staff only
-    </span>
-  );
-}
-
-/**
  * The blue UPDATED chip: this row moved since the reader last opened the Day (M1c-09).
  *
  * The same outline shape as `UnresolvedChip` and a different role, which is the distinction the

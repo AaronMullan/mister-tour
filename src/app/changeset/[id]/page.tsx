@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { PastedAt } from "@/components/pasted-at";
+import { StaffOnlyBadge } from "@/components/staff-only-badge";
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { sourceFilePath } from "@/lib/tour/upload";
@@ -589,15 +590,25 @@ function ItemCard({
               uses in this system and "changed" is not one of them (M1b). Semibold reads as the new
               value against the struck-through old one without spending a palette role.
             */}
-            <span
-              className={cn(
-                "text-ink text-15 font-semibold",
-                field.after.mono && "font-mono",
-                field.after.unresolved && "text-unresolved font-normal",
-              )}
-            >
-              {field.after.text}
-            </span>
+            {/*
+              `visibility` is drawn as the badge the Day Sheet uses for the same fact, so what the
+              approver checks here is what the sheet will show once they approve it (M2-24). Only
+              `staff` gets it: a badge on both values is decoration, and the value that has to be
+              noticed is the one that reads as ordinary.
+            */}
+            {field.after.visibility === "staff" ? (
+              <StaffOnlyBadge />
+            ) : (
+              <span
+                className={cn(
+                  "text-ink text-15 font-semibold",
+                  field.after.mono && "font-mono",
+                  field.after.unresolved && "text-unresolved font-normal",
+                )}
+              >
+                {field.after.text}
+              </span>
+            )}
           </div>
         ))}
 

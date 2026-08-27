@@ -153,7 +153,7 @@ const DAY_TYPE = z
  *
  * **The other three carry one since M2-17**, which was left out of M2-14 on purpose: describing
  * three more enums inside the change that measures `kind` is how a before-and-after stops meaning
- * anything. `VISIBILITY` is the one that was measured, in three arms — its docstring has the
+ * anything. `VISIBILITY` is the one that was measured, in four arms — its docstring has the
  * figures and the caveat.
  *
  * **`TRAVEL_MODE` has an assertion riding on it and `DAY_TYPE` has nothing**, which is a
@@ -250,15 +250,34 @@ const TRAVEL_MODE = z
  * `kind` was being filled in *too often* and its description tells the model to leave it out, which
  * is suppression and meets no competing rule.
  *
- * **What was NOT run is the section WITHOUT the description — a fourth arm, since the three above
- * are neither, the description alone, and the two together — so this says nothing about whether a
- * description can start a behaviour on its own.** An earlier draft here claimed
- * exactly that ("nothing in this schema has ever been started by a `.describe()`"), which is a
- * universal drawn from one negative, and PR #65's review was right to take it out. The shipped
- * `VISIBILITY` description is therefore *known inert alone* and *unmeasured in combination*, which
- * is the same objection M2-14 raised against describing enums inside a change that measures
- * something else — landing this time on the enum M2-17 exists for. It costs 10 calls and about
- * $0.26 to settle, and M2-17's entry carries that rather than leaving it implied.
+ * **The fourth arm — the section WITHOUT this description — was run by M2-25 and the answer is that
+ * the description does nothing there either: 10 of 10, `staff` on 20 of 20 records, identical to
+ * the arm that has it.** So on `where-the-party-sleeps` it is inert *alone* and inert *in
+ * combination*, and the section is what moves this field.
+ *
+ * **Both halves of that are scoped on purpose, because the first draft of this paragraph was not.**
+ * It is one case, ten runs an arm, and both arms sit at the top of the scale — so the design rules
+ * out a large effect and not a small one. At n=10 a true 60% would show 10/10 about 0.6% of the
+ * time and a true 80% about 11%, so the ~40-point swing PR #65's triage measured elsewhere would
+ * have been caught here and a 10-to-20-point one would not. This repo's own precedent is 20 runs
+ * before calling a difference non-noise (M2-17's `11 of 20`, "twice, 5 of 10 then 6 of 10"), and
+ * establishing a null needs more power than establishing a difference, not less.
+ *
+ * **And it says nothing about the other fifteen `.describe()` calls in this file.** An earlier
+ * draft here claimed "nothing in this schema has ever been started by a `.describe()`", which
+ * PR #65's review struck out as a universal drawn from one negative; the sentence that replaced it
+ * ("this schema still has no instance of…") was the same universal in other words, drawn from two,
+ * and PR #67's review caught the restatement. Two of seventeen have arm data — this one, and
+ * `EVENT_KIND`, which this file characterises as suppression rather than starting. `TRAVEL_MODE`
+ * was never run against the bare enum and `DAY_TYPE` is asserted by nothing at all, and both say so
+ * above. So: **on the two enums that have arm data, no description has started a behaviour.**
+ *
+ * **So the description is carried for its meaning and costs 238 input tokens a call to do it**,
+ * measured as the difference between the two arms (9,251 with, 9,013 without) and not the 424
+ * M2-25's entry estimated in advance. **Removing it is deliberately not done here.** The saving is
+ * 2.6% of a call, and triage of PR #65 measured that editing the prompt around this section moves
+ * unrelated cases by forty points — so it is a change that needs the full case set, not a free
+ * deletion, and M2-25's entry records it as its own decision rather than making it.
  *
  * `staff` resolves to Tour admins and not to a staff flag, because `tour_person.access` is the only
  * access level the schema has — `20260820232411_rls_policies_sensitive.sql` is the authority and

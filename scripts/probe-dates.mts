@@ -39,6 +39,13 @@ const CASES: {
   /** The tabular-digits face. Asserted because nothing else does, and it is half of `Rendered`. */
   mono: boolean;
   unresolved?: boolean;
+  /**
+   * The `visibility` discriminator the Changeset screen draws the badge off (M2-24). Asserted
+   * because PR #67's review deleted it from `renderValue` — which removes the green badge from the
+   * review screen entirely — and this suite still reported 51 passed. The runner compared `text`,
+   * `mono` and `unresolved` and nothing else, so the field the task shipped was guarded by nothing.
+   */
+  visibility?: "tour" | "staff";
   why: string;
 }[] = [
   // The two `timestamp` columns, in every shape PostgREST and a model produce.
@@ -426,24 +433,122 @@ const CASES: {
     expected: "2026-09-04",
     why: "a date on a free-text column is text, and is neither reformatted nor flagged",
   },
+  /*
+   * M2-24. Not a date, and here because this is the file that asserts `renderValue` rather than a
+   * copy of it — the defect was that `visibility` had no branch at all and read as free text, so
+   * the assertion that matters is that the enum's two values do NOT render as themselves.
+   */
+  {
+    column: "visibility",
+    mono: false,
+    input: "staff",
+    expected: "Staff only",
+    visibility: "staff",
+    why: "the field whose wrong value is a disclosure is spelled out, not left as the enum word",
+  },
+  {
+    column: "visibility",
+    mono: false,
+    input: "tour",
+    expected: "Everyone on the tour",
+    visibility: "tour",
+    why: "and the value nobody notices is the one that has to say what it means",
+  },
+  {
+    column: "visibility",
+    mono: false,
+    input: "everyone",
+    expected: "everyone",
+    unresolved: true,
+    why: "a value outside the enum is flagged rather than drawn as though somebody had checked it",
+  },
+  {
+    column: "notes",
+    mono: false,
+    input: "staff",
+    expected: "staff",
+    why: "and the branch is keyed on the column, so the same word on free text is still that word",
+  },
+  /*
+   * The six words that resolve on `Object.prototype`. A plain-object lookup read with `!== undefined`
+   * answered *found* for every one of these, so the column whose wrong value is a disclosure was
+   * drawn without its amber and with a function or an object in `text` (PR #67's review). One case
+   * each rather than a loop, because a loop would have been written against the same assumption.
+   */
+  {
+    column: "visibility",
+    mono: false,
+    input: "__proto__",
+    expected: "__proto__",
+    unresolved: true,
+    why: "an inherited key is not a value this column can hold",
+  },
+  {
+    column: "visibility",
+    mono: false,
+    input: "constructor",
+    expected: "constructor",
+    unresolved: true,
+    why: "and this one put a Function in `text`, which React renders as nothing at all",
+  },
+  {
+    column: "visibility",
+    mono: false,
+    input: "toString",
+    expected: "toString",
+    unresolved: true,
+    why: "the remaining four inherited keys take the same path",
+  },
+  {
+    column: "visibility",
+    mono: false,
+    input: "hasOwnProperty",
+    expected: "hasOwnProperty",
+    unresolved: true,
+    why: "same",
+  },
+  {
+    column: "visibility",
+    mono: false,
+    input: "valueOf",
+    expected: "valueOf",
+    unresolved: true,
+    why: "same",
+  },
+  {
+    column: "visibility",
+    mono: false,
+    input: "",
+    expected: "(empty)",
+    unresolved: true,
+    why: "an empty string is not a clearing on an enum — Postgres refuses it as it refuses one on a date",
+  },
 ];
 
 let failed = 0;
 
-for (const { column, input, expected, mono, unresolved, why } of CASES) {
+for (const { column, input, expected, mono, unresolved, visibility, why } of CASES) {
   const rendered = renderValue(column, input);
   const actualText = rendered?.text ?? "(nothing)";
   const actualUnresolved = rendered?.unresolved === true;
   const actualMono = rendered?.mono === true;
+  const actualVisibility = rendered?.visibility;
   const ok =
-    actualText === expected && actualUnresolved === (unresolved === true) && actualMono === mono;
+    actualText === expected &&
+    actualUnresolved === (unresolved === true) &&
+    actualMono === mono &&
+    actualVisibility === visibility;
 
   if (!ok) {
     failed += 1;
   }
 
-  const flag = `${actualMono ? " [mono]" : ""}${actualUnresolved ? " [unresolved]" : ""}`;
-  const wanted = `${mono ? " [mono]" : ""}${unresolved ? " [unresolved]" : ""}`;
+  const flag =
+    `${actualMono ? " [mono]" : ""}${actualUnresolved ? " [unresolved]" : ""}` +
+    `${actualVisibility ? ` [${actualVisibility}]` : ""}`;
+  const wanted =
+    `${mono ? " [mono]" : ""}${unresolved ? " [unresolved]" : ""}` +
+    `${visibility ? ` [${visibility}]` : ""}`;
 
   console.log(
     `${ok ? "ok  " : "FAIL"} ${column.padEnd(19)} ${JSON.stringify(input).padEnd(48)} -> ` +
