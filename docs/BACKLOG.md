@@ -4934,6 +4934,66 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       exact values rather than inventing any; a recolour decided in CSS would contradict six approved
       screens. CONTEXT.md and `globals.css` both describe the roles as a system rather than a mood,
       so the system is what changes.
+      **Parked on 2026-08-27, not rejected, and the artboards it wanted are done.** Asked to stop:
+      "let's stop with the color change. maybe i'll do it at a different time." The canvas is
+      (private design canvas, not published) — the Day Sheet, the Tour
+      view and the Changeset screen recoloured, plus four sheets stating the system and the choices.
+      Nothing in the repo was touched: `design/*.dc.html` and `src/app/globals.css` are exactly as
+      they were. The working `.dc.html` files were session-scoped and are gone, so the canvas is the
+      only copy of the drawing and re-seeding one means reading it back out of the artifact.
+      **The proposal that survived is a second green rather than a repointing, and the reason is a
+      migration one rather than a visual one.** Leave `--color-green` where it is — confirmed, saved,
+      staff-only and the off day — and retire `--color-orange` in favour of a new token carrying its
+      three jobs and `--color-day-show`. Nothing green moves, so every green already written still
+      means what it meant. Repointing `--color-green` at the loud value instead would change what
+      nine files say without editing any of them.
+      **That is a rename and not a one-line repoint, and this entry's own "what it touches" list is
+      short by two tokens.** Measured: nine orange utilities across five files (`decision.tsx:39`,
+      `schedule.tsx:27,33,34`, `schedule-editor.tsx:239`, `panel-button.tsx:88`,
+      `mono-time.tsx:17,18,46`), six `day-show` utilities across five more, and then the two nothing
+      found because neither carries the string. `--color-band-set` #2a1a10 and `--color-ink-set`
+      #d6b89c are orange by value under names that do not say so, and `schedule.tsx` draws the set
+      row as `bg-band-set border-orange` with its detail line in `text-ink-set`. Do the rename
+      without them and the row ships an orange band and orange-tinted ink around a green border —
+      the same failure this entry exists to name, eighteen lines from the instance it does name.
+      **The print block is a third pick, not a detail.** `@media print` at `globals.css:249` gives
+      paper its own `--color-orange` #c4500d, `--color-band-set` #fdf1e9 and `--color-ink-set`
+      #6b4326, each darkened deliberately, and all three candidates below are dark-ground values with
+      no paper counterpart. The `print-color-adjust` rule at `:297` matches on the class name
+      `[class*="bg-orange"]`, so a renamed token silently stops being printed at all: the chip comes
+      out white on white rather than erroring.
+      **A grep does find the green files; what it cannot do is notice their meaning changed.** The
+      widening grep under "Prefer an assertion to a claim" is built for exactly the untouched-file
+      case and lists all nine on `green` today. What stays the same is the text `bg-green` while the
+      colour under it moves, so no grep is the check here — which is the whole argument for the
+      second-green shape over the repointing one.
+      **The shape of the choice, measured.** In HSL `--color-green` #7f9c5a is hue 86.4 at 26.8%
+      saturation and `--color-orange` #f26a1b is hue 22.0 at 89.2%. The three candidates drawn were
+      Grass #86c93c at hue 88.5, Jade #3fc272 at 143.4 and Signal #1fa85f at 148.0. So Grass is the
+      existing green's own hue two degrees over — the least new-looking option and the worst on the
+      Tour view spine, because the separation a 4px bar needs is bought by moving hue rather than by
+      turning saturation up.
+      **Signal's cost is brightness, and the luminance argument against it does not hold.** In WCAG
+      relative luminance Signal is 0.291 against green's 0.290, which looks disqualifying and is not:
+      the shipped spine already draws off-green #7f9c5a at 0.290 beside show-orange #f26a1b at 0.293
+      and is perfectly legible, so equal luminance rules nothing out. What is true is that Signal is
+      the dimmest of the three at 0.291 against Jade's 0.409 and Grass's 0.472, and a set time is
+      read outdoors.
+      **Teal is not available as a home for the confirmed state, which is what kills the obvious form
+      of a one-green system.** `design/DayEditor.dc.html` draws all five day-type pills in one row,
+      teal `PRESS` among them, a few inches under the green "saved 11:04" mark in its own header — so
+      teal-for-confirmed and teal-for-press would collide on a screen that already exists. A palette
+      with only one green therefore has to leave confirmed, saved and staff-only uncoloured, and pays
+      for it twice: approvals stop being scannable by colour on the screen whose whole job is which
+      of these did I approve, and the loud colour becomes the least saturated of the role colours at
+      26.8% against orange's 89.2%. Not the least saturated token — every surface and ink is lower
+      still, `dim` at 13.7% and `ink` at 10.2% — so the sentence has to say role colour to be true.
+      **What is still open is three picks**: which green, whether the off day keeps green or moves to
+      a slate, and the paper value the print block needs. The first two are drawn at full size on the
+      canvas; the third is not drawn at all.
+      **Parking this unblocks item 6 rather than blocking it.** The collision that entry records is
+      that the generated mark spends its one orange on the show spine, so a recolour would redraw the
+      icon anyway. With this parked the palette is unchanged, and the favicon can be done against it.
       **2. The approval list draws `ends_at_local` before `starts_at_local`, and Postgres is why.**
       Not a UI ordering choice and not the model's: `describeItem` maps `Object.entries(item.proposed)`
       in whatever order the column comes back, and `proposed` is `jsonb`, which stores object keys
