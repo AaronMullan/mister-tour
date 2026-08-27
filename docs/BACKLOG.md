@@ -1,6 +1,6 @@
 # Backlog
 
-Tasks are sized to one sitting. IDs are stable — say "do M1-06" and it means this.
+Tasks are sized to one sitting. IDs are stable — say "do M1a-06" and it means this.
 
 Decisions behind these live in [CONTEXT.md](../CONTEXT.md) and [docs/adr](./adr). Nothing here
 re-argues a decision; if a task seems wrong, the ADR is the thing to change first.
@@ -118,7 +118,7 @@ underneath it.
       and the green approved button belong to the editor and the Changeset review, so they are
       left for the screens that need them rather than guessed at.
 
-## M1c — Screens
+## M1c — Screens `done`
 
 - [x] **M1c-01** Auth: magic-link sign-in page and callback.
       `src/proxy.ts`, not `middleware.ts` — deprecated and renamed in Next.js 16. It refreshes the
@@ -4396,8 +4396,9 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
       `visibility`, so a string that is not a time, a date or a reference falls through to
       `{ text: trimmed, mono }`. Legible and not wrong, and not the green STAFF ONLY badge the Day
       Sheet draws for the same fact — so the one field on the card whose wrong value is a disclosure
-      reads exactly like the free text beside it. Cosmetic rather than a defect, and it belongs to
-      whoever next opens M2-05's screen.
+      reads exactly like the free text beside it. Cosmetic rather than a defect, and carried as
+      **M2-24** rather than left as a sentence inside a finished task, which is where it sat until
+      somebody asked whether the backlog had it.
       **Production had the defect live while this was being measured**, which is the corroboration
       the eval case cannot give: a booking applied at 19:51 on 2026-08-26 — The Kelp Line Hotel, Santa
       Cruz, confirmation code and all — carries no `visibility` on the item and is therefore `tour`,
@@ -4406,12 +4407,35 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
       difference is instructive: that Source is a personal itinerary naming a passenger and a seat,
       so it implies an answer, where six rooms and a van run do not. The eval case measures the
       silent Source on purpose, because that is the one that defaults to publishing.
-      **`DAY_TYPE` and `TRAVEL_MODE` are described and unmeasured, and that is said rather than
-      implied.** No case in the set asserts either, writing one for each would have cost two more
-      20-run passes, and the budget was gone. The descriptions are ordinary definitional prose — what
-      the five day types are for, and that `drive` is a vehicle the party drives itself while `bus`
-      is a coach with a driver — so on the finding above they are as likely to be inert as the
-      `visibility` one was on its own. Nothing here claims they moved anything.
+      **`DAY_TYPE` is described and unmeasured; `TRAVEL_MODE` has an assertion riding on it.** This
+      paragraph lumped the two together until PR #65's review separated them, and the correction went
+      into `extract.ts` and not into this entry — so it stood here, stale, for exactly as long as it
+      took somebody to ask whether the backlog had caught up. `where-the-party-sleeps` asserts
+      `creates("travel", { mode: "drive", day_id: FIXTURE.sonomaDay })` against a Source reading
+      "Van out of Redwood Hollow", which is the van-is-a-drive line that description draws — a
+      **conjunction**, so the assertion cannot isolate `mode` even in principle. **Read back per
+      record rather than off the report**, because `probe-eval.mts` scores a case with
+      `held.every(Boolean)`, so its pass rate is six assertions at once: the ten surviving runs of
+      the shipped prompt in `changeset_item.proposed` are `mode` = `drive` and `day_id` = the Sonoma
+      Day on **10 of 10**. The earlier fifteen were swept by the next pass and survive only as a
+      case rate of 14 of 15, which bounds this assertion at no worse and does not isolate it. A
+      guard rather than a before-and-after, since no run was made against the bare enum.
+      `DAY_TYPE` is asserted by nothing at all: no case in the set proposes a `day_type`, writing
+      one would have cost another 20-run pass, and the budget was gone. Its description is ordinary
+      definitional prose, so on the finding above it is as likely to be inert as the `visibility`
+      one was on its own. Nothing here
+      claims it moved anything.
+      **The arm that would settle it was never run, and three comments in `extract.ts` said this
+      entry carried its cost when it did not.** Those comments call it "the third arm" and it is a
+      fourth: the three that ran are neither, the description alone, and the two together. That is
+      the born-false shape, shipped by the task whose subject was born-false claims, and found by
+      being asked rather than by any check. The un-run arm is the `# who may read a booking or a
+flight` section **without** the `VISIBILITY` description, which is what would say whether that
+      description does anything at all in combination — it is known inert alone (0 of 10) and
+      unmeasured alongside the section. **10 calls, about $0.26**, against a key that now has $50
+      rather than $0.23. Until somebody runs it, the shipped description is carried for its meaning
+      and not for a measured effect. **M2-25 owns it**, rather than being left as a sentence in a
+      finished entry — which is the mistake this paragraph is about.
       **The inherited open question is answered, and the answer was free.** `probe-eval.mts` sweeps
       its Sources at the _start_ of a pass, so M2-14's last twenty `hotel-word-leak` runs were still
       in the local database three sessions later. Reading them back rather than re-running them:
@@ -4428,8 +4452,11 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
       never-invent one, and either omitted the field or copied the Source's own word into it. Both
       are that rule being obeyed, which is why three prompts' worth of vocabulary edits moved
       nothing: the word was never the mechanism.
-      **One sentence in `# referring to records` fixed it, and the number that argues for the change
-      is not the case's own.** Twenty runs after: **15 resolved to "Riverbend Cottage Inn"**, 4 left the
+      **One sentence in `# referring to records` fixed it — and that edit shipped alongside the
+      `event.location` description, so neither can be credited alone.** PR #65's review caught this
+      attribution and `extract.ts` carries the caveat; it is repeated here because a reader of this
+      paragraph is not reading that file. **The number that argues for the change is not the case's
+      own.** Twenty runs after: **15 resolved to "Riverbend Cottage Inn"**, 4 left the
       field out, 1 wrote the word, 0 put it in `notes`. The leak went 3 of 20 to 1 of 20 — two runs
       apart and not a result on its own — while the behaviour underneath it went 0 of 20 to 15, which
       is. `hotel-word-leak` then read 5 of 5 on the sweep. **"Creates an event whose location is the
@@ -4462,19 +4489,30 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
       `origin`, `destination`) and added a line saying handle columns still take handles. Measured
       rather than assumed, and it did two things at once: `hotel-word-leak` **improved**, 15 of 20
       resolving to "Riverbend Cottage Inn" against **10 of 10**, and `where-the-party-sleeps`
-      **regressed**, 24 of 25 against **11 of 20** — twice, 5 of 10 then 6 of 10, so not noise. The
+      **regressed**, **14 of 15** against **11 of 20** — twice, 5 of 10 then 6 of 10, so not noise. The
       booking's `visibility` came back `tour` on 4 runs in 10. Nothing in the edit mentions
-      `visibility`, and the two paragraphs are four sections apart.
+      `visibility`, and the two paragraphs are four sections apart. (14 of 15 rather than 24 of 25,
+      which an earlier draft of this paragraph pooled: the other 10 runs were made after the revert,
+      so they belong to the after and cannot also be the before.)
       **So it was reverted, and the entry keeps the measurement rather than the fix.** A defensible
       correction to a real contradiction cost more than it bought, and that is only visible because
-      a case existed to see it. The shipped prompt is the one that measured 24 of 25, minus one
-      false clause; findings 3, 4 and 5 of that review are recorded below and deferred, which is a
-      judgement rather than an oversight — the alternative is editing this prompt again with $0.23
-      of gateway budget left and no way to measure the result.
+      a case existed to see it. The shipped prompt is the one that measured 14 of 15, minus a false
+      clause in `INSTRUCTIONS`, re-measured at 10 of 10 — and, since PR #66, minus the same clause
+      in `VISIBILITY.describe()`, which is not re-measured; findings 3, 4 and 5 of that review are
+      recorded below and deferred, which is a judgement rather than an oversight — the alternative
+      is editing this prompt again with $0.23 of gateway budget left and no way to measure the
+      result.
       **The one prompt edit triage did ship is a deletion**, because the clause was false and a
       false sentence the model reads is not deferrable: "an admin opens it in one tap" is now
       "somebody sees a gap and asks". Measured afterwards, 10 of 10 with `staff` on 20 of 20
       records, precisely because the paragraph above says what editing this section can do.
+      **It landed in one of the two places the clause was written, and this entry said it landed.**
+      `INSTRUCTIONS` lost it; `VISIBILITY.describe()` kept it, three paragraphs from the prose
+      claiming otherwise, and the model reads both. Found by PR #66's review, a milestone later.
+      Deleted there too in that PR, in the words `INSTRUCTIONS` already uses — **so the shipped
+      description is no longer the one that measured 10 of 10**, and that deletion is unmeasured for
+      the same reason the first was: falsity is not deferrable and the run costs money. M2-25
+      inherits the new baseline.
       **Two false starts are worth recording, because both wasted money and one produced a wrong
       conclusion that was stated out loud.** A `python` edit script asserted its second replacement
       and aborted before writing, so a measurement ran against a build that had none of the edits it
@@ -4513,8 +4551,11 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
       post-cache one. **UNVERIFIED which is wrong** — the $0.53 is a token-total conversion nobody
       has re-derived and $0.0256 is a billed difference — so the billed one is what sizes a pass and
       the older claim is kept beside it rather than overwritten. A twenty-run pass is about $0.51.
-      **The key is now within $0.23 of its cap**, so the next session either raises it or has no
-      extraction locally until the monthly refresh.
+      **That key is spent and a second one replaced it**, which is the resolution of what this
+      paragraph used to leave as an instruction ("either raise it or have no extraction locally").
+      A budget cannot be edited (AGENTS.md), so `mister-tour local extraction` is left alive at
+      $19.77 of $20 and `mister-tour local extraction 50` carries the $50 cap. Read with
+      `vercel ai-gateway api-keys list -F json`, never `inspect`.
 
 - [ ] **M2-19** Nothing in this app rate-limits anything, at any layer, and M2-09 widened one
       number inside that gap. `experimental.serverActions.bodySizeLimit` went from roughly 4 MB to
@@ -4690,6 +4731,106 @@ up --local` refuses the lot with `55P04 unsafe use of new value "repaired"`, nam
       **There is no UI to add a flight either**, which is worth knowing before reproducing this: no
       file under `src/` writes `travel`, so the route in is `/chat` — paste the email, approve the
       Changeset, and `public.apply_changeset` writes the row.
+
+- [ ] **M2-23** A Tour has nowhere to keep what is true of the whole run. Asked for while using it:
+      "we
+      also need a notes section for the tour as a whole. Like, I want to have the Square information
+      in one place."
+      **`tour` has no `notes` column**, read off `information_schema` rather than assumed — `id`,
+      `organization_id`, `act_id`, `name`, `starts_on`, `ends_on`, `archived_at` and the two stamps,
+      and that is all. Every other table that carries a human's working note has one: `day`, `venue`,
+      `event`, `travel`, `accommodation`, `accommodation_booking`, `person` and `venue_person`.
+      The Tour is the level that does not.
+      **The shape decided, and it was a choice rather than a default.** One `text` column, exactly
+      what `day.notes` already is a level up — not a `tour_note` table with `visibility` per record,
+      which is the ADR 0002-shaped answer and buys a plural nobody has yet. Revisit that if a second
+      kind of note turns up; the field converts into a row.
+      **Who reads it, which is the part that is not obvious.** `tour_select_member` admits every
+      Tour member, and `tour` carries no `visibility` — so a Tour note is readable by everybody on
+      the Tour and there is no staff-only half. A `staff_notes` column beside it would be
+      field-level visibility, which CONTEXT.md rules out in terms ("applies to whole records, never
+      to individual fields" — the Visibility glossary entry, echoed in three migrations; ADR 0002 is
+      the enforcement decision and does not contain that sentence), so that is not the escape hatch
+      it looks like.
+      **Share Link holders are safe by construction and still need a line.** `anon` holds a
+      _column-level_ grant on `tour` — `20260823120000_share_link_surface.sql` does `revoke select
+… from anon` then `grant select (id, organization_id, act_id, name)` — so a new column is
+      unreadable rather than exposed. But `rls.sql`'s withheld list is a list and not a rule
+      (AGENTS.md), so `('tour', 'notes')` goes in it or nothing asserts the door stayed shut.
+      **What it takes.** The migration; the `rls.sql` line; `npm run db:types`, which CI checks; a
+      NOTES panel on the Tour view, which **`design/TourView.dc.html` does not draw** — it has the
+      header, eight Day rows and the DAYS/PEOPLE/CHAT nav and no notes anywhere, so this is a
+      deviation and is stated as one rather than cited as approved, the way
+      `src/app/day/[id]/edit/day-notes.tsx:12` already does; and an admin-only editor
+      following the `day-notes` pattern, since `tour_update_admin` is the write policy. No gateway
+      budget and no model call.
+      **One thing to say to whoever uses it**: the column is plaintext in Postgres, readable by every
+      Tour member and by anyone with database access. A Square device, its location, the account it
+      settles to and who to ring belong there. A login or a reader PIN does not, and nothing in the
+      schema will stop one being pasted in.
+
+- [ ] **M2-24** The Changeset screen draws `visibility` as ordinary free text, on the one field whose
+      wrong value is a disclosure. Fallen out of M2-17, which made the model propose it.
+      **Measured by reading the function rather than the screen.** `renderValue` in
+      `src/lib/tour/changeset-review.ts` branches on date-time, wall-time, calendar-date and
+      reference columns and has none for `visibility`, so `"staff"` falls through to
+      `{ text: trimmed, mono }` — the word, in ordinary ink, indistinguishable from a `notes` value
+      beside it. `describeItem` iterates `Object.entries(item.proposed)` generically, so the row is
+      at least present; this is not a hidden field.
+      **Why it is worth a task now and was not before.** Until M2-17 the model never proposed
+      `visibility` at all — **0 of 20 records that can carry it, across 10 runs**, each run
+      proposing three records of which the third is an `accommodation` and has no `visibility`
+      column. (0 of 30 until PR #66's review, which is the figure `extract.ts:191` was corrected
+      away from by PR #65's and which this entry then reintroduced.) So the branch was
+      unreachable. It now
+      proposes it on every booking and every Travel leg, and the approver's whole job is to notice a
+      wrong one. The Day Sheet already draws this exact fact as a green STAFF ONLY badge
+      (`src/app/day/[id]/sections.tsx`), so the vocabulary exists and the review screen does not use
+      it.
+      **Cosmetic rather than a defect**, which is why it is separate from M2-17 rather than a triage
+      fix in it.
+
+- [ ] **M2-25** Run the arm M2-17 never ran — a fourth, not the "third arm" three comments call it:
+      the `# who may read a booking or a flight` section **without** the `VISIBILITY` description.
+      Ten calls, about $0.26.
+      **What it settles.** M2-17 measured two of the three arms — unchanged (0 of 10), plus the
+      description (0 of 10), plus the section (14 of 15, and 10 of 10 again once triage had deleted
+      a false clause from `INSTRUCTIONS` — two prompts, so two figures). So the description is
+      **known inert alone** and **unmeasured in combination**, and the shipped one is carried for
+      its meaning rather than for an effect anybody has seen. That is the same objection M2-14
+      raised against describing enums inside a change that measures something else, landing on the
+      enum M2-17 exists for.
+      **Why it was not run**: the key had $0.23 left. It now has $50, so the reason is gone.
+      **How.** Comment out `VISIBILITY`'s `.describe()` in `src/lib/tour/extract.ts`, leave
+      `INSTRUCTIONS` alone, and `npm run probe:eval -- --runs 10 where-the-party-sleeps`. Read the
+      proposals back out of the database as well as the pass count — M2-17's own diagnosis came from
+      `changeset_item.proposed`, not from the report, and "absent" and "`tour`" are different
+      failures. Restore the description afterwards whatever the answer: if it is inert it costs 424
+      input tokens a call and should come out, and if it is not, three comments need the figure.
+      **The baseline moved after M2-17 measured it.** PR #66 deleted a false clause from
+      `VISIBILITY.describe()` — the one `INSTRUCTIONS` lost in PR #65 — so the description this task
+      comments out is not byte-identical to the one behind the 10 of 10. Re-run the _with_-arm as
+      well as the without, or the comparison is against a prompt that no longer exists.
+      **The trap this task exists inside.** Triage of PR #65 measured that editing the prompt around
+      here moves unrelated cases by forty points, so change one thing and change it back.
+
+- [ ] **M2-26** A record that is empty and a record that is absent read the same on the Day Sheet.
+      Findings 7 and 8 of M1d-04's dogfood walk, which that entry left with "whoever next touches the
+      artboards" and no task — so nobody.
+      **The two instances, as walked on a real phone.** A tour manager with no phone number on the
+      sheet, and a venue with no address. Both render as nothing at all, and nothing at all is what a
+      field the app never asked for looks like too — so a reader cannot tell "we do not have this
+      yet" from "there is nothing to have".
+      **The precedent is already in the codebase and is the reason this is a decision rather than a
+      bug.** M1c-03's `unresolved` chip does exactly this job for a travel destination: a
+      `DESTINATION?` chip says a human still has to decide, and `src/app/globals.css` gives it a
+      token of its own that references `day-rehearsal` rather than repeating a hex. So the question
+      is not how to draw it but which fields earn it, and that is a design answer, not a code one.
+      **It collides with the seed on purpose.** ADR 0003 and M1a-08 keep the seeded tour deliberately
+      incomplete — no venue addresses, because the real routing has none — so this is the screen the
+      dogfooding tour actually shows, not a hypothetical.
+      **Wants an artboard before code.** `design/Main.dc.html` is the Day Sheet and draws neither
+      case; `design/*.dc.html` are the source and the generated bundle is not.
 
 ---
 

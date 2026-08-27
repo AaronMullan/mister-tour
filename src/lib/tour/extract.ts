@@ -211,10 +211,19 @@ const TRAVEL_MODE = z
  * same task, is the entry that says so. So a Travel leg's visibility cannot be changed from any
  * screen in this app, in either direction.
  *
- * **So the clause came out of `INSTRUCTIONS` as well**, which is the only prompt edit PR #65's
- * triage shipped: "an admin opens it in one tap" is now "somebody sees a gap and asks". Measured
+ * **So the clause came out of `INSTRUCTIONS`**, which was the only prompt edit PR #65's triage
+ * shipped: "an admin opens it in one tap" is now "somebody sees a gap and asks". Measured
  * afterwards rather than assumed, because triage also established that this section is unusually
  * sensitive to being edited — 10 of 10, `staff` on 20 of 20 records.
+ *
+ * **It did not come out of the description below, and two prose accounts said it had** — this
+ * comment and M2-17's backlog entry both, for a milestone. PR #66's review found the clause still
+ * shipping in `VISIBILITY.describe()`, three paragraphs from the text claiming its deletion, which
+ * is the born-false shape landing on the task whose subject is born-false claims. Deleted there
+ * too, in the same words `INSTRUCTIONS` already uses. **So the shipped description is no longer
+ * byte-identical to the one that measured 10 of 10** — the deletion is unmeasured, exactly as it
+ * was in `INSTRUCTIONS`, and for the same reason: a false sentence the model reads is not
+ * deferrable. M2-25 re-runs this case and inherits the new baseline.
  *
  * **The tie-break survives that and the reasoning for it changes.** It is not "one error is cheaper
  * to undo", because for Travel neither is undoable in-app today; it is "one error is worse". A
@@ -229,8 +238,9 @@ const TRAVEL_MODE = z
  * `where-the-party-sleeps` in three arms of ten calls. Unchanged: **0 of 10**. Plus this
  * description: **0 of 10**, `visibility` still absent on every record that can carry one. Plus the
  * `# who may read a booking or a flight` section: **10 of 10**, plus 4 of 5 on the regression sweep
- * and 10 of 10 again after PR #65's triage, so **24 of 25** on the shipped prompt, with `staff` on
- * every booking and every Travel leg in the last ten.
+ * — **14 of 15**. PR #65's triage then deleted one false clause from that section and re-measured:
+ * **10 of 10**, `staff` on every booking and every Travel leg. Two prompts one clause apart, so
+ * they are two figures and not a pooled 24 of 25; the second is the one that shipped.
  *
  * The rule the description could not except is "Never fill a field with a plausible value the
  * Source does not contain". The section names the weaker sentence beside it instead, which PR #65's
@@ -240,14 +250,15 @@ const TRAVEL_MODE = z
  * `kind` was being filled in *too often* and its description tells the model to leave it out, which
  * is suppression and meets no competing rule.
  *
- * **What was NOT run is the third arm — the section without the description — so this says nothing
- * about whether a description can start a behaviour on its own.** An earlier draft here claimed
+ * **What was NOT run is the section WITHOUT the description — a fourth arm, since the three above
+ * are neither, the description alone, and the two together — so this says nothing about whether a
+ * description can start a behaviour on its own.** An earlier draft here claimed
  * exactly that ("nothing in this schema has ever been started by a `.describe()`"), which is a
  * universal drawn from one negative, and PR #65's review was right to take it out. The shipped
  * `VISIBILITY` description is therefore *known inert alone* and *unmeasured in combination*, which
  * is the same objection M2-14 raised against describing enums inside a change that measures
- * something else — landing this time on the enum M2-17 exists for. It costs 10 calls and about 25p
- * to settle, and M2-17's entry says so rather than leaving it implied.
+ * something else — landing this time on the enum M2-17 exists for. It costs 10 calls and about
+ * $0.26 to settle, and M2-17's entry carries that rather than leaving it implied.
  *
  * `staff` resolves to Tour admins and not to a staff flag, because `tour_person.access` is the only
  * access level the schema has — `20260820232411_rls_policies_sensitive.sql` is the authority and
@@ -258,8 +269,8 @@ const VISIBILITY = z
   .describe(
     "Who on this Tour may read the record. `tour` is everyone on it — the crew, the Act, anybody " +
       "holding an account on this Tour. `staff` is Tour admins only. Where the Source does not " +
-      "say, answer `staff`: a record wrongly marked staff is a gap an admin opens with one tap, " +
-      "and one wrongly readable by everybody is a disclosure nobody notices.",
+      "say, answer `staff`: marked staff and wrong, somebody sees a gap and asks; left readable " +
+      "and wrong, it is a disclosure nobody notices.",
   );
 
 /** `HH:MM`, a wall time at the place the record happens — never an instant (docs/adr/0001). */
@@ -304,7 +315,8 @@ const COLUMNS = {
      * else. The prompt sentence is the one that names the behaviour — this says only what the
      * column holds, and on `VISIBILITY`'s measurement a definitional description moves nothing on
      * its own — but that is an argument and not a run, and the honest statement is that two things
-     * changed. M2-17's entry carries what a third arm would cost.
+     * changed. Nothing costs the arm that would separate them, and no figure anywhere is that arm —
+     * M2-25 is the `VISIBILITY` one and is a different confound.
      */
     location: z
       .string()

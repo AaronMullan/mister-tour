@@ -230,6 +230,20 @@ sentences get skimmed along with the rest.
   while the table sat still. **So once an entry has a blank line in it, the whole tail below that
   line goes at two spaces** — table and prose alike — and then `format:check` is clean and stays
   clean. Measured on Prettier 3.9.6 both ways.
+- **A code span broken across a line break inside an indented list continuation loses two spaces of
+  indentation per `--write`, until the line has left the list item.** A different Prettier bug from
+  the one above and it reads as the same one, which is how it cost PR #66 three rounds of rewrapping.
+  Write `` `passed:` `` at the end of a line and `` held.every(Boolean)` `` at the start of the next,
+  under a `- [ ]` entry indented six, and successive runs put that line at 6, 4, 2, then 0 — where it
+  is no longer part of the bullet at all, so a paragraph silently escapes its entry. **It converges**
+  once it reaches 0, unlike the six-space block, so `format:check` passes again eventually and the
+  damage is content rather than an unformattable tree.
+  **Two things about the trigger, both measured on Prettier 3.9.6 against this repo's config.** The
+  **marker is irrelevant** — a plain `- ` bullet loses the same two spaces a run, so this is not the
+  task-list bug wearing a different hat. And the **backticks are the whole of it**: the identical
+  paragraph with the span's backticks removed sits at six spaces run after run.
+  **So keep an inline code span on one line.** If it will not fit, reword until it does — the
+  offending sentence here became "scores a case with `held.every(Boolean)`", which fits.
 - PostgREST embeds are named after the **table**, not the column: `venue(name, city)` resolves and
   `venue:venue_id(...)` returns PGRST200, because M1a-09 made those foreign keys composite.
   The exception is a pair of tables referencing **each other**, where the table name is ambiguous
