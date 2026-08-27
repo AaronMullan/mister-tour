@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import type { Database, Json } from "@/lib/supabase/database.types";
-import type { ChangesetTarget, ModelCallStatus } from "@/lib/supabase/types";
+import type { ChangesetTarget, ModelCallStatus, Tables } from "@/lib/supabase/types";
 import type { GroundingIndex } from "@/lib/tour/grounding";
 import { groundingContext, groundingRows } from "@/lib/tour/grounding";
 import {
@@ -410,6 +410,163 @@ const COLUMNS = {
 
 /** A column name on one of the eight targets, so a stale key here fails the typecheck. */
 type ColumnOf<T extends ChangesetTarget> = keyof (typeof COLUMNS)[T]["shape"] & string;
+
+/**
+ * The order the columns above are written in, per target — the same order the model is handed.
+ *
+ * **Exported because the review screen had Postgres's order and nobody chose it** (M2-28). `proposed`
+ * is `jsonb`, which stores an object's keys sorted by **length first, then bytewise**, so
+ * `describeItem` mapping `Object.entries(item.proposed)` drew every Event's `ends_at_local` above its
+ * `starts_at_local` — 13 characters against 15 — and every other field in length order beside them.
+ * Measured on the local stack:
+ *
+ *     select jsonb_build_object('starts_at_local','20:45','ends_at_local','22:00',
+ *                               'title','Set','day_id','x');
+ *     -- {"title": "Set", "day_id": "x", "ends_at_local": "22:00", "starts_at_local": "20:45"}
+ *
+ * **This is a rule and not a sixty-column lookup table**, which is the distinction
+ * `src/app/changeset/[id]/page.tsx` already refuses to blur for exactly this screen: a column added
+ * to `COLUMNS` is ordered by the same edit that makes it proposable, and a column that is in
+ * `proposed` and not here keeps its `jsonb` position at the end rather than vanishing — see
+ * `describeItem`.
+ *
+ * `Object.keys` on a `strictObject`'s shape is the object literal's own key order, which is what
+ * `z.toJSONSchema` walks and therefore what the model is shown; the screen and the prompt now read
+ * the one declaration.
+ */
+export const COLUMN_ORDER: Record<ChangesetTarget, readonly string[]> = Object.fromEntries(
+  (Object.keys(COLUMNS) as ChangesetTarget[]).map((target) => [
+    target,
+    Object.keys(COLUMNS[target].shape),
+  ]),
+) as Record<ChangesetTarget, string[]>;
+
+/**
+ * Unwrap the one wrapper `COLUMNS` puts on every field and answer what a closed column may hold.
+ *
+ * `.describe()` returns a clone of the same class, so only `.optional()` is in the way. `DAY_OFFSET`
+ * is a union of two literals rather than a `z.enum` and is deliberately not matched here — it is an
+ * integer column, which is a different refusal with a different sentence (see `ENUM_COLUMNS`).
+ */
+function enumValuesOf(schema: z.ZodType): readonly string[] | null {
+  const inner = schema instanceof z.ZodOptional ? (schema.unwrap() as z.ZodType) : schema;
+  return inner instanceof z.ZodEnum ? (inner.options as readonly string[]) : null;
+}
+
+/**
+ * Every proposable column whose value is a Postgres enum, and what that enum holds — derived from
+ * the declarations above rather than listed (M2-28).
+ *
+ * **What this is for is a value Postgres refuses being drawn as though somebody had checked it.**
+ * `""` on `day.day_type` is not a clearing: measured,
+ * `select jsonb_populate_record(null::public.day, '{"day_type":""}')` is `ERROR: invalid input value
+ * for enum day_type: ""`, and `'{"day_type":"concert"}'` is the same error — and `apply_changeset`
+ * has no exception handler, so either one fails every other item in the queue with it. M2-24 gave
+ * `visibility` a branch by name; `day_type`, `mode` and `kind` had the identical defect and were
+ * reached by nothing, which is the "that is a list, not a rule" hazard AGENTS.md names. Asking the
+ * declaration which columns are closed is the rule.
+ *
+ * **Keyed by column name and not by target, following every other dispatch on that screen** —
+ * `renderValue(column, value)` is what `npm run probe:dates` asserts and it is handed a column, not a
+ * target. That is safe only while a column name means one enum across the eight tables, which is
+ * measured rather than assumed: `information_schema.columns` over those eight, `data_type =
+ * 'USER-DEFINED'`, grouped by `column_name`, returns four names — `day_type`, `kind`, `mode`,
+ * `visibility` — each with **one** distinct `udt_name`, `visibility` being the only one on two tables
+ * (`travel` and `accommodation_booking`) and the same enum both times.
+ *
+ * **Nothing makes that stay true, so the map is a snapshot in `npm run probe:dates`.** A ninth target,
+ * or a `kind` on a second table meaning something else, changes what this map holds; the probe fails
+ * on the contents and the answer is to re-run that query rather than to update the expectation. It is
+ * a prompt to check, in the shape AGENTS.md gives for `rls.sql`'s counts.
+ *
+ * **What a collision would do is worth knowing and is not what it looks like.** `new Map` takes the
+ * **last** entry for a repeated key and keeps that key in its **first** insertion position — so the
+ * values would come from the target declared last in `COLUMNS` while the ordering of the snapshot did
+ * not move. Measured both halves: `new Map([["a", "first"], ["a", "second"]]).get("a")` is
+ * `"second"`, and declaring a `kind` on `day` — which is declared before `event` — left
+ * `ENUM_COLUMNS.get("kind")` holding `event`'s `set, van_call`. Neither resolution is defensible on
+ * its own; the probe is what fires, not this constructor.
+ *
+ * **An integer column has the same hole and is not covered here.** All five — `room_count`,
+ * `capacity`, `sort_order`, `day_offset` and `arrive_day_offset` — refuse `""` too: measured,
+ * `'{"room_count":""}'` is `ERROR: invalid input syntax for type integer: ""`, while
+ * `'{"room_count":"6"}'` is accepted and coerced. That is a second sentence for a second failure and
+ * it is recorded against M2-28 rather than folded in here.
+ */
+export const ENUM_COLUMNS: ReadonlyMap<string, readonly string[]> = new Map(
+  (Object.keys(COLUMNS) as ChangesetTarget[]).flatMap((target) =>
+    Object.entries(COLUMNS[target].shape as Record<string, z.ZodType>).flatMap(
+      ([column, schema]) => {
+        const values = enumValuesOf(schema);
+        return values === null ? [] : [[column, values] as [string, readonly string[]]];
+      },
+    ),
+  ),
+);
+
+/**
+ * The enums above are Postgres's enums, checked rather than claimed.
+ *
+ * **`ENUM_COLUMNS` makes a promise about the database out of a list written in TypeScript**, and the
+ * review screen now spends it on a sentence telling an approver their value "is not one of the
+ * values this column can hold". If `DAY_TYPE` here and `day_type` there ever disagree, that sentence
+ * is false in one of two ways: a value the model may propose and Postgres refuses is drawn as clean,
+ * or a legitimate value is flagged amber. Nothing in Postgres makes the two agree, so this does —
+ * the same shape, and for the same reason, as `_EveryProvenanceIsATarget` in
+ * `src/lib/supabase/types.ts`.
+ *
+ * **A rule rather than one assertion per enum**, so a ninth target or a fifth closed column is
+ * covered by the edit that adds it. `ClosedValuesOf` answers `never` for anything that is not a
+ * literal string union, which is how `z.string()` (whose `z.infer` is `string`) and
+ * `z.number().int()` stay out of it; `DAY_OFFSET`'s `0 | 1` is not a string and is out for the same
+ * reason.
+ *
+ * **`[X] extends [never]` and `? true : false` are both load-bearing**, and `types.ts` records why
+ * the second is: `Assert<T extends true>` accepts `never`, so a `? true : never` form compiles
+ * whatever it is given and asserts nothing. Mutation-tested rather than reasoned about — dropping
+ * `rehearsal` from `DAY_TYPE`, and separately adding a value to it, each fail `npm run typecheck` on
+ * `_EveryEnumColumnMatchesTheSchema`. `Assert` itself is declared with `_EveryTargetIsProposable`
+ * further down, which is the only one of these this file had when it was written; a type
+ * declaration hoists, so there is one of it rather than two.
+ *
+ * **`UndeclaredColumn` is the second half and the first version of this shipped without it**, which
+ * is the `rls.sql` failure AGENTS.md writes down: a key the mapped type cannot form joins to nothing
+ * and produces **no assertion at all** rather than a failing one. `keyof Tables<T>` intersected into
+ * the key position silently drops a `COLUMNS` entry that is not a real column of that table, so a
+ * `kind` declared on `day` — which has no such column — passed `npm run typecheck` while feeding
+ * `ENUM_COLUMNS` and putting "which is not one of the values this column can hold (dayside_a,
+ * dayside_b)" in front of an approver. Measured, before and after: that bogus column typechecks
+ * clean against the first version and fails here. So the exclusion is named rather than intersected
+ * away, and a column that is not on the table is its own failure.
+ */
+type SameStrings<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type ClosedValuesOf<S> = S extends z.ZodType
+  ? [NonNullable<z.infer<S>>] extends [string]
+    ? string extends NonNullable<z.infer<S>>
+      ? never
+      : NonNullable<z.infer<S>>
+    : never
+  : never;
+type EnumColumnDisagreement = {
+  [T in ChangesetTarget]: {
+    [C in ColumnOf<T> & keyof Tables<T> & string]: [
+      ClosedValuesOf<(typeof COLUMNS)[T]["shape"][C]>,
+    ] extends [never]
+      ? never
+      : SameStrings<
+            ClosedValuesOf<(typeof COLUMNS)[T]["shape"][C]>,
+            NonNullable<Tables<T>[C]>
+          > extends true
+        ? never
+        : `${T}.${C}`;
+  }[ColumnOf<T> & keyof Tables<T> & string];
+}[ChangesetTarget];
+type UndeclaredColumn = {
+  [T in ChangesetTarget]: `${T}.${Exclude<ColumnOf<T>, keyof Tables<T> & string>}`;
+}[ChangesetTarget];
+export type _EveryEnumColumnMatchesTheSchema = Assert<
+  [EnumColumnDisagreement | UndeclaredColumn] extends [never] ? true : false
+>;
 
 /**
  * The columns whose value is a reference to another record, and the target each one must name.

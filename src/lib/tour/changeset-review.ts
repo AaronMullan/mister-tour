@@ -16,7 +16,7 @@ import {
   parseCalendarDate,
   weekdayLabel,
 } from "./dates";
-import { REFERENCE_COLUMNS, type RefusedProposal } from "./extract";
+import { COLUMN_ORDER, ENUM_COLUMNS, REFERENCE_COLUMNS, type RefusedProposal } from "./extract";
 
 /**
  * Reading a Changeset back out and turning it into something a tour manager can decide on (M2-05)
@@ -603,16 +603,28 @@ export function renderValue(column: string, value: unknown): Rendered | null {
        * `ERROR: invalid input syntax for type date: ""`, and the same for the `time` and
        * `timestamp` columns. Found by PR #57's review.
        *
-       * **`visibility` is here for the same reason and was missed for a milestone**: it is an enum,
-       * and Postgres refuses `""` on an enum exactly as it refuses one on a date — measured,
-       * `select jsonb_populate_record(null::public.travel, '{"visibility":""}')` is `ERROR: invalid
-       * input value for enum visibility: ""`. Without this it drew `visibility  cleared` in
-       * ordinary ink with no caveat, for a value that fails the whole transaction. Raised by
-       * PR #67's review, which also established that this list has never covered enums —
-       * `day_type`, `mode` and `kind` have the identical defect and are M2-28, because they are a
-       * pre-existing hole rather than one this change opened.
+       * **An enum refuses `""` exactly as a date does, and the guard named one enum by hand until
+       * M2-28.** `visibility` was added by M2-24 as a literal `column === "visibility"`, so
+       * `day_type`, `mode` and `kind` — the other three closed columns a Source may propose — went
+       * on drawing `day type  cleared` in ordinary ink with no caveat, for a value that fails the
+       * whole transaction. Measured, all four:
+       * `select jsonb_populate_record(null::public.day, '{"day_type":""}')` is `ERROR: invalid
+       * input value for enum day_type: ""`, and `travel.mode`, `event.kind` and `travel.visibility`
+       * each give the same error naming their own enum. `ENUM_COLUMNS` is derived from the column
+       * declarations in `extract.ts`, so a fifth closed column is covered by the edit that makes it
+       * proposable rather than by remembering this line. Raised by PR #67's review; the three that
+       * were left became M2-28.
+       *
+       * **The integer columns are the same hole and are deliberately still open.** `""` on any of
+       * the five — `room_count`, `capacity`, `sort_order`, `day_offset`, `arrive_day_offset` — is
+       * `ERROR: invalid input syntax for type integer: ""` (measured) and falls through here to
+       * `cleared`. **So is a JSON `null` on a NOT NULL enum column**, which is a third case again:
+       * `renderValue`'s first line answers null for it, so `day_type` draws `cleared` for a write the
+       * not-null constraint refuses — and `event.kind` is nullable, where the same value is a
+       * legitimate clearing. Both want sentences the enum one below cannot say, so both are recorded
+       * against M2-28 rather than folded in.
        */
-      return isTimeColumn(column) || CALENDAR_DATE_COLUMNS.has(column) || column === "visibility"
+      return isTimeColumn(column) || CALENDAR_DATE_COLUMNS.has(column) || ENUM_COLUMNS.has(column)
         ? { text: "(empty)", mono, unresolved: true }
         : null;
     }
@@ -689,6 +701,31 @@ export function renderValue(column: string, value: unknown): Rendered | null {
         : { text: trimmed, mono, unresolved: true };
     }
 
+    /*
+     * The other three closed columns — `day_type`, `mode`, `kind` — get the amber and not the
+     * prose, which is the deliberate half of this (M2-28).
+     *
+     * **A value outside the enum is flagged for the same reason `visibility`'s is**: Postgres
+     * refuses it, `apply_changeset` has no exception handler, and the whole queue goes with it —
+     * measured, `'{"day_type":"concert"}'` through `jsonb_populate_record` is `ERROR: invalid input
+     * value for enum day_type: "concert"`. Drawn plainly, that is a proposal an approver has no way
+     * to tell from a good one.
+     *
+     * **A value inside the enum renders as the word itself, unlike `visibility`.** That column is
+     * spelled out because the schema's spelling of a disclosure decision is not what a reader
+     * checks; `show`, `drive` and `set` are the words a tour manager already uses, and translating
+     * them would be a sixty-column lookup table with three rows in it. The `visibility` branch above
+     * returns first, so this never sees that column — the same value reached twice would be a
+     * second answer to a settled question.
+     */
+    const closed = ENUM_COLUMNS.get(column);
+
+    if (closed) {
+      return closed.includes(trimmed)
+        ? { text: trimmed, mono }
+        : { text: trimmed, mono, unresolved: true };
+    }
+
     // Everything else is text, including the mono columns — a confirmation code is rendered in the
     // mono face because digits should be tabular, not because it is a time.
     return { text: trimmed, mono };
@@ -696,13 +733,15 @@ export function renderValue(column: string, value: unknown): Rendered | null {
 
   if (typeof value === "number" || typeof value === "boolean") {
     /*
-     * `visibility` is flagged here too. The branch above lives inside `typeof value === "string"`,
-     * so a `true` in that column reached this line and drew `visibility  true` in plain mono ink —
-     * a value no enum can hold, rendered as though somebody had checked it, which is the failure
-     * the string branch exists to prevent. PR #67's review found the guard was true only of
-     * strings while its comment said it was true of values.
+     * A closed column is flagged here too. The branches above live inside `typeof value ===
+     * "string"`, so a `true` in one of them reached this line and drew `visibility  true` in plain
+     * mono ink — a value no enum can hold, rendered as though somebody had checked it, which is the
+     * failure the string branch exists to prevent. PR #67's review found the guard was true only of
+     * strings while its comment said it was true of values, and fixed `visibility` alone; M2-28
+     * pointed it at the same derived set the string branch uses, so the other three closed columns
+     * behave the same way.
      */
-    return column === "visibility"
+    return ENUM_COLUMNS.has(column)
       ? { text: String(value), mono: true, unresolved: true }
       : { text: String(value), mono: true };
   }
@@ -768,11 +807,35 @@ function renderReference(
 }
 
 /**
+ * The columns of one `proposed`, in the order `extract.ts` declares them (M2-28).
+ *
+ * **The order this replaces was Postgres's, and the sentence here used to call it the model's.**
+ * "The order the columns appear in `proposed`, which is the order the model wrote them. Not sorted"
+ * was written over `Object.entries(item.proposed)` and was false when it was written: `proposed` is
+ * `jsonb`, which sorts an object's keys by **length first, then bytewise**, so nothing the model
+ * chose survives the column. What a reader saw was length order — `ends_at_local` above
+ * `starts_at_local` on every Event the app can propose, 13 characters against 15 — on the screen
+ * whose whole job is being checkable against the email beside it. `COLUMN_ORDER` is the declaration
+ * the model is handed, so the card and the prompt now read the same list.
+ *
+ * **A column in `proposed` and not in the declaration keeps its `jsonb` position, at the end.** That
+ * is the failure to avoid: `proposed` is `jsonb` a migration or a later pipeline could put anything
+ * in, and a field silently dropped from the card is a value approved without being read. Appended
+ * rather than interleaved because there is no honest place for it — it has no declared neighbours.
+ */
+function orderedColumns(target: ChangesetTarget, proposed: Record<string, unknown>): string[] {
+  const declared = COLUMN_ORDER[target];
+
+  return [
+    ...declared.filter((column) => Object.hasOwn(proposed, column)),
+    ...Object.keys(proposed).filter((column) => !declared.includes(column)),
+  ];
+}
+
+/**
  * Everything the card needs, from the item and what was read — no client, no further queries.
  *
- * The order of `fields` is the order the columns appear in `proposed`, which is the order the model
- * wrote them. Not sorted: a reader comparing the card against the email beside it is following the
- * email, and re-ordering the fields makes that harder for no gain.
+ * The order of `fields` is `orderedColumns` above, which is `extract.ts`'s declaration order.
  */
 export function describeItem(
   item: ReviewItem,
@@ -785,7 +848,8 @@ export function describeItem(
   const targetMissing = item.operation === "update" && targetRow === null;
   const caveats: string[] = [];
 
-  const fields: ReviewField[] = Object.entries(item.proposed).map(([column, value]) => {
+  const fields: ReviewField[] = orderedColumns(item.target, item.proposed).map((column) => {
+    const value = item.proposed[column];
     const referenced = references.get(column);
     const after = referenced
       ? renderReference(referenced, value, rows, itemsBySortOrder)
@@ -812,14 +876,17 @@ export function describeItem(
   });
 
   /*
-   * An amber value with nothing saying why is a colour, not a warning. `unresolved` now means four
+   * An amber value with nothing saying why is a colour, not a warning. `unresolved` now means five
    * things — a reference that would not resolve, a value that is not JSON a column map can carry, a
-   * time the column's own matcher declined, and a `visibility` outside the enum — and only the
-   * first says so in its own text. This names the columns for the third, because "would not be
-   * written as shown" is the whole complaint and the approver cannot infer it from an orange
-   * string. **The fourth gets its own sentence below.** M2-24 added that meaning and did not add
-   * the caveat, so this comment stated the rule and the code broke it four lines later; PR #67's
-   * review caught it on the field the task argues is the one that matters most.
+   * time the column's own matcher declined, a calendar date that is not `YYYY-MM-DD`, and a value
+   * outside a closed column's enum — and only the first says so in its own text. This names the
+   * columns for the third, because "would not be written as shown" is the whole complaint and the
+   * approver cannot infer it from an orange string. **The last two get their own sentences below.**
+   * M2-24 added the enum meaning for `visibility` and did not add the caveat, so this comment stated
+   * the rule and the code broke it four lines later; PR #67's review caught it on the field the task
+   * argues is the one that matters most, and M2-28 found the same gap on the three enum columns
+   * M2-24 had not reached. Both halves are now `ENUM_COLUMNS`, so a fifth closed column gets the
+   * amber and the sentence in the same edit.
    */
   const unreadableTimes = fields
     .filter((field) => field.after.unresolved && isTimeColumn(field.column))
@@ -860,21 +927,33 @@ export function describeItem(
 
   /*
    * The fourth meaning, and the sentence says what will happen rather than classifying the value —
-   * the correction the calendar-date caveat above records. A `visibility` Postgres cannot read is
-   * refused when the changeset is written, and `apply_changeset` refuses the whole transaction with
-   * it, so this fails every other item in the queue too. That is worth saying plainly on a column
-   * whose two legal values are a disclosure decision.
+   * the correction the calendar-date caveat above records. A value Postgres cannot read as the
+   * column's enum is refused when the changeset is written, and `apply_changeset` refuses the whole
+   * transaction with it, so this fails every other item in the queue too.
+   *
+   * **One sentence per field rather than a joined list, and that is not a loss.** `proposed` is an
+   * object, so a column appears at most once on an item — the `join(" and ")` this replaces was
+   * always joining one element, and the values are what the sentence has to name.
+   *
+   * **Over `ENUM_COLUMNS` rather than over `visibility` alone** (M2-28), which is what makes it
+   * cover `day_type`, `mode` and `kind`: M2-24 gave `visibility` a caveat by name and the other
+   * three stayed silent, so the same amber meant "somebody has told you why" on one column and
+   * nothing on three. `visibility` keeps the extra clause because it is the one whose legal values
+   * are a disclosure decision, and losing that on the way to a general rule would be a worse screen.
    */
-  const unreadableVisibility = fields
-    .filter((field) => field.after.unresolved && field.column === "visibility")
-    .map((field) => field.after.text);
+  for (const field of fields) {
+    const allowed = ENUM_COLUMNS.get(field.column);
 
-  if (unreadableVisibility.length > 0) {
+    if (!field.after.unresolved || !allowed) {
+      continue;
+    }
+
     caveats.push(
-      `visibility is ${unreadableVisibility.join(" and ")}, which is not one of the two values ` +
-        "this column can hold. It says who may read the record, it would be refused when the " +
-        "changeset is written, and that fails every other item with it. Check it against the " +
-        "source before approving.",
+      `${field.column} is ${field.after.text}, which is not one of the values this column can ` +
+        `hold (${allowed.join(", ")}).` +
+        (field.column === "visibility" ? " It says who may read the record." : "") +
+        " It would be refused when the changeset is written, and that fails every other item " +
+        "with it. Check it against the source before approving.",
     );
   }
 

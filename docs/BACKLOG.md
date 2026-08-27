@@ -4948,6 +4948,27 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       table — which is the "that is a list, not a rule" hazard `src/app/changeset/[id]/page.tsx:560`
       already refuses for exactly this screen. A column absent from the schema keeps its jsonb
       position at the end rather than vanishing.
+      **Done.** `COLUMN_ORDER` in `extract.ts` is `Object.keys(COLUMNS[target].shape)` per target and
+      `describeItem` walks it; a column in `proposed` that the declaration does not name keeps its
+      jsonb position, appended at the end, because a field silently dropped from the card is a value
+      approved without being read. **Measured on the shipped screen rather than argued.** The seeded
+      Changeset's Travel item drew its seven fields in the order mode, day, origin, visibility,
+      destination, arrive, depart before this, and in the order day, mode, origin, destination,
+      depart, arrive, visibility after — read out of the HTML of `npx next start` with a session
+      cookie minted the way AGENTS.md describes, since the ordering is a fact about the page and not
+      about the function. An arrival drawn above the departure on a van run is the shape of the
+      complaint. **`npm run probe:dates` grew a section that asserts `describeItem`**, not the
+      helper — every `proposed` in it is written in the order `jsonb_build_object` actually returns,
+      measured rather than sorted by hand, so reverting the ordering fails four cases and dropping
+      the undeclared-column tail fails a fifth.
+      **Accepted, not overlooked: declaration order moves `visibility` to the bottom of the card.**
+      Raised by PR #69's review — 4th of 7 to 7th of 7 on the seeded Travel item, 12th of 13 with
+      every column present — on the field `changeset-review.ts` argues is the one the approver's whole
+      job is to check. Taken as fine because M2-24's answer to being noticed was the badge and not the
+      position, and a card is seven or eight rows with none of them scrolled away. The fix if it turns
+      out to matter is to move `visibility` up in `COLUMNS`, which reorders the prompt as well as the
+      card — the same declaration feeds both, which is the point of item 2 — so it is a task with an
+      eval arm on it and not a triage edit.
       **3. There is no way to edit a Person.** AGENTS.md has called this "the PEOPLE screen nothing
       has built" since M1c, and M1a-04's contacts have been waiting on it since. Note the constraint
       before starting: `insert … returning` is refused on `person` by `person_select_colleague`, so
@@ -4967,6 +4988,29 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       `""` into `day.day_type` through `jsonb_populate_record` is refused with "invalid input value
       for enum day_type". The guard's column list has never covered enums, which is the "list, not
       a rule" hazard again — the fix is to ask the schema rather than to extend the list.
+      **Done, and it widened by one branch on purpose.** `ENUM_COLUMNS` in `extract.ts` is derived
+      from the same declarations item 2 orders by — a column whose zod schema unwraps to a `z.enum` —
+      so the empty-string guard, a new membership test and the caveat all ask it instead of naming
+      `visibility`. **The membership test is the widening.** With the legal values already in hand,
+      leaving a `day_type` of `concert` in plain ink beside a `visibility` of `everyone` in amber
+      would have kept exactly the asymmetry this item complains about, and both fail the whole
+      transaction. Measured, the second of those through `jsonb_populate_record`:
+      `ERROR: invalid input value for enum day_type: "concert"`. A legal value still renders as
+      itself; only `visibility` has its words replaced, because only its two values are a disclosure
+      decision, and the caveat keeps that clause while naming the legal values for all four.
+      **What a derived list still claimed, and what now checks it.** `ENUM_COLUMNS` tells an approver
+      what "this column can hold", which is a promise about Postgres made out of TypeScript.
+      `_EveryEnumColumnMatchesTheSchema` in `extract.ts` ties every zod enum to the generated column
+      type and fails `npm run typecheck` on either direction of drift — mutation-tested five ways,
+      because the first version of it passed every mutation and asserted nothing, which is the trap
+      `src/lib/supabase/types.ts` already writes down. The other claim is that a column name means
+      one enum across the eight target tables, which `renderValue` needs because it is handed a
+      column and not a target, and which nothing enforces; that is measured out of
+      `information_schema` in the docstring and snapshotted in `probe:dates`, so it fails the day it
+      stops being true.
+      **The caveat is asserted now too**, which is the half M2-24 shipped without: seven cases in
+      `probe:dates` compare whole sentences, and deleting the caveat loop fails five of them while
+      dropping the disclosure clause on `visibility` fails one.
       **6. The favicon should be the singer emoji.** Asked for directly. The tab icon today is
       `src/app/favicon.ico`, which is still create-next-app's — 25,931 bytes and nothing to do with
       this app — so this replaces a placeholder rather than a decision.
@@ -4990,6 +5034,32 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       **It collides with item 1.** The generated mark spends its one orange on the show spine, on
       the grounds AGENTS.md gives for orange. If orange goes, the icon is redrawn anyway — so do
       these together or do the favicon last.
+      **7. An empty string on an INTEGER column draws `cleared` for a value Postgres refuses too,
+      and that one is still open.** Found while doing item 5, which is why it is written here rather
+      than fixed there. Five columns: `event.day_offset`, `event.sort_order`,
+      `travel.arrive_day_offset`, `accommodation_booking.room_count` and `venue.capacity`. Measured,
+      for `room_count` given an empty string:
+      `ERROR: invalid input syntax for type integer: ""` — and confirmed on the screen, where a
+      `proposed` carrying one drew `room count  cleared` in ordinary ink beside a `day_type`
+      correctly flagged amber. The same column given the string `"6"` is accepted and coerced, so
+      this is about the empty string and not about strings on number columns.
+      **Not folded into item 5 because it is a second rule and a different sentence.** The enum fix
+      asks the declaration for a `z.enum`; this one has to ask for `z.number()` _and_ for
+      `DAY_OFFSET`, which is a union of two literals rather than an enum, and the caveat cannot say
+      "which is not one of the values this column can hold" — there is no list to print. Same
+      reachability as the enums: a validated model call cannot produce it, so the path in is
+      `proposed` being `jsonb` a migration or a later pipeline could write.
+      **A JSON `null` on a NOT NULL column is the third case, and it is the one that needs a fact
+      nothing here has.** Raised by PR #69's review. `renderValue` answers null on its first line for
+      a JSON null, so `describeItem`'s `?? "cleared"` draws `day type  cleared` in ordinary ink — and
+      `day.day_type`, `travel.mode`, `travel.visibility` and `accommodation_booking.visibility` are
+      all `not null`, so that write is refused and takes the queue with it. Measured:
+      `jsonb_populate_record` given `day_type` as null yields a null, and the insert then violates the
+      constraint. **`event.kind` is the one nullable enum**, where the identical value is a legitimate
+      clearing and drawing a caveat would be wrong — so this cannot be derived from `COLUMNS` at all.
+      Nullability lives in the generated types (`Tables<"day">["day_type"]` has no `| null` where
+      `Tables<"event">["kind"]` does), which is where a fix would have to read it, and that is a third
+      derived set on top of the two above.
 
 ---
 

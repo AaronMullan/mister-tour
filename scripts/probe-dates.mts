@@ -20,9 +20,21 @@
  * `changeset-review.ts`. `mono` is asserted too, as half of the expectation rather than half of the
  * dispatch: it selects the face, and nothing else reaches it.
  *
+ * **Three more sections were added by M2-28 and none of them is about a date.** They are here rather
+ * than in a second probe because they assert the same screen against the same declaration in
+ * `extract.ts`, and a `probe:columns` sitting beside `probe:dates` is a file nobody would remember to
+ * add a case to. The order section asserts `describeItem`, which is the only caller of the ordering
+ * and is a new import here; the caveat section asserts `describeItem`'s sentences, which is the half
+ * M2-24 shipped without and `CASES` below cannot see, because `renderValue` answers `unresolved`
+ * either way; the map section asserts the contents of `ENUM_COLUMNS`, a snapshot on purpose — see its
+ * docstring.
+ *
  * `npm run probe:dates`, gating the App job in CI. Needs no database, no network and no model call.
  */
-import { renderValue } from "@/lib/tour/changeset-review";
+import { CHANGESET_TARGETS, type ChangesetTarget } from "@/lib/supabase/types";
+import type { ReviewItem, TargetRows } from "@/lib/tour/changeset-review";
+import { describeItem, renderValue } from "@/lib/tour/changeset-review";
+import { ENUM_COLUMNS } from "@/lib/tour/extract";
 
 /**
  * `column` and `input` are what a `changeset_item.proposed` entry actually holds; `expected` is what
@@ -34,7 +46,14 @@ import { renderValue } from "@/lib/tour/changeset-review";
  */
 const CASES: {
   column: string;
-  input: string;
+  /**
+   * `string | number | boolean` because `renderValue` has a second branch for the last two and it
+   * dispatches on the same closed-column set the string branch does. Left as `string` until M2-28,
+   * which is why the boolean-on-`visibility` defect PR #67's review found had no case beside it. It
+   * has one now, and a `day_type` alongside it: the branch is one line reading `ENUM_COLUMNS`, so the
+   * second case is not extra coverage — it is what says the line is not about `visibility`.
+   */
+  input: string | number | boolean;
   expected: string;
   /** The tabular-digits face. Asserted because nothing else does, and it is half of `Rendered`. */
   mono: boolean;
@@ -523,6 +542,335 @@ const CASES: {
     unresolved: true,
     why: "an empty string is not a clearing on an enum — Postgres refuses it as it refuses one on a date",
   },
+  /*
+   * M2-28: the other three closed columns, which had no branch at all and read as free text. Every
+   * refusal quoted below was measured through `jsonb_populate_record` on the local stack, the same
+   * way the date and time cases above were — an enum value is not a shape this file can reason its
+   * way to.
+   *
+   * **The two halves are asserted separately on purpose.** A legal value must render as ITSELF and
+   * unflagged — unlike `visibility`, whose words are replaced — so a future edit that spells these
+   * out, or that flags a good value, fails here rather than on somebody's screen.
+   */
+  {
+    column: "day_type",
+    mono: false,
+    input: "show",
+    expected: "show",
+    why: "a legal day type is the word a tour manager already uses, and is not translated",
+  },
+  {
+    column: "day_type",
+    mono: false,
+    input: "rehearsal",
+    expected: "rehearsal",
+    why: "the last value in the enum, so the membership test is not passing on a prefix",
+  },
+  {
+    column: "day_type",
+    mono: false,
+    input: "concert",
+    expected: "concert",
+    unresolved: true,
+    why: 'Postgres: invalid input value for enum day_type: "concert" — it fails the whole apply',
+  },
+  {
+    column: "day_type",
+    mono: false,
+    input: "Show",
+    expected: "Show",
+    unresolved: true,
+    why: 'an enum is case-sensitive: Postgres refuses "Show" as it refuses "concert" (measured)',
+  },
+  {
+    column: "day_type",
+    mono: false,
+    input: "",
+    expected: "(empty)",
+    unresolved: true,
+    why: "the defect M2-28 item 5 is: this drew `cleared` in ordinary ink for a refused write",
+  },
+  {
+    column: "day_type",
+    mono: false,
+    input: "constructor",
+    expected: "constructor",
+    unresolved: true,
+    why: "the inherited-key trap that bit VISIBILITY_LABELS — a Map has no such property, asserted not assumed",
+  },
+  {
+    column: "day_type",
+    mono: true,
+    input: true,
+    expected: "true",
+    unresolved: true,
+    why: 'a boolean reaches the second branch, which dispatches on the same set (measured: Postgres refuses "true")',
+  },
+  {
+    column: "visibility",
+    mono: true,
+    input: true,
+    expected: "true",
+    unresolved: true,
+    why: "the defect PR #67's review found, with a case beside it at last — same branch, same set",
+  },
+  {
+    column: "kind",
+    mono: false,
+    input: "van_call",
+    expected: "van_call",
+    why: "event.kind — the value the Day Sheet draws in orange, legal and unflagged",
+  },
+  {
+    column: "kind",
+    mono: false,
+    input: "doors",
+    expected: "doors",
+    unresolved: true,
+    why: "doors is an ordinary Event and not a kind — Postgres: invalid input value for enum event_kind",
+  },
+  {
+    column: "kind",
+    mono: false,
+    input: "",
+    expected: "(empty)",
+    unresolved: true,
+    why: "kind is nullable, and an empty string is still not a null",
+  },
+  {
+    column: "mode",
+    mono: false,
+    input: "drive",
+    expected: "drive",
+    why: "travel.mode, legal",
+  },
+  {
+    column: "mode",
+    mono: false,
+    input: "hovercraft",
+    expected: "hovercraft",
+    unresolved: true,
+    why: 'Postgres: invalid input value for enum travel_mode: "hovercraft"',
+  },
+  {
+    column: "mode",
+    mono: false,
+    input: "",
+    expected: "(empty)",
+    unresolved: true,
+    why: "and the empty string on the third of the three",
+  },
+  {
+    column: "notes",
+    mono: false,
+    input: "drive",
+    expected: "drive",
+    why: "the branch is keyed on the column: the same word on free text is still that word",
+  },
+  {
+    column: "notes",
+    mono: false,
+    input: "",
+    expected: "(nothing)",
+    why: "and an empty string on free text is still a clearing — describeItem draws `cleared`",
+  },
+];
+
+/* Field order --------------------------------------------------------------------------------- */
+
+/**
+ * What order `describeItem` draws one item's fields in (M2-28).
+ *
+ * **`proposed` is `jsonb`, so the order it comes back in is Postgres's and not the model's**: keys
+ * sorted by length first, then bytewise. Every `proposed` below is written in exactly the order
+ * `jsonb` hands it over — measured with `jsonb_build_object` on the local stack rather than sorted by
+ * hand — so a case fails if the ordering is removed rather than merely if it is changed.
+ *
+ * **Asserted through `describeItem` and not through the ordering helper**, which is this file's whole
+ * lesson: PR #47's review deleted a branch from `renderValue` and the copy-of-the-code version of
+ * this probe reported 13 of 13. `describeItem` is the only caller, so it is what gets called.
+ */
+const NO_ROWS: TargetRows = Object.fromEntries(
+  CHANGESET_TARGETS.map((target) => [target, new Map()]),
+) as TargetRows;
+
+function proposedItem(target: ChangesetTarget, proposed: Record<string, unknown>): ReviewItem {
+  return {
+    id: "e0000000-0000-4000-8000-000000000001",
+    sort_order: 0,
+    operation: "create",
+    target,
+    target_id: null,
+    proposed,
+    status: "proposed",
+    applied_at: null,
+  };
+}
+
+const ORDER_CASES: {
+  target: ChangesetTarget;
+  proposed: Record<string, unknown>;
+  expected: string[];
+  why: string;
+}[] = [
+  {
+    target: "event",
+    proposed: { title: "Set", day_id: "day/3", ends_at_local: "22:00", starts_at_local: "20:45" },
+    expected: ["day_id", "title", "starts_at_local", "ends_at_local"],
+    why: "the case in M2-28: the end time drew above the start time on every Event the app can propose",
+  },
+  {
+    target: "day",
+    proposed: {
+      leg: "West",
+      city: "Sonoma",
+      date: "2026-09-04",
+      notes: "n",
+      country: "US",
+      day_type: "show",
+      timezone: "America/Los_Angeles",
+      venue_id: "v",
+    },
+    expected: ["date", "day_type", "city", "country", "timezone", "leg", "notes", "venue_id"],
+    why: "a whole Day: length order in, declaration order out — the date first, which is what names it",
+  },
+  {
+    target: "accommodation_booking",
+    proposed: {
+      notes: "n",
+      day_id: "day/3",
+      room_count: 2,
+      visibility: "staff",
+      check_in_local: "2026-09-02T15:00",
+      check_out_local: "2026-09-03T11:00",
+      accommodation_id: "item/0",
+      confirmation_code: "SNM-4471",
+    },
+    expected: [
+      "day_id",
+      "accommodation_id",
+      "check_in_local",
+      "check_out_local",
+      "room_count",
+      "confirmation_code",
+      "visibility",
+      "notes",
+    ],
+    why: "notes drew first because it is the shortest name, and the check-in and check-out are a pair",
+  },
+  {
+    target: "day",
+    proposed: { date: "2026-09-04", encore: "y", haircut: "x", venue_id: "v" },
+    expected: ["date", "venue_id", "encore", "haircut"],
+    why: "a column that is not in the declaration KEEPS ITS jsonb POSITION AT THE END rather than vanishing",
+  },
+  {
+    target: "person",
+    proposed: { phone: "+1 555 0100" },
+    expected: ["phone"],
+    why: "one field is still one field",
+  },
+];
+
+/* The sentence beside the amber ----------------------------------------------------------------- */
+
+/**
+ * The caveat a closed column earns, asserted because the last time one was not, it was missing.
+ *
+ * **M2-24 added `unresolved` to `visibility` and did not add the sentence**, four lines under a
+ * comment stating the rule that an amber value with nothing saying why is a colour rather than a
+ * warning; PR #67's review found it. M2-28 generalised that sentence off `ENUM_COLUMNS`, so the same
+ * omission is now possible on three more columns and nothing in `CASES` above would see it —
+ * `renderValue` answers `unresolved` either way.
+ *
+ * Whole sentences rather than a substring: the value list inside the parentheses is the thing a
+ * reader acts on, and `visibility`'s extra clause is the thing a general rule would quietly drop.
+ */
+const CAVEAT_CASES: {
+  target: ChangesetTarget;
+  proposed: Record<string, unknown>;
+  /** The one caveat expected, or null for "this item earns none". */
+  expected: string | null;
+  why: string;
+}[] = [
+  {
+    target: "day",
+    proposed: { day_type: "concert" },
+    expected:
+      "day_type is concert, which is not one of the values this column can hold (show, travel, " +
+      "off, press, rehearsal). It would be refused when the changeset is written, and that fails " +
+      "every other item with it. Check it against the source before approving.",
+    why: "the column M2-28 item 5 names first, with the values the approver has to choose between",
+  },
+  {
+    target: "day",
+    proposed: { day_type: "" },
+    expected:
+      "day_type is (empty), which is not one of the values this column can hold (show, travel, " +
+      "off, press, rehearsal). It would be refused when the changeset is written, and that fails " +
+      "every other item with it. Check it against the source before approving.",
+    why: "the empty string reaches the same sentence rather than drawing `cleared` in ordinary ink",
+  },
+  {
+    target: "travel",
+    proposed: { mode: "hovercraft" },
+    expected:
+      "mode is hovercraft, which is not one of the values this column can hold (flight, drive, " +
+      "bus, train, ferry, other). It would be refused when the changeset is written, and that " +
+      "fails every other item with it. Check it against the source before approving.",
+    why: "and the second of the three that had no sentence at all",
+  },
+  {
+    target: "event",
+    proposed: { kind: "doors" },
+    expected:
+      "kind is doors, which is not one of the values this column can hold (set, van_call). It " +
+      "would be refused when the changeset is written, and that fails every other item with it. " +
+      "Check it against the source before approving.",
+    why: "the third",
+  },
+  {
+    target: "travel",
+    proposed: { visibility: "everyone" },
+    expected:
+      "visibility is everyone, which is not one of the values this column can hold (tour, " +
+      "staff). It says who may read the record. It would be refused when the changeset is " +
+      "written, and that fails every other item with it. Check it against the source before " +
+      "approving.",
+    why: "visibility keeps the clause about disclosure that a general rule would have dropped",
+  },
+  {
+    target: "day",
+    proposed: { day_type: "show" },
+    expected: null,
+    why: "a legal value earns no sentence — a caveat on every enum would be decoration",
+  },
+  {
+    target: "travel",
+    proposed: { visibility: "staff" },
+    expected: null,
+    why: "and the value that carries the badge is not a warning either",
+  },
+];
+
+/* What the closed-column map holds --------------------------------------------------------------- */
+
+/**
+ * A snapshot of `ENUM_COLUMNS`, and it is a snapshot on purpose.
+ *
+ * `renderValue` is handed a column and not a target, so the map is keyed by column name — safe only
+ * while a column name means one enum across the eight target tables. That is measured in
+ * `extract.ts`'s docstring and nothing keeps it true. This fails the day the derivation changes,
+ * which is a prompt to re-run that `information_schema` query, not an expectation to update.
+ *
+ * The VALUE ORDER is asserted too: it is the order `z.toJSONSchema` puts in the tool schema, so it is
+ * what the model is shown, and it is the order the caveat on the review screen lists.
+ */
+const EXPECTED_ENUM_COLUMNS: [string, string[]][] = [
+  ["day_type", ["show", "travel", "off", "press", "rehearsal"]],
+  ["kind", ["set", "van_call"]],
+  ["mode", ["flight", "drive", "bus", "train", "ferry", "other"]],
+  ["visibility", ["tour", "staff"]],
 ];
 
 let failed = 0;
@@ -557,7 +905,75 @@ for (const { column, input, expected, mono, unresolved, visibility, why } of CAS
   );
 }
 
-console.log(`\n${CASES.length - failed} passed, ${failed} failed`);
+console.log("");
+
+for (const { target, proposed, expected, why } of ORDER_CASES) {
+  const actual = describeItem(proposedItem(target, proposed), NO_ROWS, new Map()).fields.map(
+    (field) => field.column,
+  );
+  const ok = actual.join(",") === expected.join(",");
+
+  if (!ok) {
+    failed += 1;
+  }
+
+  console.log(
+    `${ok ? "ok  " : "FAIL"} ${target.padEnd(23)} ${actual.join(" ")}` +
+      (ok ? `   ${why}` : `   expected ${expected.join(" ")} — ${why}`),
+  );
+}
+
+console.log("");
+
+for (const { target, proposed, expected, why } of CAVEAT_CASES) {
+  const { caveats } = describeItem(proposedItem(target, proposed), NO_ROWS, new Map());
+  const actual = caveats.length === 0 ? null : caveats.join(" / ");
+  const ok = actual === expected;
+
+  if (!ok) {
+    failed += 1;
+  }
+
+  console.log(
+    `${ok ? "ok  " : "FAIL"} ${target.padEnd(23)} ${JSON.stringify(actual)}` +
+      (ok ? `   ${why}` : `   expected ${JSON.stringify(expected)} — ${why}`),
+  );
+}
+
+console.log("");
+
+const actualEnumColumns = [...ENUM_COLUMNS.entries()].map(
+  ([column, values]) => `${column}: ${values.join(" ")}`,
+);
+const expectedEnumColumns = EXPECTED_ENUM_COLUMNS.map(
+  ([column, values]) => `${column}: ${values.join(" ")}`,
+);
+
+for (const [index, expected] of expectedEnumColumns.entries()) {
+  const actual = actualEnumColumns[index] ?? "(nothing)";
+  const ok = actual === expected;
+
+  if (!ok) {
+    failed += 1;
+  }
+
+  console.log(
+    `${ok ? "ok  " : "FAIL"} ENUM_COLUMNS            ${actual}` +
+      (ok ? "" : `   expected ${expected}`),
+  );
+}
+
+if (actualEnumColumns.length !== expectedEnumColumns.length) {
+  failed += 1;
+  console.log(
+    `FAIL ENUM_COLUMNS            ${actualEnumColumns.length} closed columns, expected ` +
+      `${expectedEnumColumns.length} — re-run the information_schema query in extract.ts`,
+  );
+}
+
+const total = CASES.length + ORDER_CASES.length + CAVEAT_CASES.length + expectedEnumColumns.length;
+
+console.log(`\n${total - failed} passed, ${failed} failed`);
 
 if (failed > 0) {
   process.exitCode = 1;
