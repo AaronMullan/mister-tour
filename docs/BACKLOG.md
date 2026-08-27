@@ -4967,6 +4967,29 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       `""` into `day.day_type` through `jsonb_populate_record` is refused with "invalid input value
       for enum day_type". The guard's column list has never covered enums, which is the "list, not
       a rule" hazard again — the fix is to ask the schema rather than to extend the list.
+      **6. The favicon should be the singer emoji.** Asked for directly. The tab icon today is
+      `src/app/favicon.ico`, which is still create-next-app's — 25,931 bytes and nothing to do with
+      this app — so this replaces a placeholder rather than a decision.
+      **The icons are generated, not drawn, and that is the constraint.** `scripts/icons.mts`
+      (`npm run icons`) plots rectangles in tokens from `globals.css` and writes the four home-screen
+      PNGs; its docstring rejects a fetched icon as "a value nobody in this repo can account for",
+      and says there is no font rasteriser here, which is why the mark has no lettering. **An emoji
+      is a glyph, so it needs exactly the rasteriser that file does not have.** The honest options
+      are an SVG favicon carrying the character as text — which renders in the _viewer's_ emoji
+      font, so it is a different picture on macOS, Android and Windows — or a checked-in PNG lifted
+      from one emoji font, which is the thing that docstring refuses. Pick one deliberately.
+      **Every "singer" emoji is a ZWJ sequence**, checked rather than recalled: 🧑‍🎤 is
+      `U+1F9D1 U+200D U+1F3A4`, and the gendered pair 👨‍🎤 👩‍🎤 are the same shape. A platform that
+      lacks the sequence draws it as **two glyphs side by side** — a person and a microphone — which
+      at 16px is a smear. 🎤 alone is a single code point (`U+1F3A4`) and has no such failure mode,
+      so it is the fallback worth costing before choosing.
+      **Decide the scope.** "Favicon" is the browser tab; the home-screen icons (192, 512, maskable
+      512, apple) are separate files and a separate mark. Leaving them as the spine mark means the
+      tab and the installed app look unrelated — defensible, but it should be chosen rather than
+      fallen into.
+      **It collides with item 1.** The generated mark spends its one orange on the show spine, on
+      the grounds AGENTS.md gives for orange. If orange goes, the icon is redrawn anyway — so do
+      these together or do the favicon last.
 
 ---
 
