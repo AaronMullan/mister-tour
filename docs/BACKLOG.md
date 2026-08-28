@@ -6306,6 +6306,49 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       job is showing an approver what they are approving. Same family as M2-42, and it wants a case
       in `scripts/eval-cases.ts`: a booking whose source states no dates should propose none rather
       than guess, which is ADR 0003 applied to a column instead of to a record.
+- [ ] **M2-47** The Day Sheet's TRAVEL block ordered every named group by its earliest leg, so on
+      31 Aug the tour manager's 05:07 and 07:31 drew above the Act's 08:49 — the screen opening with
+      the one person it is not opened for. A group carrying the Act now goes first. Built and
+      passing locally; review and PR are what is left.
+      **It is a deliberate break with M2-41's "a Day Sheet is a timeline before it is a directory".**
+      Chronology still orders the legs inside a group and still orders the groups within each of the
+      two bands, so the only order this changes is between an Act group and a non-Act one. **The
+      Act's groups can therefore be non-contiguous with the rest of the morning**: the shared van at
+      10:00 carries the Act, so it floats too and lands above the manager's 05:07. That is the
+      intended reading — everything the Act is on, first — and it is the cost of the trade rather
+      than a bug in it. Both are pinned in `npm run probe:travel` rather than asserted in prose,
+      which is the correction PR #77's fourth review earned.
+      **The probe case guarding the equality match was vacuous when this shipped, and PR #80's review
+      caught it.** The `artist manager` fixture put the lookalike Role on the person whose leg was
+      already first, so floating that group was a no-op and the case held under equality and under
+      containment alike — a case passing against the exact implementation it exists to rule out,
+      under a comment claiming it failed, and repeated as fact in the PR body and in this entry. The
+      manager now holds the later leg, and it is measured both ways: a `.includes("artist")` build
+      reports `["later","early"]` and fails; the shipped build passes. **The lesson is the cheap one
+      and worth keeping: a negative case has to be shown to fail against the thing it forbids**, or
+      it is decoration.
+      **"Everything the Act is on, first" is true of groups this function can name, and not of every
+      leg.** A leg the Act is on whose riders do not all resolve is filed under `unnamed` (M2-43) and
+      lands in the housekeeping bucket at the bottom, below a group the Act is not on. The bucket rule
+      predates this task; what this task added was a sentence overclaiming against it, in two places.
+      Now asserted rather than described.
+      **The Act is read off `tour_person.role`, which is free text, and that is the weak joint.**
+      CONTEXT.md's word is Act and puts "Artist" on the _Avoid_ line, but `role` is what the seed and
+      the real Tour both carry and the string in both is `artist`. Matched against a small closed set
+      by equality after a trim and a lowercase — **not containment**, because `artist manager` and
+      `artist liaison` are ordinary crew roles that would otherwise float to the top of every travel
+      Day, and there is a probe case that fails on exactly that. Reading the Act's name off `act`
+      instead does not work: a band is one Act and four Persons and none of their names is the Act's.
+      **The limit is real**: a band whose members are on the Tour as `guitar` and `drums` matches
+      nothing and gets no float. Role is free text, so no list is complete — if this starts mattering
+      the fix is a column that says who the Act's people are, not a longer list. **Four of the five
+      entries in that set — `act`, `performer`, `band`, `band member` — are exercised by nothing**:
+      not the seed, not the real Tour, not a probe case. PR #80's review was right that this
+      undercuts the "small, careful closed set" framing, and they are left in as the spellings a
+      tour manager is most likely to type rather than removed, which is a guess and is recorded as
+      one.
+      **`probe:travel` goes 45 to 52.** Seven checks, not the four an earlier draft of this entry and
+      the PR body both claimed.
 
 ---
 

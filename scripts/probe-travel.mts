@@ -57,6 +57,23 @@ let nextId = 0;
  */
 const personIds = new Map<string, string>();
 
+/*
+ * A stable id for a name, whether or not that name has ever been a rider.
+ *
+ * `rider()` used to be the only thing that filled this map, so a roster member who never boarded a
+ * leg got `undefined` for `person_id` — measured by PR #80's review against the checked-in
+ * `withAct` fixture, whose roster read `["p-rae-okafor", "p-marisol-vance", null]`. Harmless for
+ * what those cases assert, and not harmless in general: two such names collapse to one entry in the
+ * `Set` that `Everyone` is measured against, in the fixture whose job is pinning exactly that.
+ */
+function personId(full_name: string): string {
+  if (!personIds.has(full_name)) {
+    personIds.set(full_name, `p-${full_name.toLowerCase().replace(/\W+/g, "-")}`);
+  }
+
+  return personIds.get(full_name)!;
+}
+
 /** A rider on a leg. `seat` is the free-text column — a seat number, `driver`, or nothing. */
 function rider(full_name: string, seat: string | null = null) {
   nextId += 1;
@@ -106,7 +123,7 @@ function leg(
  * `roster` is who is on the Tour, which is what `Everyone` is measured against. Empty by default,
  * because a Day Sheet whose `tour` embed did not come back must never claim to know the party.
  */
-function dayWith(travel: SheetTravel[], roster: string[] = []): SheetDay {
+function dayWith(travel: SheetTravel[], roster: string[] = [], acts: string[] = []): SheetDay {
   return {
     id: "d1",
     date: "2026-08-31",
@@ -123,10 +140,10 @@ function dayWith(travel: SheetTravel[], roster: string[] = []): SheetDay {
             name: "Coast Road Solo 2026",
             tour_person: roster.map((full_name) => ({
               id: `tp-${full_name}`,
-              person_id: personIds.get(full_name)!,
-              role: null,
+              person_id: personId(full_name),
+              role: acts.includes(full_name) ? "artist" : null,
               access: "member",
-              person: { id: personIds.get(full_name)!, full_name, phone: null },
+              person: { id: personId(full_name), full_name, phone: null },
             })),
           }
         : null,
@@ -463,6 +480,132 @@ const timed = travelGroups(
 check("times is its own field", timed[0]?.legs[0]?.times, "11:40 – 14:05");
 check("meta no longer carries the time", timed[0]?.legs[0]?.meta, "Flight · Alaska AS 1129");
 check("headline is still the route", timed[0]?.legs[0]?.headline, "PDX → LAX");
+
+/* The Act goes to the top (M2-47) ---------------------------------------------------------------- */
+
+/**
+ * **A group carrying the Act is drawn above one that does not, whatever the clock says.** M2-41
+ * ordered every named group by its earliest leg, which on the real tour's 31 Aug put the tour
+ * manager's 05:07 and 07:31 above the Act's 08:49 — the screen opening with the one person it is not
+ * opened for.
+ *
+ * The shape below is that Day: two flights for the manager, one for the Act, and the van they share.
+ * Both Act-carrying groups float, so the shared van lands above the earlier flights too — stated on
+ * `travelGroups` as the cost of the trade and pinned here so it is a fact rather than a reading.
+ */
+const tm = "Rae Okafor";
+const act = "Marisol Vance";
+const soundEngineer = "Jo Berger";
+
+const withAct = travelGroups(
+  dayWith(
+    [
+      leg("tm-early", "05:07", [rider(tm)]),
+      leg("tm-second", "07:31", [rider(tm)]),
+      leg("act-flight", "08:49", [rider(act)]),
+      leg("shared-van", "10:00", [rider(tm), rider(act)]),
+    ],
+    [tm, act, soundEngineer],
+    [act],
+  ),
+);
+
+check("the Act's group is first", headings(withAct)[0], act);
+check("…and its shared leg outranks an earlier one it is not on", legIds(withAct), [
+  "act-flight",
+  "shared-van",
+  "tm-early",
+  "tm-second",
+]);
+
+/**
+ * **Chronology still orders the groups inside each band**, which is the half the float must not
+ * take with it: two Act groups sort by their earliest leg exactly as before.
+ */
+const twoActLegs = travelGroups(
+  dayWith(
+    [
+      leg("act-late", "18:00", [rider(act)]),
+      leg("crew", "06:00", [rider(soundEngineer)]),
+      leg("act-early", "07:00", [rider(act), rider(soundEngineer)]),
+    ],
+    [tm, act, soundEngineer],
+    [act],
+  ),
+);
+
+check("Act groups keep departure order among themselves", legIds(twoActLegs), [
+  "act-early",
+  "act-late",
+  "crew",
+]);
+
+/**
+ * **No Act on the roster changes nothing**, which is the regression guard: every Day on this tour
+ * that carries no `artist` Role must draw exactly as M2-41 left it.
+ */
+const noAct = travelGroups(
+  dayWith(
+    [leg("early", "05:07", [rider(tm)]), leg("later", "08:49", [rider(soundEngineer)])],
+    [tm, soundEngineer],
+  ),
+);
+
+check("with no Act the order is untouched", legIds(noAct), ["early", "later"]);
+
+/**
+ * **`artist manager` is not the Act**, which is why the match is equality and not containment. This
+ * is the case a `.includes("artist")` fails, and it fails it silently by floating the one person on
+ * the Day least likely to be on the Act's flights.
+ *
+ * **The manager holds the LATER leg, and that is the whole of what makes this case mean anything.**
+ * The first version of it put the `artist manager` Role on the person whose leg was already first,
+ * so floating that group was a no-op and the assertion held under equality and under containment
+ * alike — a case that passed against the exact implementation it exists to rule out, under a comment
+ * claiming it failed. Measured by PR #80's review, and re-measured here: with the leg order below, a
+ * `.includes("artist")` build reports `["later","early"]` and fails, and the shipped equality build
+ * reports `["early","later"]` and passes.
+ */
+const managerNotAct: SheetDay = dayWith(
+  [leg("early", "05:07", [rider(soundEngineer)]), leg("later", "08:49", [rider(tm)])],
+  [soundEngineer, tm],
+);
+managerNotAct.tour!.tour_person[1]!.role = "artist manager";
+
+/**
+ * **"Everything the Act is on, first" is true of groups this function can NAME, and not of every
+ * leg.** A leg the Act is on whose riders do not all resolve is filed under `unnamed` — the app will
+ * not attribute a leg it cannot fully read (M2-43) — so it lands in the housekeeping bucket at the
+ * bottom, below a group the Act is not on at all.
+ *
+ * Pinned rather than described because the PR body and the comment on `travelGroups` both stated the
+ * absolute twice, and PR #80's review measured the exception. The bucket rule predates M2-47 and is
+ * not changed by it; what M2-47 added was a sentence that overclaimed against it.
+ */
+const actWithGhost = travelGroups(
+  dayWith(
+    [
+      leg("act-unreadable", "01:00", [rider(act), ghost("2B")]),
+      leg("crew-only", "09:00", [rider(soundEngineer)]),
+    ],
+    [act, soundEngineer],
+    [act],
+  ),
+);
+
+check("an Act leg with an unresolved rider does not float", legIds(actWithGhost), [
+  "crew-only",
+  "act-unreadable",
+]);
+check("…because it is not a named group at all", headings(actWithGhost), [
+  soundEngineer,
+  "Nobody named",
+]);
+
+check("an `artist manager` does not float", legIds(travelGroups(managerNotAct)), [
+  "early",
+  "later",
+]);
 
 console.log(`\n${ran - failed} passed, ${failed} failed`);
 

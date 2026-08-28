@@ -723,8 +723,13 @@ function travelLines(day: SheetDay): TravelLines[] {
  * `travelLines` filed under who is on each leg (M2-41). The type carries the argument; this is the
  * mechanics.
  *
- * **A group takes the position of its earliest leg**, because `travelLines` already returns
- * departure order and a Day Sheet is a timeline before it is a directory.
+ * **A group takes the position of its earliest leg, within its band**, because `travelLines` already
+ * returns departure order and a Day Sheet is a timeline before it is a directory. **There are two
+ * bands since M2-47** — the groups carrying the Act, then everyone else — so chronology is what
+ * orders groups against their own kind and not what orders the block as a whole. This paragraph
+ * asserted the rule unconditionally until PR #80's review: the doc a caller reads sat above a
+ * function that had stopped obeying it, and the PR's own probe case (`act-flight`, `shared-van`,
+ * `tm-early`, `tm-second`) is a direct counterexample to the sentence.
  *
  * **That orders the GROUPS and not the legs, and the difference is visible**: grouping by who means
  * a person's whole day is contiguous, so their late leg is drawn above somebody else's early one.
@@ -736,10 +741,13 @@ function travelLines(day: SheetDay): TravelLines[] {
  * and the provenance was not, so it is asserted now and cited from nowhere. It is the trade the whole
  * task makes: a reader looking for their own name finds one block rather than three scattered rows.
  *
- * The exception is the housekeeping buckets, which go last however early their legs are: "nobody has
- * said yet" is not a person's morning, and putting it between two of them would interrupt the thing
- * this task
- * exists to make readable.
+ * The other exception is the housekeeping buckets, which go last however early their legs are:
+ * "nobody has said yet" is not a person's morning, and putting it between two of them would
+ * interrupt the thing this task exists to make readable. **They go last after the Act float too**,
+ * which is the interaction worth knowing: a leg the Act is on whose riders do not all resolve is
+ * filed under `unnamed`, so it lands in the bucket at the bottom rather than at the top with the
+ * Act. "Everything the Act is on, first" is therefore true of groups this function could name and
+ * not of every leg — measured by PR #80'"'"'s review, and asserted in `probe:travel`.
  *
  * **Names inside a heading sort by name**, which is `peopleOn`'s rule and is here for the
  * same reason: PostgREST returns an embed in heap order, that order moves when a row is written,
@@ -823,21 +831,80 @@ export function travelGroups(day: SheetDay): TravelGroup[] {
   const roster = new Set((day.tour?.tour_person ?? []).map((member) => member.person_id));
 
   /*
+   * WHO THE ACT IS, read off `tour_person.role` (M2-47).
+   *
+   * The glossary word is **Act** and CONTEXT.md puts "Artist" on the _Avoid_ line, but `role` is
+   * free text and what the seed and the real Tour both hold is the string `artist`. So this matches
+   * a small closed set exactly, after a trim and a lowercase, rather than reading the Act's name off
+   * `act` — a band is one Act and four Persons, and none of their names is the Act's.
+   *
+   * **Exact equality and not containment**, which is the whole care here: `artist manager` and
+   * `artist liaison` are ordinary crew roles that a `.includes("artist")` would float to the top of
+   * every travel Day, and they are the people least likely to be on the Act's flights.
+   *
+   * **The limit is real and is not worth hiding**: a band whose members are on the Tour as `guitar`
+   * and `drums` matches nothing here and gets no float. Role is free text, so no list is complete —
+   * this is a heuristic over a field that carries no such promise, and the fix if it starts mattering
+   * is a column that says so rather than a longer list. Recorded against M2-47.
+   */
+  const actPeople = new Set(
+    (day.tour?.tour_person ?? [])
+      .filter((member) => isActRole(member.role))
+      .map((member) => member.person_id),
+  );
+
+  /*
    * Named groups keep the legs' own departure order; the two buckets follow, in a fixed order. Left
    * to `Map` insertion the two could interleave, which put three legs on screen as 05:00, 07:00,
    * 06:00 — measured by PR #77's second review. Housekeeping goes last and goes in one place.
+   *
+   * **A group carrying the Act goes above one that does not, and that is a deliberate break with
+   * "a Day Sheet is a timeline before it is a directory" (M2-47).** M2-41 ordered every named group
+   * by its earliest leg; on the real tour's 31 Aug that draws the tour manager's 05:07 and 07:31
+   * above the Act's 08:49, so the first thing on the screen is not the thing the screen is opened
+   * for. Chronology still orders the legs inside a group and still orders the groups within each of
+   * the two bands, so the only order this changes is between an Act group and a non-Act one.
+   *
+   * **The Act's own groups can therefore be non-contiguous with the rest of the morning**: on that
+   * same Day the shared van at 10:00 carries the Act, so it floats too and lands above the tour
+   * manager's 05:07 flights. That is the intended reading — everything the Act is on, first — and it
+   * is the cost of the trade rather than a bug in it.
    */
   const ordered = [...groups.values()];
   const byName = ordered.filter((group) => group.names.length > 0);
+  /*
+   * One predicate, partitioned structurally. Written as two independent `filter`s until PR #80's
+   * review: they had to stay exact complements by hand, and editing one alone would silently drop a
+   * group or draw it twice.
+   */
+  const carriesAct: typeof byName = [];
+  const everyoneElse: typeof byName = [];
+
+  for (const group of byName) {
+    (group.ids.some((id) => actPeople.has(id)) ? carriesAct : everyoneElse).push(group);
+  }
   const noRiders = ordered.filter((group) => group.key === "");
   const unnamed = ordered.filter((group) => group.key === "unnamed");
-  const all = [...byName, ...noRiders, ...unnamed];
+  const all = [...carriesAct, ...everyoneElse, ...noRiders, ...unnamed];
 
   return all.map((group) => ({
     key: group.key,
     heading: headingFor(group, roster, all.length > 1),
     legs: group.legs,
   }));
+}
+
+/**
+ * The Roles that mean "this Person is the Act", matched exactly after a trim and a lowercase.
+ *
+ * Free text by schema and by decision — `supabase/seed.sql` says Role "stays free text and carries
+ * no access" — so this is a reading of a convention rather than of a constraint. See `travelGroups`
+ * for why it is equality and what it misses.
+ */
+const ACT_ROLES = new Set(["artist", "act", "performer", "band", "band member"]);
+
+function isActRole(role: string | null): boolean {
+  return role !== null && ACT_ROLES.has(role.trim().toLowerCase());
 }
 
 /**
