@@ -5315,6 +5315,76 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       **It collides with item 1.** The generated mark spends its one orange on the show spine, on
       the grounds AGENTS.md gives for orange. If orange goes, the icon is redrawn anyway — so do
       these together or do the favicon last.
+      **Done, alongside M2-37, once item 1 was parked** — parking it is what unblocked this, exactly
+      as that item says. `src/app/icon.svg` carries 🧑‍🎤 as text and `src/app/favicon.ico` is deleted.
+      **Both open picks were made deliberately and both cost something.** The SVG over a checked-in
+      PNG, so the repo holds no art `icons.mts` would disown, paid for in a picture that is Apple's
+      on macOS and Google's on Android. And the ZWJ sequence over the single-code-point 🎤 despite
+      the smear this entry describes, because the joined form is what was asked for. **Scope is the
+      tab only**: the four home-screen icons stay the generated spine mark, so the tab and the
+      installed app look unrelated — chosen rather than fallen into, which is what this entry asked
+      for.
+      **The cross-file surprise, and it is the reason this was not a one-line change.** The local
+      docs show the `icon` convention served at `/icon?<generated>`, extensionless — and
+      `src/proxy.ts`'s matcher excludes root files _by extension_, so an extensionless icon route
+      would have been matched, redirected to `/auth/sign-in` for a signed-out reader, and cost a
+      Supabase round trip per request, which is the `sw.js` failure M1d-01 already paid for.
+      Measured against a production build rather than trusted either way: this Next serves it at
+      `/icon.svg` and emits
+      `<link rel="icon" href="/icon.svg?icon.<hash>.svg" sizes="any" type="image/svg+xml">`, and a
+      signed-out `curl` gets `200 image/svg+xml` with no redirect. So no matcher change was needed —
+      but the doc's spelling is what would have been assumed, and it would have been wrong.
+      `public/sw.js` needed nothing: its `PRECACHE_PATHS` names the
+      three home-screen icons and has never carried the favicon.
+      **The same wrong spelling was already written down one file away, and the review found it.**
+      `scripts/icons.mts` said Next serves `src/app/apple-icon.png` at `/apple-icon`. Measured:
+      `/apple-icon` answers `307` to `/auth/sign-in` and `/apple-icon.png` answers `200 image/png`.
+      Nothing was ever broken by it — the emitted `<link>` has always carried the extension — but it
+      is the sentence that would send the next reader hunting a bug in the matcher, and it is the
+      one thing AGENTS.md's post-widening grep was going to catch and this task did not run wide
+      enough to find. Corrected there, with the measurement.
+      **`/favicon.ico` is a 404 now, and a 404 here is not free.** It was a static file and is now an
+      unmatched route with no root `not-found.tsx`, so it renders the root layout — 10,052 bytes of
+      HTML, and `src/app/layout.tsx` is `async` and awaits `viewerId()`, which builds a Supabase
+      client and calls `getClaims()`. Signed out with no cookie that short-circuits; for a signed-in
+      reader whose client probes the path unprompted — Safari, crawlers, unfurlers — it is a layout
+      render plus a session check, which is the opposite of what `src/proxy.ts`'s matcher comment
+      gives as the reason that matcher exists. Left as it is: a browser given a `<link rel="icon">`
+      does not probe, so this is the uninstructed client's path and it is rare. Recorded rather than
+      fixed, because the fix is either a root `not-found.tsx` or putting an `.ico` back, and both are
+      bigger decisions than this. The by-name `favicon.ico` exclusion in the matcher is now doubly
+      redundant — `[^/]*\.ico$` already covers it — and is left alone for the same reason.
+      **The conclusion is about the root spelling only.** Next's docs allow `icon` at `app/**/*`, and
+      the matcher's exclusion is deliberately anchored with `[^/]*\.`, so a future
+      `src/app/day/icon.svg` served at `/day/icon.svg` would _not_ be excluded and would 307 signed
+      out — the exact failure this entry says it avoided. Correct behaviour for the matcher, and an
+      unstated limit on "the existing matcher already covers it" until now.
+      **Nothing asserts any of this, and the failure would be silent.** A Next upgrade that moved the
+      convention to the extensionless spelling costs signed-out readers the tab icon on `/auth/*` and
+      `/s/*` and fails no check. AGENTS.md's "prefer an assertion to a claim" applies squarely; a
+      check that fetches `/icon.svg` signed out and demands a 200 is the shape. Not built here —
+      recorded so the next person to touch the matcher or upgrade Next has it.
+      **The font size is a measurement, and only exact for one font.** At 54 the glyph reported a
+      56.5 × 70.9 bounding box in the 64-unit square, centred correctly and clipped top and bottom;
+      at 46 it is 48.2 × 60.4 sitting at y 1.81–62.19, inside the box with room left for another
+      platform's metrics. `getBBox()` in Chrome 149, so Apple Color Emoji, read in the file served as
+      its own document — injected into an app page the same call answers up to a unit differently, so
+      where it was measured is part of the measurement. The 54 was measured before the file was ever
+      committed; only 46 exists in history, and this entry claimed 54 was "the state the first
+      version shipped in" until the review checked `git log`.
+      **`fill="#7fa3c0"` is for the monochrome fallback and changes nothing on the working path**,
+      which is measured: rasterised to 16 × 16 through the `new Image()` → `drawImage` path a favicon
+      goes down, the picture is identical with and without it — 125 opaque pixels, 125 distinct
+      colours, 8 greyish. Without a `fill` the fallback would be black on transparent, invisible on a
+      dark tab strip. That it helps is UNVERIFIED: no monochrome fallback could be produced on macOS
+      to look at, and the same is true of the `font-family` stack, which the file now says out loud.
+      **The one real gap, stated rather than papered over: there is no `.ico` fallback and only
+      Chrome was driven.** Any client that does not do SVG favicons now gets nothing where it
+      previously got create-next-app's placeholder. What was established is that the SVG survives the
+      path a favicon is actually rasterised through — decoded and painted into a 16 × 16 canvas,
+      untainted, 125 distinct colours — so the `<text>`-with-system-font approach is not defeated by
+      the image sandbox, which was the risk worth checking. Support in Safari, Firefox and Edge is
+      UNVERIFIED here.
       **7. An empty string on an INTEGER column draws `cleared` for a value Postgres refuses too,
       and that one is still open.** Found while doing item 5, which is why it is written here rather
       than fixed there. Five columns: `event.day_offset`, `event.sort_order`,
@@ -5477,7 +5547,10 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       `revalidatePath` in a Server Function refreshes the client that invoked it and nobody else. So
       an editor seeded at mount stays seeded: an admin whose page has been open an hour appends a
       line to what the note said an hour ago and saves over the other edit. True of `day.notes`
-      through `defaultValue` and of `tour.notes` through its draft, so it predates both. Worth a
+      through `defaultValue` and of `tour.notes` through its draft, so it predates both. **`day.city`
+      is a third, added by M2-37 and recorded here by that PR's review.** `DayCity` seeds
+      `useState(city ?? "")` once and never resyncs, so it has this half by construction — the trade
+      the controlled shape makes, and the reason it does not join the list of five above. Worth a
       decision rather than a fix by reflex — the cheap end is re-seeding from the server value when
       the field is untouched, and the expensive end is optimistic concurrency, which is a column and
       an ADR.
@@ -5547,6 +5620,66 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       organization, and an org-wide select would do that for everybody at once. The cheaper
       alternatives are a scoped one — People on no Tour, readable to org admins only — or making the
       create atomic so the orphan case stops arising.
+
+- [x] **M2-37** The unresolved chip asks a question the app has no way to answer. Reported while
+      using it, against 31 Aug on the deployed tour: "it displays 'Desination?' and i don't see any
+      way to change that."
+      **The chip is derived, and the column behind it had no control anywhere.** `unresolvedLabel` in
+      `src/lib/tour/day-list.ts` asks `placeOf`, which reads the linked Venue's name and then
+      `day.city` — so a travel Day with neither draws `DESTINATION?` on the Tour view and on the Day
+      Sheet, which is M1c-03 working as designed and only works if a human can reach the field. They
+      could not. Grepped rather than recalled: `day_type` and `notes` were the only
+      `from("day").update` calls under `src/`, and the day editor's Venue card is read-only by the
+      call M1c-07 recorded — a Venue means a picker over every Venue the organization holds and that
+      screen does not exist. `day` is a Changeset target with `city` among its extractable columns
+      (`src/lib/tour/extract.ts`), so the one path that worked was to paste something into `/chat` and
+      approve the proposal. That is a fine way to enter an advance and no way to type in a city
+      somebody has just decided on.
+      **The trap underneath it, which is why the field ships with a hint rather than bare.** The
+      editor's TRAVEL section has had a `Destination` box since M2-28 item 4 and it writes
+      `travel.destination` — a leg of a journey, not the Day. Filling it in does not touch the chip.
+      Visible on the seeded 31 Aug on the local stack, whose leg already reads `JFK → LAX` under a Day
+      still asking for a destination: one word, two fields, one screen.
+      **What was built.** `DayCity` (`src/app/day/[id]/edit/day-city.tsx`) under the day type picker
+      and above SCHEDULE — the two together are what the chip is derived from, the type deciding which
+      question is asked and this being the Day's half of the answer — and `setDayCity` beside the
+      other two `day` writers in that route's `actions.ts`, through the same `write` helper, `bounded`
+      at the default 200, `revalidate` and `stampDay` like every other action there. No migration: the
+      column has existed since `20260820190000_core_schema.sql`. It is a deviation from
+      `design/DayEditor.dc.html`, which draws no city control, stated in the file the way
+      `day-notes.tsx` states its own.
+      **Measured on the local stack as the seeded tour admin, not reasoned about.** Saving `Burbank`
+      against `…0021` cleared the chip on the Day Sheet and on the Tour view and renamed the Day in
+      the editor's own rail — `titleOf` and `unresolvedLabel` are one implementation, so all three
+      moved together. Saving three spaces wrote NULL, read back out of Postgres, and the chip came
+      back. 201 characters was refused with "That city was 201 characters and the limit is 200", and
+      the row was untouched.
+      **Built controlled, and that is the one deliberate difference from the note below it.** Measured
+      both ways in the same pass: uncontrolled, the 201-character refusal reset the box to the
+      11-character city the server had rendered, so the reader was told to trim text that was no
+      longer on the screen — M2-30's first half exactly, on a field that had not shipped yet.
+      Controlled, the 201 characters were still there. It therefore does not join that entry's list of
+      five, which stands as it was. What it costs is cosmetic and is written beside the code: after a
+      save the box holds what was typed and the row holds what `bounded` trimmed, so those three
+      spaces stayed on screen against a NULL until the next load.
+      **What it deliberately does not do.** A show, press or rehearsal Day's chip asks for a _Venue_,
+      and a city on one of those will not clear it — the hint says so rather than leaving it to be
+      found. Answering that one is the Venue picker, which is still not built and is still the same
+      call as ADD DAY.
+      **Reviewed adversarially by a fresh-context agent before merge (AGENTS.md). Four findings;
+      three fixed here, one recorded against M2-30.** Two were the same defect from opposite ends and
+      both were the comment bug this repo keeps paying for. **The hint and the doc comment both said a
+      city on a show Day "prints under the venue name"** — true of a show Day that _has_ a Venue,
+      which is exactly the Day that has no chip, so the sentence was false for every reader it was
+      written for. With no Venue, `placeDetailOf` returns null and `titleOf` falls through to
+      `placeOf`, so the city becomes the Day's headline. **And the editor's own VENUE card could never
+      say what the new field had just written**: `placeDetailOf(day) ?? "Nowhere named yet."` sits in
+      the branch that only renders when the Day has no Venue, and `placeDetailOf` returns null the
+      moment `venueOf` does — so the left side was unreachable and the card always read "Nowhere named
+      yet.". Latent while nothing could write `day.city`, live the moment this task could, which is
+      AGENTS.md's widening rule landing two sections down the same screen. It is `placeOf` now, and
+      the rail's docstring lost a `placeDetailOf` it never called. The fourth is the stale-seed half of
+      M2-30, which the controlled shape buys into deliberately.
 
 ---
 

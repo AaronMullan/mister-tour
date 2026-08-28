@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!--
+    The browser tab (M2-28 item 6). Asked for directly: the singer emoji.
+
+    THE CHARACTER IS DRAWN BY THE READER'S DEVICE, NOT BY THIS FILE. There is no font rasteriser in
+    this repo — `scripts/icons.mts` says so and refuses fetched art on the grounds that it is "a
+    value nobody in this repo can account for" — and an emoji is a glyph, so the two honest options
+    were this or a PNG lifted from one vendor's emoji font. This one keeps the repo free of art it
+    cannot account for and pays for it in consistency: the picture is Apple's on macOS, Google's on
+    Android, Microsoft's on Windows. Chosen deliberately rather than fallen into.
+
+    U+1F9D1 U+200D U+1F3A4 — person, zero-width joiner, microphone. A platform that does not have
+    the sequence draws the two code points side by side instead, which at 16px is a smear rather
+    than a picture; 🎤 alone has no such failure mode and was the alternative. The joined form was
+    chosen anyway because it is the thing that was asked for.
+
+    `font-family` names the three emoji faces rather than trusting a default, on the theory that a
+    generic stack can resolve to a text font with no colour glyph for this sequence and draw it
+    monochrome. UNVERIFIED, and the review that asked was right to: measured on macOS, deleting the
+    attribute entirely still gets a colour glyph (47.5 × 53.0 at 46), so the benefit is unobservable
+    on the machine this was written on and the stack is precaution rather than a fix for something
+    seen.
+
+    `fill` is for that unobserved path and only that path. That a colour glyph ignores it IS
+    measured: rasterised to 16 × 16 through the `new Image()` → `drawImage` path a favicon actually
+    goes down, the picture is byte-for-byte the same either way — 125 opaque pixels, 125 distinct
+    colours, 8 of them greyish, with and without the attribute. What it changes is the fallback,
+    where the default would be black on transparent — on the dark tab strip most of this crew runs, a
+    picture of nothing. Blue is the structure token from `globals.css` and the one role colour that
+    reads against a light strip and a dark one. UNVERIFIED that it helps, for the reason above: no
+    monochrome fallback could be produced here to look at.
+
+    THE FONT SIZE IS A MEASUREMENT AND NOT A ROUND NUMBER, and it is only exact for one font. At 54
+    the glyph reported a 56.5 × 70.9 bounding box in a 64-unit square, centred correctly and clipped
+    top and bottom; at 46 it is 48.2 × 60.4 sitting at y 1.81–62.19, inside the box. `getBBox()` in
+    Chrome 149 on macOS, so Apple Color Emoji, **read in this file served as its own document** —
+    injected into an app page instead the same call returns up to a unit different, so where it was
+    measured is part of the measurement. The height runs about 1.31 × the font size in that face.
+    Another platform's emoji font has its own metrics and will not land on the same numbers; the
+    margin is there to absorb that rather than to be precise about it.
+
+    THIS COMMENT IS SERVED, which no other comment in this repo is — it is most of the file's bytes
+    and it goes down the wire to every reader — about 3.4 KB of the served file, against roughly 400
+    bytes of actual SVG. Kept, because it is cached and because a favicon whose font size is a
+    measurement is exactly the file where deleting the reasoning costs the next person the
+    measurement. Worth knowing it is different in kind from a comment in a `.tsx`.
+  -->
+  <text
+    x="32"
+    y="32"
+    font-size="46"
+    text-anchor="middle"
+    dominant-baseline="central"
+    fill="#7fa3c0"
+    font-family="'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif"
+  >🧑‍🎤</text>
+</svg>

@@ -278,6 +278,52 @@ export async function setDayType(_previous: WriteState, formData: FormData): Pro
 }
 
 /**
+ * The Day's city — the field that answers the unresolved chip.
+ *
+ * **Nothing under `src/` wrote `day.city`, and the chip that asks for it is on two screens.**
+ * `unresolvedLabel` in `src/lib/tour/day-list.ts` derives it rather than storing it: `placeOf` reads
+ * the linked Venue's name and then this column, so a travel Day with neither draws `DESTINATION?` on
+ * the Tour view and on the Day Sheet. The two `day` columns this file already wrote were `day_type`
+ * and `notes` — grepped before this one was added, when those were the only `from("day").update`
+ * calls under `src/` — the Venue card
+ * on this screen is read-only by choice, and `day` is a Changeset target with `city` among its
+ * extractable columns — so the only way to answer that question was to paste something into `/chat`
+ * and approve the proposal. A fine way to enter an advance and no way to type in a city somebody has
+ * just decided on. Aaron reported exactly that, against 31 Aug on the deployed tour.
+ *
+ * **It answers the travel chip and it does not always clear one**, which is the limit the field's
+ * own hint states rather than hides: a show, press or rehearsal Day asks for a *Venue*, and choosing
+ * one means a picker this app does not have (`page.tsx` records that call). A city on one of those
+ * is still worth writing — with no Venue to name it, `titleOf` falls through to `placeOf` and the
+ * city becomes what both screens call the Day — and the chip stays up regardless. This sentence
+ * said the city prints "under the venue name" until M2-37's review, which is what happens on a Day
+ * that has a Venue and therefore has no chip to talk about.
+ *
+ * Cleared to null rather than to an empty string, which is `setDayNotes`'s reason and the column's
+ * own meaning: no city decided, not a city that is blank.
+ */
+export async function setDayCity(_previous: WriteState, formData: FormData): Promise<WriteState> {
+  const dayId = text(formData, "day_id");
+  const city = bounded(formData, "city");
+
+  if (!dayId) {
+    return { status: "failed", message: FAILED };
+  }
+
+  // Over the limit is its own outcome and never a silent `null` — see `bounded`, and M2-30, which
+  // is the bug that shape exists to stop: an over-long value erasing the column and reporting saved.
+  if (!city.ok) {
+    return overLength("city", city);
+  }
+
+  return write(
+    ({ supabase }) =>
+      supabase.from("day").update({ city: city.value }).eq("id", dayId).select("id"),
+    { revalidate: `/day/${dayId}`, stampDay: dayId },
+  );
+}
+
+/**
  * The Day's own note — the paragraph `design/Main.dc.html` prints under the header, and on the
  * real tour the only content three of the eight Days have.
  *

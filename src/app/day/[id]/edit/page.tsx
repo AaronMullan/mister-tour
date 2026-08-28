@@ -8,11 +8,12 @@ import { DAY_EDITOR_COLUMNS, type EditorDay, canAdminDay, tourDays } from "@/lib
 import { tourMembers } from "@/lib/tour/people";
 import { shareLinksFor } from "@/lib/tour/share-admin";
 import { dayAndMonthLabel, fullDateLabel, parseCalendarDate, weekdayLabel } from "@/lib/tour/dates";
-import { placeDetailOf, titleOf } from "@/lib/tour/day-list";
+import { placeOf, titleOf } from "@/lib/tour/day-list";
 import { inScheduleOrder, inTravelOrder } from "@/lib/tour/day-sheet";
 
 import { ChevronLeftIcon } from "../../../icons";
 import { AssignmentList, type Candidate } from "./assignment-list";
+import { DayCity } from "./day-city";
 import { DayRailList } from "./day-rail-list";
 import { DayTypePicker } from "./day-type-picker";
 import { DayNotes } from "./day-notes";
@@ -177,6 +178,17 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
           <DayTypePicker dayId={id} dayType={day.day_type} />
         </div>
 
+        {/*
+          CITY, which no artboard draws — `day-city.tsx` states that deviation. Directly under the
+          day type because the two together are what the unresolved chip is derived from: the type
+          decides which question the Tour view and the Day Sheet ask, and this is the Day's half of
+          the answer. Above SCHEDULE for the same reason the Day's own fields come before the rows
+          hanging off it.
+        */}
+        <div className="border-rule-soft flex flex-col gap-3 border-b px-7 pt-5 pb-4">
+          <DayCity dayId={id} city={day.city} />
+        </div>
+
         <section className="flex flex-col gap-2.5 px-7 pt-5 pb-2">
           <div className="flex items-center gap-2.5">
             <h2 className="font-label text-dim text-12 tracking-20 font-semibold uppercase">
@@ -242,8 +254,10 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
 /**
  * The rail of Days down the left, from the artboard.
  *
- * `titleOf` and `placeDetailOf` from `day-list.ts`, so a Day is named here exactly as the Tour view
- * and the Day Sheet name it. A rail that called Big Sur "Juniper Ridge Memorial Library" while the
+ * `titleOf` from `day-list.ts`, so a Day is named here exactly as the Tour view and the Day Sheet
+ * name it — the rail draws the title and nothing under it, so `placeDetailOf` was never part of
+ * this and the sentence said it was until M2-37. A rail that called Big Sur "Juniper Ridge
+ * Memorial Library" while the
  * list beside it said "Big Sur" is the drift M1a-10 spent a migration deleting from the type layer,
  * and it is cheaper to avoid than to find.
  *
@@ -341,6 +355,7 @@ const DAY_BAR = {
  */
 function VenueCard({ day }: { day: EditorDay }) {
   const contacts = day.venue?.venue_person ?? [];
+  const place = placeOf(day);
 
   return (
     <section className="flex flex-col gap-2.5">
@@ -374,7 +389,16 @@ function VenueCard({ day }: { day: EditorDay }) {
           </>
         ) : (
           <p className="text-dim text-14 text-pretty">
-            No venue linked. {placeDetailOf(day) ?? "Nowhere named yet."}
+            {/*
+              `placeOf` and not `placeDetailOf`, which is what this said until M2-37's review and
+              which could never render anything. `placeDetailOf` returns null the moment `venueOf`
+              is null (`day-list.ts`), and this branch is *only* reached when the Day has no Venue —
+              so the left side of the `??` was unreachable and the card always read "Nowhere named
+              yet." Latent while nothing could write `day.city`; live the moment the CITY box above
+              could, which is AGENTS.md's widening rule landing two sections down the same screen.
+              Anybody tempted to put the "detail" helper back: the two differ exactly here.
+            */}
+            No venue linked. {place ? `The day is in ${place}.` : "Nowhere named yet."}
           </p>
         )}
       </div>

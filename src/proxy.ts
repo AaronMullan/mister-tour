@@ -338,6 +338,19 @@ export const config = {
      * above says it means — a file at the root, in `public/`. Written with `.*` it excludes any
      * path whose last segment ends in one of these at any depth, which would quietly take a
      * future `/tour/[id]/opengraph-image.png` or a Share Link ending `.xml` out of the gate.
+     *
+     * **`favicon.ico` is named and is now redundant**, twice over: `[^/]*\.ico$` already covers it,
+     * and since M2-28 item 6 there is no `favicon.ico` in the tree — the tab icon is
+     * `src/app/icon.svg`, which Next serves at `/icon.svg` and the `svg` entry excludes. Kept
+     * because a browser probes that path unprompted whatever is in the tree.
+     *
+     * **The extension is load-bearing for anything Next's `icon` convention serves, and the local
+     * docs' spelling is not what Next does.** `app-icons.md` shows `href="/icon?<generated>"`;
+     * measured against a production build, `/icon` and `/apple-icon` both answer `307` to
+     * `/auth/sign-in` while `/icon.svg` and `/apple-icon.png` answer `200`. So a new icon file has
+     * to be checked against this matcher by its real served path — and a nested one, which the
+     * convention allows at `app/**\/*`, is not excluded by the anchor above: `app/day/icon.svg` is
+     * served at `/day/icon.svg` and would be redirected signed out.
      */
     "/((?!_next/static|_next/image|favicon.ico|[^/]*\\.(?:js|svg|png|jpg|jpeg|gif|webp|ico|txt|xml|webmanifest)$).*)",
   ],

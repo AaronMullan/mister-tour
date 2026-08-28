@@ -180,9 +180,17 @@ const written = [
   ["public/icon-192.png", icon(192, 11)],
   ["public/icon-512.png", icon(512, 11)],
   ["public/icon-maskable-512.png", icon(512, 22)],
-  // Next.js serves `src/app/apple-icon.png` at `/apple-icon` and writes the `<link rel=
+  // Next.js serves `src/app/apple-icon.png` at `/apple-icon.png` and writes the `<link rel=
   // "apple-touch-icon">` for it, which is the tag iOS reads when somebody adds the app to their
   // home screen. 180px is the size an iPhone asks for.
+  //
+  // **The extension is load-bearing and this line said `/apple-icon` until M2-28 item 6**, which is
+  // the local docs' spelling (`app-icons.md` shows `href="/apple-icon?<generated>"`) and is not what
+  // this Next does. It matters because `src/proxy.ts` excludes root files *by extension*, so the two
+  // spellings are a served icon and a redirected one. Measured against a production build, signed
+  // out: `/apple-icon` answers `307` to `/auth/sign-in`, `/apple-icon.png` answers `200 image/png`.
+  // Nothing was broken by the wrong sentence — the emitted `<link>` has always carried the
+  // extension — but a reader who believed it would go looking for a bug in the matcher.
   ["src/app/apple-icon.png", icon(180, 11)],
 ] as const;
 
