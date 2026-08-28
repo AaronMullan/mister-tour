@@ -6,6 +6,9 @@ import { cn } from "@/lib/cn";
 import { dayOfMonthLabel, fullDateLabel, parseCalendarDate, weekdayLabel } from "@/lib/tour/dates";
 import type { TourDay } from "@/lib/tour/day-list";
 import { placeDetailOf, placeOf, titleOf, unresolvedLabel } from "@/lib/tour/day-list";
+import type { ReadinessSlot } from "@/lib/tour/readiness";
+
+import { ReadinessCluster } from "./readiness-marks";
 
 /**
  * One Day in the Tour view (M1c-03), from `design/TourView.dc.html`.
@@ -48,6 +51,7 @@ export function DayRow({
   isToday,
   setTime,
   changed,
+  readiness,
 }: {
   day: TourDay;
   isToday: boolean;
@@ -64,6 +68,13 @@ export function DayRow({
    * not the same as changed, and drawing it as one would light up the whole tour on a first sign-in.
    */
   changed: boolean;
+  /**
+   * Whether this Day is ready, in five fixed slots (M2-44) — or null, which is what every reader
+   * who is not a tour admin gets, and what an admin gets when the readiness query failed. Both
+   * draw the row exactly as it was before this task, which asserts nothing about the Day either
+   * way.
+   */
+  readiness: ReadinessSlot[] | null;
 }) {
   const state = isToday ? "today" : "other";
 
@@ -170,9 +181,27 @@ export function DayRow({
           </span>
         )}
 
-        {isToday && (
-          <span className="font-label text-ground bg-blue text-11 tracking-16 shrink-0 px-1.75 py-0.75 font-bold uppercase">
-            Today
+        {/*
+         * The end of the row: the TODAY badge, the readiness cluster, or the two of them stacked.
+         *
+         * Stacked rather than side by side, which is the artboard's call and is about the column
+         * rather than about the badge. Beside each other the two want 160px and the venue name
+         * truncates to three words; stacked they want the cluster's own 94px, so the cluster's
+         * right edge stays on the gutter and the straight column of glyphs runs through the one row
+         * the screen draws differently.
+         *
+         * One branch rather than a table, because a column with a single child lays out exactly
+         * where that child was: today's badge alone is unmoved from where M1c-03 put it, and this
+         * is the whole of the layout change on a row with no readiness to draw.
+         */}
+        {(isToday || readiness) && (
+          <span className="flex shrink-0 flex-col items-end gap-1.5">
+            {isToday && (
+              <span className="font-label text-ground bg-blue text-11 tracking-16 shrink-0 px-1.75 py-0.75 font-bold uppercase">
+                Today
+              </span>
+            )}
+            {readiness && <ReadinessCluster slots={readiness} dayId={day.id} />}
           </span>
         )}
       </Link>

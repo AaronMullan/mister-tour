@@ -165,6 +165,15 @@ export async function createTextSource(
  * Used to decide what to draw, never what to allow. The write is still RLS's answer, whichever
  * write it is — `source_insert_admin` for the two Source screens, `tour_update_admin` for the note.
  *
+ * **M2-44 made it gate a read as well, which is a second widening and a different shape.** The Tour
+ * view issues its readiness query only on `yes`, so this now decides whether a query is *made*
+ * rather than only what is drawn from one. That is still not a permission check and must not become
+ * one: every row that query returns is RLS's answer, and skipping it costs an admin whose RPC
+ * blipped five glyphs rather than admitting anybody to anything. The reason the gate is there at all
+ * is the opposite of access — a crew reader's `travel` and `accommodation_booking` policies answer
+ * them the `tour`-visible subset, so the marks would be drawn from an incomplete count and would say
+ * a booked Day has nowhere to sleep. `src/lib/tour/readiness.ts` writes that out.
+ *
  * **`unknown` is a third state, and the first version of this did not have one.** It answered
  * `false` on any failure, on `canAdminDay`'s fail-closed reasoning — and a review pointed out that
  * the two screens are not in the same position. `canAdminDay` false sends a reader to the Day Sheet,
@@ -176,9 +185,11 @@ export async function createTextSource(
  * the check did not come back rather than one that says who you are.
  *
  * **The Tour view is the caller that does not need the third state and gets it anyway.** It folds
- * `unknown` to false and draws the note without an edit button — asserting nothing about the reader,
- * so the blip costs an admin one reload rather than a false sentence. `src/app/page.tsx` argues
- * that where it makes the fold.
+ * `unknown` to false, which now costs two things rather than one: the note draws without an edit
+ * button, and the day rows draw without their readiness marks (M2-44). Both assert nothing about the
+ * reader — a row with no cluster is the row as it was before that task, which does not claim the Day
+ * is ready — so the blip costs an admin one reload rather than a false sentence. `src/app/page.tsx`
+ * argues that where it makes the fold.
  */
 export type TourAdminAnswer = "yes" | "no" | "unknown";
 

@@ -13,6 +13,11 @@ import { calendarDateIn } from "@/lib/tour/dates";
  * The columns the Tour view asks for, kept beside the type they produce so the two cannot drift
  * apart without the typecheck saying so.
  *
+ * Not the only set it asks for since M2-44: `DAY_READINESS_COLUMNS` in `readiness.ts` is a second
+ * `day` select, made only for a tour admin. It is kept apart rather than folded in here because
+ * this one is also what the day editor's rail selects, and that screen would otherwise carry four
+ * embeds it never reads.
+ *
  * `venue` embeds by table name rather than by column: `day_venue_id_fkey` is composite as of
  * M1a-09 — `(venue_id, organization_id)` — and PostgREST names that relationship after the table.
  */

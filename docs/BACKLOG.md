@@ -6111,7 +6111,7 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       **Worth knowing before starting: this is grading model output, so `npm run probe:eval` is the
       instrument** and it costs about fifty cents a pass against a gateway key with a $50 monthly
       cap (AGENTS.md). Do not go at it by rewriting the prompt and reading one flight.
-- [ ] **M2-44** The Tour view says what each Day is and never whether it is ready, so the screen a
+- [x] **M2-44** The Tour view says what each Day is and never whether it is ready, so the screen a
       tour manager opens twenty times a day cannot answer the question they are opening it with:
       what is still missing. Designed and not built — the canvas is at
       (private design canvas, not published) and carries seven
@@ -6185,6 +6185,127 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       an artboard, so either the `.dc.html` files come into `design/` with this task or that file's
       comment says where these five came from instead. Do not let it say "traced from an artboard"
       about something nobody can open.
+      **The accommodation slot cannot see a stay that spans nights, which is M2-45.** A booking
+      hangs off one `day_id`, so the Hotel Saltgrass's two nights in Ventura draw as a gap on 1 Sep,
+      the show Day the party sleeps through. Build this first if you like, but say in the code which
+      of the two claims the slot is making.
+      **Built as designed, and these are the calls the build had to make that the design handed it.**
+      Direction A, five slots, three states, admin only. `src/lib/tour/readiness.ts` is the logic,
+      `src/app/readiness-marks.tsx` the glyphs, and `npm run probe:readiness` is thirty-seven cases
+      over the thresholds — which is where the settling is recorded, because a wrong threshold is the
+      one thing here that fails silently.
+      **The thresholds, each the weaker of the two available claims.** A booking is amber on a
+      missing `confirmation_code`, and the artboard's "fewer rooms than people" is not implemented:
+      `room_count` counts rooms and nothing in the schema says how many people sleep in one, so the
+      test needs a party size and an occupancy rule, both invented. The schedule is green on a `set`
+      carrying a time, and the artboard's "and a van call to end the night" is not required — a van
+      call is not a thing every Day has, and requiring it would draw amber on four of the five show
+      Days here for something that is often not a gap. Assigned is about records rather than people,
+      green when every Travel and every booking on the Day carries somebody, for the same reason:
+      "everyone travelling" needs a party size, and `tour_person` counts the whole party including
+      the people not on this leg. And the accommodation slot draws M2-45's weaker claim — a booking
+      filed against this Day, not a bed tonight — which `accommodationState` says out loud.
+      **Two mixtures, and they take opposite rules on purpose.** Travel takes the WORST of its legs —
+      a complete flight beside an untimed drive is amber, because judging only the first would let
+      the flight hide the drive on the screen whose whole job is finding it. Assigned takes the
+      MIXTURE — a flight with the band on it beside a van with nobody is amber rather than grey,
+      because grey on that row reads as nobody being on anything. The glyph still draws the earliest
+      leg by departure, as the canvas says; an untimed leg sorts last, so an empty record cannot
+      choose the glyph for a flight that is fully booked.
+      **Admin-only is load-bearing rather than a permission tidy-up, and that is worth knowing before
+      anybody widens it.** `travel_select_visible` and `accommodation_booking_select_visible` are
+      `can_admin_day(day_id) OR (visibility = 'tour' AND can_read_day(day_id))` — read out of
+      `pg_policies` — so a crew reader is answered with the subset marked `tour`, and a Day whose only
+      booking is staff-only comes back to them with no bookings at all. Drawn for them, this cluster
+      would say a booked Day has nowhere to sleep. An admin sees every row, which is the only footing
+      a completeness claim can stand on.
+      **The queries: one extra round trip, for admins only, and the page got shallower.**
+      `DAY_READINESS_COLUMNS` is a second `day` select carrying `travel`, `accommodation_booking`,
+      `event` and `venue` as nested embeds — measured against the local stack as the seeded admin, it
+      answers `error: null` with `travel_person` inside `travel`. A second select rather than embeds
+      on `TOUR_DAY_COLUMNS`, so a crew reader does not pay for rows they will not be shown and the
+      day editor's rail does not grow four embeds it never reads. `canAdminTour` moved up a wave to
+      sit beside the Days, since the readiness read is gated on it; the page is now three round trips
+      deep rather than four, for everybody.
+      **`DAY_READINESS_COLUMNS` is one long line over the print width and has to be** — supabase-js
+      reads the select string as a LITERAL type to work out what comes back, and the readable
+      `[…].join(", ")` costs the rows their type. **PR #78's review measured what that actually does
+      and this entry had it wrong**: it fails loudly, not silently. Written as a `.join` and run
+      through `npm run typecheck`, `page.tsx` answers `TS2339` at the call site, naming
+      `GenericStringError` — so the drift check `ReadinessDay` exists to be is not lost, it is the
+      error. What the error does not do is name the string or the fix. The claim it replaces was
+      reasoned from the widening rather than run, which is the born-false shape this repo keeps
+      catching.
+      **The travel glyph sorts by instant, through `inTravelOrder`.** Also PR #78's review: the
+      first version compared `depart_at_local` as text, under a comment claiming a Day is one date
+      in one zone — which `travel.depart_timezone` exists to contradict, and which `day-sheet.ts`
+      had settled for the Day Sheet's own list one commit earlier (M2-28 item 4). Two
+      implementations of "which leg is first" is one more than this app should have; the readiness
+      query now selects what that helper needs and calls it, so an untimed leg sorts last and the
+      final tie breaks on the id rather than on PostgREST's heap order.
+      **Done knocks its detail out with an SVG mask, not with a stroke in the surface's colour.** The
+      canvas draws those seams in flat hex per artboard, which is the only means a static artboard
+      has; copied, it would need the glyph to know which surface it sits on, and would still be wrong
+      on hover, where the row changes surface and the glyph does not. Measured rather than reasoned:
+      painting one row's background red in the DOM turned that row's bed seam and clock hands red.
+      Each mask id is built from the Day and the slot, so it is unique in the document without a
+      shared `<defs>` block for the marks to depend on being rendered.
+      **A correction to this entry's own measurement.** "It costs the venue name 94px —
+      `Alder Creek Estate Winery` is about the longest that still fits" is six pixels optimistic. Built
+      and measured in a 390px window: the cluster is exactly 94px with its right edge on the gutter at
+      372, no horizontal overflow, and the title column is 180px — where that name needs 186, so it
+      truncates, as `Juniper Ridge Memorial Library` (193) already did before this task. Left alone:
+      the row has truncated long venue names since M1c-03 and the canvas writes "Juniper Ridge Mem.
+      Library" on its own today row, so this is the cost direction A was chosen knowing about, six
+      pixels deeper than it was written down.
+      **The glyphs took the second half of the either/or above.** They are not in `design/`; the
+      header of `src/app/readiness-marks.tsx` says they are traced from this entry's canvas and names
+      it, so nothing in the repo says "traced from an artboard" about a file nobody can open.
+      **Said aloud, only where there is something to say.** One `sr-only` sentence per row naming the
+      gaps and nothing else — "Missing: accommodation and schedule. Half done: venue." — and silence
+      on a Day with none, which is the same answer the changed dot gives. "Assignments" is
+      `CONTEXT.md`'s word and the one that survives being put in a list. `print:hidden` on the whole
+      cluster, sentence included, on the changed dot's argument.
+      **Three things stay open**, the canvas's two and a third found while building. Accommodation is
+      still not asked on the last Day, and travel still only on travel Days. And venue and schedule
+      are asked on show Days only, which is narrower than the amber chip on the same row:
+      `unresolvedLabel` asks a press or a rehearsal Day for a Venue too. They answer different
+      questions — the chip asks whether the Day knows where it is, the cluster whether it is ready to
+      be worked — so widening one to the other is a design call rather than a consistency fix.
+      **On the seeded tour every mark is grey or absent, as this entry predicted.** The states above
+      were read against a local stack carrying earlier probes' leftovers — three legs and a booking on
+      31 Aug, ten Events and an addressed Venue on 2 Sep — which is what a tour with something in it
+      looks like and is not what `supabase db reset` gives you.
+- [ ] **M2-45** An Accommodation booking that spans nights can only sit on one Day, so the other
+      night's Day Sheet shows no bed. `accommodation_booking.day_id` is `not null` and singular,
+      and every read in the app goes through the Day embed — `src/lib/tour/day-editor.ts`, the Day
+      Sheet, and `DAY_READINESS_COLUMNS` in `src/lib/tour/readiness.ts`. Nothing anywhere asks
+      which booking covers a given night.
+      **The instance, found on production while checking M2-44's data.** The Hotel Saltgrass in
+      Ventura is one booking over two nights, 31 Aug to 2 Sep, and the whole party lands at SBA on
+      the 31st. Hung on the 1st it left the arrival Day blank; anchored at check-in on the 31st —
+      which is where it now is — it leaves the show Day blank. Both are wrong and the row cannot be
+      made right, which is what makes this a task rather than a data correction.
+      **The columns already answer it.** Run against production across all eight Days, the predicate
+      `ab.check_in_local::date <= d.date and d.date < ab.check_out_local::date` returned the Saltgrass
+      on both 31 Aug and 1 Sep, the Kelp Line Hotel on 6 Sep alone, and nothing on the four uncovered
+      nights. So this is about where the question is asked and not about facts nobody has.
+      **Two shapes, and the choice is not obvious.** Read by interval and leave `day_id` as the
+      anchor it already is, which touches every read site and no schema; or add a link table beside
+      `travel_person` and `accommodation_booking_person`, which makes coverage a row and lets the
+      Day embeds keep working. The first is smaller, the second is what the rest of this schema
+      reaches for, and a link table would also carry the per-night detail room assignment wants.
+      **It lands on M2-44, whose accommodation slot is specified as a booking on every Day but the
+      last.** That rule is unanswerable from `day_id` alone, so until this is done the slot draws
+      missing on a Day whose party is asleep in a booked room — which is 1 Sep on the real tour,
+      today. Building M2-44 first is fine; it should know it is drawing the weaker claim and say so.
+      **The dates were invented, which is how this surfaced and is a second defect.** The Saltgrass
+      source carries no dates at all — only "Check-in time is 3 PM." and "Check-out time is 12
+      Noon." — and the model supplied 1 Sep to 2 Sep and hung the booking on the 1st. The times are
+      the document's; the dates were not, and a fabricated one reads as sourced on the screen whose
+      job is showing an approver what they are approving. Same family as M2-42, and it wants a case
+      in `scripts/eval-cases.ts`: a booking whose source states no dates should propose none rather
+      than guess, which is ADR 0003 applied to a column instead of to a record.
 
 ---
 

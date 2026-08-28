@@ -15,6 +15,8 @@ import {
   tourCountsLabel,
 } from "@/lib/tour/day-list";
 import { setTimeOf } from "@/lib/tour/day-sheet";
+import type { ReadinessSlot } from "@/lib/tour/readiness";
+import { DAY_READINESS_COLUMNS, dayReadiness } from "@/lib/tour/readiness";
 import { canAdminTour } from "@/lib/tour/source";
 import { type DayViewStamps, changedSince, lastViewedAt } from "@/lib/tour/day-view";
 
@@ -97,45 +99,133 @@ export default async function TourPage() {
     );
   }
 
-  const { data: days, error: daysError } = await supabase
-    .from("day")
-    .select(TOUR_DAY_COLUMNS)
-    .eq("tour_id", tour.id)
-    .order("date");
+  /*
+   * The Days, and whether this reader may administer the Tour, together: both are questions about
+   * `tour.id` and neither needs the other's answer.
+   *
+   * `canAdminTour` used to be awaited a wave later, beside `lastViewedAt`, which needs the Day ids
+   * and so cannot move. It comes up here because M2-44's readiness query is gated on it — asked
+   * where it was, the readiness read would have been a fourth wave on its own. Moved, the page is
+   * three round trips deep rather than four, on the reader who is not an admin as well.
+   *
+   * `canAdminTour` decides whether the note panel draws an edit button and whether the day rows
+   * carry readiness marks, and nothing else; both writes ask Postgres again (`tour-actions.ts`,
+   * and RLS on every readiness query below). Its third answer is folded to false, which is the
+   * fail-closed direction and costs an admin one press to reload: `unknown` means the RPC did not
+   * come back, and this screen — unlike `/chat`, which has to print a sentence about access either
+   * way (M2-07) — never has to say anything about who the reader is. What it draws instead depends
+   * on whether there is a note: the note without the button, or, when there is not one either, no
+   * panel at all. Both assert nothing, which is the property that matters; PR #72's review found
+   * this sentence describing only the first of them. The readiness cluster folds the same way and
+   * for the same reason — the row without it is the row as it has been since M1c-03, which says
+   * nothing about whether the Day is ready rather than saying it is.
+   */
+  const [daysResult, mayEditTour] = await Promise.all([
+    supabase.from("day").select(TOUR_DAY_COLUMNS).eq("tour_id", tour.id).order("date"),
+    canAdminTour(supabase, tour.id),
+  ]);
+
+  const { data: days, error: daysError } = daysResult;
 
   if (daysError) {
     return <Message title="Could not load the tour">{loadFailure("days", daysError)}</Message>;
   }
+
+  const today = days.find((day) => day.id === todayDayId(days, now)) ?? null;
+
+  /*
+   * Everything else the screen needs, in one wave. All three are about Days that have just come
+   * back and none of them depends on another's answer, so they go together rather than one after
+   * the other — the same shape `/chat` uses for its pair.
+   */
+  const [viewed, setsResult, readinessResult] = await Promise.all([
+    lastViewedAt(
+      supabase,
+      days.map((day) => day.id),
+    ),
+    today
+      ? supabase
+          .from("event")
+          // `timezone` because "the first set" is resolved against zone rather than by comparing
+          // the stored strings — see `setTimeOf`, and docs/adr/0001 behind it.
+          .select("starts_at_local, day_offset, timezone, kind")
+          .eq("day_id", today.id)
+          .eq("kind", "set")
+      : null,
+    mayEditTour === "yes"
+      ? supabase.from("day").select(DAY_READINESS_COLUMNS).eq("tour_id", tour.id)
+      : null,
+  ]);
 
   /*
    * The set time on today's row, which is the one thing `design/TourView.dc.html` draws that
    * M1c-03 could not build: `event` has a free-text title and no type column, so "the set" was a
    * rule nobody had written down. M1c-04 wrote it down as `event.kind`, and this reads it.
    *
-   * A second query rather than an embed on the one above, and deliberately. At most one Day is
-   * today, so this asks about one Day rather than dragging every Event on a sixty-date routing
-   * across the wire to use ten of them. It is skipped entirely when the tour is not running, which
-   * is most days of most years.
+   * A query of its own rather than an embed on the Days, and it needs to be: `setTimeOf` resolves
+   * "the first set" against zone, so it wants `day_offset` and `timezone`, which the readiness
+   * select does not carry. It is skipped entirely when the tour is not running, which is most days
+   * of most years.
+   *
+   * **It used to say it was also saving a tour's worth of Events off the wire, and M2-44 made that
+   * false on the path that matters.** The readiness query below selects `event(kind,
+   * starts_at_local)` for every Day of the routing on every admin load, so for an admin those rows
+   * are already crossing the wire and this is a second, narrower read rather than a saving. It
+   * still holds for a crew reader, who makes no readiness query at all. PR #78's review found the
+   * sentence outliving its own condition.
    */
-  const today = days.find((day) => day.id === todayDayId(days, now)) ?? null;
   let setTime: string | null = null;
 
-  if (today) {
-    const { data: sets, error: setsError } = await supabase
-      .from("event")
-      // `timezone` because "the first set" is resolved against zone rather than by comparing the
-      // stored strings — see `setTimeOf`, and docs/adr/0001 behind it.
-      .select("starts_at_local, day_offset, timezone, kind")
-      .eq("day_id", today.id)
-      .eq("kind", "set");
-
+  if (today && setsResult) {
     // Not a reason to fail the screen. The day list is the screen; the set time is one line on one
     // row of it, and a tour list that refuses to render because an Event query blipped is worse
     // than a tour list with a city where a time would have been.
-    if (setsError) {
-      console.error("[tour] could not read today's set time", setsError.code, setsError.message);
+    if (setsResult.error) {
+      console.error(
+        "[tour] could not read today's set time",
+        setsResult.error.code,
+        setsResult.error.message,
+      );
     } else {
-      setTime = setTimeOf(sets, today);
+      setTime = setTimeOf(setsResult.data, today);
+    }
+  }
+
+  /*
+   * Whether each Day is ready (M2-44), for an admin and for nobody else.
+   *
+   * The whole routing in one query with nested embeds rather than six round trips, which is what
+   * `DAY_READINESS_COLUMNS` is for. It is a second `day` select rather than embeds on the one
+   * above so that a crew reader, who will not be shown any of it, does not pay for it — and so
+   * that `TOUR_DAY_COLUMNS`, which the day editor's rail also selects, does not grow four embeds
+   * that only this screen reads.
+   *
+   * A failure here draws the rows without marks, on the same argument as the set time: readiness
+   * is five glyphs on the end of a list that is itself the screen. A missing cluster asserts
+   * nothing; a screen that refuses to render asserts that the tour is unreadable.
+   */
+  const readiness = new Map<string, ReadinessSlot[]>();
+
+  if (readinessResult) {
+    if (readinessResult.error) {
+      console.error(
+        "[tour] could not read day readiness",
+        readinessResult.error.code,
+        readinessResult.error.message,
+      );
+    } else {
+      const rows = new Map(readinessResult.data.map((row) => [row.id, row]));
+      // The last Day of the tour, which is the one Day accommodation is not asked about: the party
+      // goes home. `days` is ordered by date, so this is the end of it.
+      const lastDayId = days.at(-1)?.id ?? null;
+
+      for (const day of days) {
+        const row = rows.get(day.id);
+
+        if (row) {
+          readiness.set(day.id, dayReadiness(row, day, day.id === lastDayId));
+        }
+      }
     }
   }
 
@@ -149,28 +239,9 @@ export default async function TourPage() {
    * like the task as written.
    *
    * One query for the whole tour rather than one per row, and no `person_id` filter: RLS scopes
-   * `day_view` to the reader (docs/adr/0002), so what comes back is already theirs.
+   * `day_view` to the reader (docs/adr/0002), so what comes back is already theirs. It is read in
+   * the wave above, beside the set time and the readiness marks.
    */
-  /*
-   * Both of these are about the whole Tour and neither depends on the other, so they go together
-   * rather than one after the other — the same shape `/chat` uses for its pair.
-   *
-   * `canAdminTour` decides whether the note panel draws an edit button and nothing else; the write
-   * asks Postgres again (`tour-actions.ts`). Its third answer is folded to false here, which is the
-   * fail-closed direction and costs an admin one press to reload: `unknown` means the RPC did not
-   * come back, and this screen — unlike `/chat`, which has to print a sentence about access either
-   * way (M2-07) — never has to say anything about who the reader is. What it draws instead depends
-   * on whether there is a note: the note without the button, or, when there is not one either, no
-   * panel at all. Both assert nothing, which is the property that matters; PR #72's review found
-   * this sentence describing only the first of them.
-   */
-  const [viewed, mayEditTour] = await Promise.all([
-    lastViewedAt(
-      supabase,
-      days.map((day) => day.id),
-    ),
-    canAdminTour(supabase, tour.id),
-  ]);
 
   /*
    * Both ends of a Tour are nullable, and a run whose last date is not booked yet is an ordinary
@@ -202,7 +273,13 @@ export default async function TourPage() {
           No days on this tour yet. They turn up here as soon as the routing is in.
         </p>
       ) : (
-        <DayList days={days} todayId={today?.id ?? null} setTime={setTime} viewed={viewed} />
+        <DayList
+          days={days}
+          todayId={today?.id ?? null}
+          setTime={setTime}
+          viewed={viewed}
+          readiness={readiness}
+        />
       )}
 
       {/*
@@ -243,12 +320,18 @@ function DayList({
   todayId,
   setTime,
   viewed,
+  readiness,
 }: {
   days: TourDay[];
   todayId: string | null;
   setTime: string | null;
   /** When this reader last opened each Day they have opened at all (M1c-09). */
   viewed: DayViewStamps;
+  /**
+   * The five readiness slots per Day (M2-44), keyed by Day id — empty for every reader who is not
+   * a tour admin, and for an admin whose readiness query failed.
+   */
+  readiness: Map<string, ReadinessSlot[]>;
 }) {
   const groups = groupByLeg(days);
   const hasLegs = groups.some((group) => group.leg !== null);
@@ -280,6 +363,7 @@ function DayList({
                   isToday={day.id === todayId}
                   setTime={day.id === todayId ? setTime : null}
                   changed={changedSince(day.updated_at, viewed.get(day.id))}
+                  readiness={readiness.get(day.id) ?? null}
                 />
               ))}
             </ol>

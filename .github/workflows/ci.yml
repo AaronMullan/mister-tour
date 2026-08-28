@@ -54,10 +54,17 @@ jobs:
       # while that unwrapping still ends in a real schema validation. `probe:travel` (M2-41) guards
       # a property rather than a format: a Travel leg belongs to a SET of people, so it is drawn
       # once however many are on it — and the wrong implementation is two lines away, looks right on
-      # screen, and silently prints the shared van under both names.
+      # screen, and silently prints the shared van under both names. `probe:readiness` (M2-44) is
+      # here for the same shape one step further on: the Tour view's readiness marks turn on a set
+      # of thresholds that are choices rather than readings — a booking with no confirmation code,
+      # a set with no van call — so each of them is one sentence in `readiness.ts` and nothing on
+      # the screen looks wrong when it is the other way round. PR #78's review found the probe
+      # written and not wired up here, which is the same nothing-runs-it that put `probe:dates` on
+      # this list.
       - run: npm run probe:dates
       - run: npm run probe:repair
       - run: npm run probe:travel
+      - run: npm run probe:readiness
 
   # The gate that matters. Brings up a throwaway Postgres, replays every migration from zero, and
   # runs the RLS suite against the result — so this checks the migrations as well as the policies.

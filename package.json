@@ -25,6 +25,7 @@
     "db:test:constraints": "psql \"$SUPABASE_DB_URL\" -v ON_ERROR_STOP=1 -f supabase/tests/constraints.sql",
     "probe:dates": "node --import ./scripts/at-register.mjs scripts/probe-dates.mts",
     "probe:travel": "node --import ./scripts/at-register.mjs scripts/probe-travel.mts",
+    "probe:readiness": "node --import ./scripts/at-register.mjs scripts/probe-readiness.mts",
     "probe:repair": "node --import ./scripts/at-register.mjs scripts/probe-repair.mts",
     "probe:grounding": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-grounding.mts",
     "probe:resolve": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-resolve.mts",

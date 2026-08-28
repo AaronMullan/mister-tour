@@ -250,6 +250,14 @@ sentences get skimmed along with the rest.
   and PGRST201 asks for a constraint name instead. `source` and `person` are the only such pair
   (M2-01): `person!source_created_by_fkey(full_name)` is who dropped a Source,
   `person!person_source_id_fkey(...)` is the People it created.
+- **A select string has to be one string LITERAL, and the error you get names neither the string
+  nor the fix.** supabase-js reads the argument to `.select()` as a literal type to work out what
+  the rows are, so the readable `[…].join(", ")` form of a long column list widens it to `string`
+  and the rows lose their type. It fails loudly rather than silently — measured by writing
+  `DAY_READINESS_COLUMNS` as a `.join` and running `npm run typecheck`: `TS2339: Property 'id' does
+not exist on type 'GenericStringError'`, at the call site rather than at the constant. That is
+  why `DAY_READINESS_COLUMNS` (M2-44) is one long line over the print width with a
+  `prettier-ignore` on it.
 - **`anon` is granted column by column, not table by table, and an ungranted column fails the whole
   request.** M1c-08 narrowed the seven tables a Share Link can reach to explicit column lists in
   `20260823120000_share_link_surface.sql`, so `day.notes`, `venue.notes`, `person.email` and
