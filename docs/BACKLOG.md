@@ -5555,22 +5555,6 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       the field is untouched, and the expensive end is optimistic concurrency, which is a column and
       an ADR.
 
-- [ ] **M2-34** The last admin on a Tour is guarded in TypeScript and should be guarded in Postgres.
-      PR #73's triage found that `tour_person_update_admin` and `_delete_admin` evaluate against the
-      row as it stands, so the only admin on a Tour could demote themselves or delete their own
-      membership — both succeeded and reported `saved`, measured in a rolled-back transaction, after
-      which `can_admin_tour` answers false and nothing in the app can undo it. `wouldOrphanTheTour` in
-      `src/app/people/actions.ts` closes the case that happens: it counts the Tour's admins under RLS
-      and refuses. **What it cannot close is the race**, and that is why this entry exists: PostgREST
-      gives one statement per request, so two admins standing down at the same moment both count two
-      and both write. **A trigger on `tour_person` is the shape** — `after update or delete`, raising
-      when the Tour has no `admin` row left — which is race-free by row lock and is the same "put the
-      rule where the writes are" argument every policy in this schema is built on. Two things to get
-      right when it is written: `supabase/tests/rls.sql` and `constraints.sql` both write
-      `tour_person` as the owner while building fixtures, so the trigger fires for them too; and a
-      Tour being torn down legitimately (`on delete cascade` from `tour`) must not be refused, which
-      means the trigger has to tell a cascade from a hand-written delete.
-
 - [ ] **M2-31** "May I see my own flight?" — the question M2-22 deferred rather than answered, and it
       is an ADR change before it is a policy edit. `visibility` is per record, so a `staff` Travel leg
       carrying one crew member is readable by Tour admins and not by the crew member on it, and
@@ -5620,6 +5604,161 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       organization, and an org-wide select would do that for everybody at once. The cheaper
       alternatives are a scoped one — People on no Tour, readable to org admins only — or making the
       create atomic so the orphan case stops arising.
+
+- [ ] **M2-34** The last admin on a Tour is guarded in TypeScript and should be guarded in Postgres.
+      PR #73's triage found that `tour_person_update_admin` and `_delete_admin` evaluate against the
+      row as it stands, so the only admin on a Tour could demote themselves or delete their own
+      membership — both succeeded and reported `saved`, measured in a rolled-back transaction, after
+      which `can_admin_tour` answers false and nothing in the app can undo it. `wouldOrphanTheTour` in
+      `src/app/people/actions.ts` closes the case that happens: it counts the Tour's admins under RLS
+      and refuses. **What it cannot close is the race**, and that is why this entry exists: PostgREST
+      gives one statement per request, so two admins standing down at the same moment both count two
+      and both write. **A trigger on `tour_person` is the shape** — `after update or delete`, raising
+      when the Tour has no `admin` row left — which is race-free by row lock and is the same "put the
+      rule where the writes are" argument every policy in this schema is built on. Two things to get
+      right when it is written: `supabase/tests/rls.sql` and `constraints.sql` both write
+      `tour_person` as the owner while building fixtures, so the trigger fires for them too; and a
+      Tour being torn down legitimately (`on delete cascade` from `tour`) must not be refused, which
+      means the trigger has to tell a cascade from a hand-written delete.
+
+- [ ] **M2-35** Deployed code can be ahead of the deployed schema, and nothing notices. `main` ships
+      to Vercel automatically on merge; a migration reaches production only when somebody runs
+      `supabase db push` by hand. So every PR carrying a migration opens a window where the running
+      app names columns and tables the running database does not have, and the window closes when a
+      human remembers.
+      **This is not the check CI already has, and the names collide.** The existing "Migration drift"
+      step (`ci.yml`) runs `supabase db diff --local` — committed migrations against a throwaway
+      database built from those same migrations — which catches a schema change made through the MCP
+      tools that never left a file behind. Both sides of that comparison are the repo. Nothing in CI
+      has ever looked at the deployed project, on any axis.
+      **It has already happened, and it cost five and a half hours of production.** This entry said
+      "a day" until its review went and read the logs; the window was **5h 37m** and it crossed no
+      calendar day in UTC or Pacific. PR #72 merged M2-23 at `2026-08-27T21:34:59Z` and its
+      migration was not pushed. `src/app/page.tsx` selects `tour.notes`, so every signed-in
+      reader got the Tour view's "Could not load the tour" screen. Measured against the deployed API
+      before it was fixed: the Tour view's own select answered
+      `400 {"code":"42703","message":"column tour.notes does not exist"}`, and the identical select
+      without that one column answered the ordinary fail-closed `401`. Both are in `edge_logs` to the
+      millisecond — `03:11:55.253Z` and `03:11:56.346Z` — with the `42703` in `postgres_logs` between
+      them, and the migration applied at `03:12:33.788Z`, 37 seconds after the last failing read. So
+      discovery and fix were effectively simultaneous; what took five hours was nobody looking.
+      Production was three
+      migrations behind by the time M2-22 was ready to merge, and the only reason anybody found out
+      is that merging M2-22 would have added `travel_person` to the same failure and the check was
+      done by hand first.
+      **The reason it stayed invisible that long is the thing this repo did right**, which is worth
+      saying because it argues against fixing this with better monitoring. Every read screen answers
+      a failed query in place rather than throwing — `page.tsx`, the Day Sheet and the day editor all
+      render a "could not load" panel, deliberately (M1c-07 records the reasoning). So a schema the
+      app cannot read looks exactly like a bad afternoon on the network. There is no 500 to alert on
+      and there should not be one.
+      **Where it can go is constrained, and this entry got the constraint wrong.** It said a pre-merge
+      check cannot work, because a PR's own migration is _supposed_ to be unpushed until it merges
+      and the check would fail on every migration PR by design. That rules out comparing production
+      against the **PR head** and nothing else. Compare production against **`origin/main`'s**
+      migration set and the PR's own file is not in the comparison, so there is no false positive —
+      and it would have fired on #73, where `main` already carried `tour_notes` and
+      `can_admin_tour_comment` and production carried neither. The review found this and it is the
+      door a future session would try first, so the closed one is reopened here rather than left
+      shut by a wrong sentence. The other two remain: a post-merge job on `main`, which catches it
+      minutes late rather than never, or a gate that pushes before Vercel finishes deploying — and
+      Vercel starts on the push, so there is nothing to hang that gate on without moving the deploy
+      behind CI.
+      **Every form needs a production credential, which is the decision this entry is really
+      asking for.** `supabase migration list --linked` needs an access token and **not** the
+      database password, which this entry claimed until its review ran it: the CLI mints a
+      short-lived role through `POST /v1/projects/<ref>/cli/login-role` and `--password` is
+      optional. That does not soften the point — an access token is a _broader_ production
+      credential than a read-only database password, not a narrower one. PostgREST's OpenAPI root
+      takes the **secret** key and answers `{"message":"Secret API key required"}` to a publishable
+      one (AGENTS.md), and it answers a different question: it serves the schema PostgREST is
+      exposing, tables and columns and enums, so it can say whether `tour.notes` is there and cannot
+      say which migration version production is on. Only `migration list --linked` or a read of
+      `supabase_migrations.schema_migrations` does that. So even the most passive version of this check means CI holds something that can
+      read production, and the active version — running `db push` from CI — means CI holds something
+      that can DDL it. That is a real trade against the current position, where the only thing with
+      production write access is a laptop. Worth deciding rather than defaulting into.
+      **The cheap intermediate, if the credential question stalls**: a `pre-push` hook addition, or a
+      line in the PR template, that refuses or warns when `supabase/migrations/` holds a file the
+      deployed project does not report. **Against `origin/main`, not against the working branch** —
+      the first draft of this said "newer than the newest one the deployed project reports", which
+      on a feature branch is that branch's own migration every time, the exact false positive the
+      paragraph above just finished being wrong about. Same fix, same reason, and the review caught
+      them as one. It is the same check with the credential on the laptop that already has it, and
+      it moves the failure from "hours later, silently" to "before you merge".
+
+- [ ] **M2-36** A Changeset can be right about everything except which Day it is on, and the review
+      screen has no way to say so. Raised from use: "I just tried to drop in an email and it got the
+      date totally wrong. All the items were correct but on the totally wrong date, and I had no way
+      to change it."
+      **The screen offers three verbs and none of them is "not that one".** `/changeset/[id]` draws
+      APPROVE and REJECT per item, REJECT ALL in the header — over what is still undecided, not per
+      item, which is `RejectRemaining` and takes a Changeset id — plus WRITE for the Changeset
+      (M2-05, M2-06). So an
+      item whose only defect is one reference column has exactly the same two answers as an item that
+      is wrong in every particular. And `apply_changeset` refuses while anything is undecided, so a
+      queue where every item carries the same wrong `day_id` is a queue that has to be rejected
+      whole — which costs another model call to redo and may make the same mistake again.
+      **The database already permits the edit; only the screen does not.** `changeset_item.proposed`
+      is `jsonb` and `changeset_item_update_admin` admits any Tour admin, so correcting a value is a
+      PostgREST call a reviewer could make today by hand. The two guards that matter hold whichever
+      way it is written, because both are CHECKs rather than screen logic:
+      `changeset_item_proposes_no_reserved_columns` still refuses `tour_id` and `auth_user_id`, and
+      `changeset_item_proposes_no_create_only_columns` still refuses `person.email` on an update.
+      That is worth knowing before designing anything — this is a UI gap, not a schema one.
+      **The suite already measures the wrong-existing-Day landing, and this entry said it did not
+      until its own review checked.** That was the entry's stated half-to-fix-first and it was
+      false: `scripts/eval-cases.ts` asserts `day_id` in four places across three cases — `:479` and
+      `:525` against `FIXTURE.sonomaDay`, `:661` and `:663` on `accommodation_booking` and `travel`
+      — and `says()` is string equality against the resolved uuid, so an item on the wrong existing
+      Day fails. The comment at `:470` says outright that leaving `day_id` out "was the hole a review
+      found", so this was found and closed once already and the entry proposed rediscovering it.
+      `day-that-is-not-on-the-tour` is the one case where the reading looked right and is not: its
+      Source describes a show on the 8th, a date the Tour does not have, so an Event on _any_
+      existing Day is a `create` and the `never` invariant catches it. Its own `about` says so.
+      **What is genuinely missing is narrower, and it is this Source rather than a whole arm.** The
+      suite grades wrong-Day landings on sources it already has; it has no case shaped like the one
+      that produced this bug — a Source whose dates the model resolved to the wrong existing Day of
+      a Tour that _does_ have them. M2-14 measured the invention half at 5 of 20 before its prompt
+      fix and 0 of 20 after; that is the arm this would extend, not open.
+      **And the Source that produced this one is still on disk.** ADR
+      0003 keeps a Source verbatim and M2-01 built the table for it, so the email is recoverable and
+      this is reproducible rather than anecdotal — `source.content` for a paste, the bucket object
+      for a file. **What went wrong is not yet known** and the case is what would establish it: a
+      relative date the model resolved against the wrong anchor, an ambiguous one, a Source with no
+      date where it guessed, or a misread handle in the grounding context are four different bugs
+      with four different fixes, and one of them is a prompt change rather than a screen.
+      **Three shapes for the screen, and the ask names the third.** _Edit the value in place_ is the
+      smallest and reuses the card that already renders before-and-after. _A Day picker on the
+      reference column_ is narrower still and fits this bug exactly, since the defect is one column
+      and not the item; it is close kin to the entity-resolution conversion M2-05 asked for and
+      M2-06 still records as not built, and inherits the three constraints M2-06 sets out. Not
+      M2-24, which this entry cited until its review checked and which is about `visibility` drawn
+      as free text. _A chat on the
+      Changeset_ is what was asked for and is the one that matches "chat-first data entry", the
+      sentence AGENTS.md opens its own description with — `AGENTS.md:13`, because lines 1-9 are the
+      injected Next.js block and this entry said "first line" until its review resolved the
+      pointer.
+      **What the chat drags in, none of it a reason not to build it.** It is a model call per turn,
+      on the one path in this app that costs money — and the deployed path is uncapped, because the
+      $50 key covers the laptop and production authenticates by OIDC (M2-07 records that as a
+      deliberate call). It needs the same grounding context the extraction had, or a correcting turn
+      re-invents the Days the prompt was taught not to create. It is a second model surface with no
+      eval arm, where the first one has ten cases and a probe. And it needs an answer to the
+      provenance question the other two shapes need as well.
+      **That question is the one thing here that is not a matter of taste.** `apply_changeset` writes
+      `source_id` from the Source for every create, and M2-01's own words are that null there means
+      "a human put this here" rather than missing data. A value a human corrected on the review
+      screen is neither: the record came out of the email and that field did not. Three answers are
+      available and none is obviously right — leave `source_id` alone and accept that it now means
+      "mostly from here", clear it and lose the trace on the eight fields that were right, or record
+      the correction on `changeset_item` where `applied_id` already lives, which is where M2-01 puts
+      "the other half of provenance". **The middle one may not be available**, which the review
+      raised and did not settle: ADR 0003 says "every written record retains a reference to its
+      Source, so any field can be traced back to the email or image behind it", and whether that is
+      a hard invariant or a design intent decides whether clearing `source_id` is a choice at all.
+      Read the ADR before counting to three. Decide it before drawing anything, because all three
+      shapes hit it.
 
 - [x] **M2-37** The unresolved chip asks a question the app has no way to answer. Reported while
       using it, against 31 Aug on the deployed tour: "it displays 'Desination?' and i don't see any
