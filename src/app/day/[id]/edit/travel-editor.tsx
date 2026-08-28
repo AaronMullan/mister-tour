@@ -19,9 +19,11 @@ import { StaffOnlySwitch } from "./visibility-toggle";
  * `day-notes.tsx:12` and `tour-notes.tsx` state theirs rather than citing an approval that does not
  * exist. That artboard draws DAY TYPE, SCHEDULE, VENUE, HOTEL and NOTES. It has no TRAVEL card —
  * the word appears on it once, as a day-type chip. `design/Main.dc.html` has no TRAVEL section
- * either, and `day-sheet.ts` says so at the top of `travelLines`: the Day Sheet's travel block was
+ * either, and `day-sheet.ts` says so above `TRAVEL_MODE_LABEL`: the Day Sheet's travel block was
  * already built in HOTEL's shape for want of a drawing. This is the editing half of that same
- * decision, built in the schedule table's shape for the same reason.
+ * decision, built in the schedule table's shape for the same reason. (**The read side has since
+ * left HOTEL's shape** — M2-41 groups it by who is on each leg — and this editor deliberately has
+ * not followed: it edits one record at a time, so a grouping is not a thing it can have.)
  *
  * **The cost of not having it is what M2-22 measured**: no file under `src/` wrote `travel` at all,
  * so the only route in was `/chat` — paste the email, approve the Changeset — and a Travel leg's

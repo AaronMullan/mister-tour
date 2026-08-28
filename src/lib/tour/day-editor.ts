@@ -44,7 +44,8 @@ export const DAY_EDITOR_COLUMNS = `
  *
  * **The two readers do different things with that, and the difference is the point rather than an
  * inconsistency** — this sentence claimed they both dropped it, which was wrong about its only
- * editor and was caught by PR #73's triage. The Day Sheet drops the row (`assignmentLabels` in
+ * editor and was caught by PR #73's triage. The Day Sheet drops the row, and since M2-41 re-files the
+ * whole leg under `Nobody named` and drops the other riders' seats with it (`peopleOn` in
  * `day-sheet.ts`), because a seat number with nobody against it is a labelled blank and
  * `venueContactsOf` already settled that. The **editor** draws it as an unnamed row, because that
  * row carries a REMOVE button and dropping it would leave an admin looking at a leg with a passenger

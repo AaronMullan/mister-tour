@@ -15,7 +15,8 @@ import {
   isAllStaff,
   joinParts,
   scheduleRows,
-  travelLines,
+  travelGroups,
+  travelLegs,
 } from "@/lib/tour/day-sheet";
 
 /**
@@ -176,43 +177,96 @@ export function daySheetText(day: SheetDay, tourName: string | null): string {
     );
   }
 
-  const travel = travelLines(day);
+  const travel = travelGroups(day);
+  /* The flat list, for the two badge helpers and the empty check — see `travelLegs`. */
+  const legs = travelLegs(travel);
 
-  if (travel.length > 0) {
+  if (legs.length > 0) {
     blocks.push(
       section(
         "Travel",
-        travel.flatMap((leg) => [
-          // The marker rides with the headline rather than trailing the line, which is where the
-          // screen puts it and where a reader skimming the left edge will actually see it.
-          joinParts([
-            joinParts(
-              [
-                `${leg.headline}${leg.arrivesNextDay ? " (arrives next day)" : ""}`,
-                entryMarker(travel, leg.visibility),
-              ],
-              " ",
-            ),
-            leg.meta,
+        travel.flatMap((group) => [
+          /*
+           * WHO, ON ITS OWN LINE AND FIRST (M2-41). The screen made the name the loudest thing in
+           * the block and this is the same decision in a medium with no sizes: it goes above the
+           * legs it owns rather than under them. The colon is doing the work the type ramp does
+           * over there — `Rae Okafor · Casey Lindqvist:` says what follows belongs to them, where a
+           * bare name line reads as another leg.
+           *
+           * **This export is where "who" matters most, not least**, which is the argument the old
+           * per-leg version already made: the point of it is that the crew read the day sheet in a
+           * group chat, and "who is on the 06:40" is exactly what somebody asks there.
+           *
+           * Null on a Day where nothing is assigned, so no heading appears where there is nobody to
+           * name — `section` filters null. **Not "exactly as it read before", which is what this
+           * said**: the leg line itself changed on every Day, because the time moved ahead of the
+           * mode and carrier. Found by PR #77's second review, and it is the same sentence corrected
+           * in three other places.
+           */
+          /*
+           * NO MARKER ON THE HEADING, which is a correction rather than an omission. It carried one
+           * when the whole group was staff-only in a mixed section, and on the fixture that put
+           * `(STAFF ONLY)` on four consecutive lines for a single leg — heading, route, seat, note.
+           * A group is a heading over records, not a record, so it does not carry one.
+           *
+           * **That takes it to three lines and not to one, which is what this said.** The marker
+           * travels per LINE here — the two comments below say so and are right — because a line is
+           * all a plain-text reader has; the screen's one-badge-per-record is a different medium, not
+           * a rule this file keeps. Measured: a staff-only leg with a seat and a note prints
+           * `(STAFF ONLY)` three times. Born false, and found by PR #77's third review.
+           */
+          group.heading ? `${group.heading.text}:` : null,
+          ...group.legs.flatMap((leg) => [
+            // The marker rides with the headline rather than trailing the line, which is where the
+            // screen puts it and where a reader skimming the left edge will actually see it.
+            joinParts([
+              joinParts(
+                [
+                  /*
+                   * `(arrives next day)` follows the TIME, not the route — it is about the arrival,
+                   * and the screen draws route → time → the phrase. Putting `times` after the
+                   * suffix read `PDX → LAX (arrives next day) 11:00 – 14:05`, which attaches it to
+                   * the destination; the comment below claiming this is "where the screen puts it"
+                   * was false for one release. Found by PR #77's review.
+                   */
+                  leg.headline,
+                  leg.times,
+                  leg.arrivesNextDay ? "(arrives next day)" : null,
+                  entryMarker(legs, leg.visibility),
+                ],
+                " ",
+              ),
+              leg.meta,
+            ]),
+            /*
+             * The seat rather than the name (M2-41), since the name is the heading above. Carries
+             * the marker for the reason the note below does: it is a separate line, so without one
+             * it sits unlabelled under a labelled headline.
+             */
+            ...(leg.details.length > 0
+              ? [
+                  joinParts(
+                    [
+                      /* `name` is null under a heading naming one person, and `joinParts` drops it
+                         — so this reads `12A` there and `Rae Okafor 12A` under a pair. */
+                      leg.details
+                        .map((entry) => joinParts([entry.name, entry.detail], " "))
+                        .join(" · "),
+                      entryMarker(legs, leg.visibility),
+                    ],
+                    " ",
+                  ),
+                ]
+              : []),
+            /*
+             * The note carries the marker too when the section is mixed. It is its own line, so
+             * without one it sits unlabelled below a labelled headline — and the whole claim of
+             * this export is that the marker travels with the data rather than with the layout.
+             */
+            ...(leg.notes ? [joinParts([leg.notes, entryMarker(legs, leg.visibility)], " ")] : []),
           ]),
-          /*
-           * Who is on it (M2-22), on its own line and carrying the marker for the reason the note
-           * below does: it is a separate line, so without one it sits unlabelled under a labelled
-           * headline. It is here at all because the point of this export is that the crew read the
-           * day sheet in a group chat rather than in the app, and "who is on the 06:40" is exactly
-           * what somebody asks there.
-           */
-          ...(leg.people.length > 0
-            ? [joinParts([leg.people.join(" · "), entryMarker(travel, leg.visibility)], " ")]
-            : []),
-          /*
-           * The note carries the marker too when the section is mixed. It is its own line, so
-           * without one it sits unlabelled below a labelled headline — and the whole claim of this
-           * export is that the marker travels with the data rather than with the layout.
-           */
-          ...(leg.notes ? [joinParts([leg.notes, entryMarker(travel, leg.visibility)], " ")] : []),
         ]),
-        isAllStaff(travel),
+        isAllStaff(legs),
       ),
     );
   }

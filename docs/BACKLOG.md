@@ -5960,6 +5960,231 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       decision this task owns**, and it is a real one: a filled green variant is a fourth entry in a
       table that has two, and `panel-button.tsx` already argues that its size and variant are not
       independent.
+- [x] **M2-41** The TRAVEL block on the Day Sheet answered "which aircraft type" more loudly than
+      "is this mine". Raised from use against a Day of three flights and a van: "the visual
+      information hierarchy in this area is not good. The main concern is who? Each person needs to
+      know what is happening to them."
+      **What was actually wrong, read off the screen rather than inferred.** The block drew route →
+      paperwork → who → note, so a name sat at `text-13 ink-soft` _beneath_ a full-width `text-14`
+      mono line carrying the carrier, "(operated by Alaska Airlines)" and a record locator — the longest
+      and loudest line in the block, and the one nobody needs at 05:00. The name shared its exact
+      treatment with the note under it, so the two read as one paragraph.
+      **Grouped by the passenger SET, not by person, and that is the decision the whole thing turns
+      on.** Filing each leg under everybody on it is two lines from the same starting point and
+      prints the shared van twice — the shape the request explicitly ruled out ("Rae with his
+      flights, Mari with his, then all of them with the van"). A set has one home, so a leg is drawn
+      once whatever the size of the group. `scripts/probe-travel.mts` asserts exactly that as a
+      property — four legs in, four legs out — and it was falsified before being believed: the
+      broken implementation was written, run, and failed seven of the twenty checks including that
+      one, with `shared` appearing twice in the id list.
+      **A Day with no assignments grows no heading it has no answer for**, which mattered more than it
+      looks. M2-22 shipped assignment a fortnight ago and most legs on the real tour still carry
+      nobody, so a version heading every one of them "Not assigned" would have made the common Day
+      worse in order to improve the rare one. The bucket earns its label only when some other group
+      has one, and it sorts last however early its legs depart — housekeeping does not interrupt two
+      people's mornings.
+      **A name is content and `Not assigned` is a label, so they are not drawn alike.** Every
+      uppercase tracked string in this app is a label — SCHEDULE, PRODUCTION, STAFF ONLY — and a
+      person is not one; `Contact` has printed names in body face since M1c-04. So a name takes body
+      face at the block's top ink with a hairline running off it, and the bucket takes the label
+      idiom. That is a deviation with nothing to deviate from: **TRAVEL has no artboard**, which
+      `day-sheet.ts` and `travel-editor.tsx` both already state from their own ends.
+      **The time came out of `meta` and travels with the route**, because it was the third thing
+      joined into that mono line and therefore the part that wrapped. A time is the second question
+      anybody asks of a leg, after whose it is.
+      **The plain-text export follows, and it is where "who" matters most rather than least** — the
+      point of it is that the crew read the sheet in a group chat, and "who is on the 06:40" is
+      exactly what gets asked there. One correction fell out of building it: the group heading
+      carried a STAFF ONLY marker at first, which put `(STAFF ONLY)` on four consecutive lines for a
+      single leg. The screen draws one badge per record, so the export does too; a group is a
+      heading over records and not a record.
+      **THE FIRST VERSION NEVER GROUPED ANYTHING, and the probe passed 20 of 20 against it.** Found
+      twice over — once while preparing the `Everyone` change, once by PR #77's review, which reached
+      it from the other end. The key was built from the JUNCTION row's id, which is a fresh uuid per
+      assignment; so two legs carrying the same person could never share a key, and the Day that
+      raised this task drew one heading per flight with the same name over each — worse than what it
+      replaced, because the repeated thing is now the loudest. Measured before it was believed:
+      two groups, headed "Rae Okafor" and "Rae Okafor".
+      **The probe was blind to it because every fixture had a distinct passenger set**, so four legs
+      in and four legs out was satisfied by any one-leg-one-group mapping — including one that merges
+      nothing. It caught the wrong implementation that was tried and missed the one that shipped,
+      which is AGENTS.md's PR #47 lesson landing on the other side of the same file. The property is
+      asserted directly now — the same person on two legs, the same pair on two legs, and fewer
+      groups than legs — and those cases were written first and watched fail.
+      **`Everyone` when the leg carries the whole party**, asked for from use once the block was
+      readable. The roster is `day.tour.tour_person`, already in `DAY_SHEET_COLUMNS` because CONTACTS
+      renders it, so it costs no second query — and the same `person_id` that fixes the key is what
+      makes the comparison possible at all. **Set equality, never a count match**: three riders one of
+      whom is not on the roster is not everyone even where the roster is three. **And never for a
+      group of one** — on a solo tour the single Person is technically the whole party, and the word
+      is strictly less useful than their name. An unreadable roster never answers it.
+      **A leg whose riders all fail to resolve is NOT a leg nobody is on**, and it was about to be
+      labelled as one. `person` is nullable because the embed is, so RLS dropping every rider left the
+      leg in the empty bucket under the "Not assigned" label — turning an absence of information into
+      an affirmative false claim, on a screen whose whole job is telling people what is true. It keys
+      separately now and stays headingless, which is what the block drew before this task.
+      **The second review found that the first fix for that had made things worse, and the third
+      version is simpler than either.** Round two gave a leg whose riders all fail to resolve a
+      headingless bucket of its own — which was emitted directly after the last named group with no
+      separator at all in the export and 6px on screen, so those legs read as belonging to the person
+      named above them. A stronger false claim than the "Not assigned" it replaced. Both buckets
+      carry a label now and neither label is a claim about people: "Not assigned" says the rows are
+      not there, "Nobody named" says they are there and could not be read. **One rule decides
+      whether a bucket is labelled at all — unless it is the only group on the Day** — which replaces
+      two rules that between them produced a headingless group in the middle of the block.
+      **And a leg is filed under its passenger set only if EVERY rider resolves.** Round two fixed
+      the all-null case and left the partial one, so a leg carrying three riders one of whom was
+      orphaned came out headed by the two that did resolve — a set that is wrong rather than
+      incomplete, merged with a genuinely different leg carrying only those two. The cost is stated
+      rather than hidden: such a leg loses its seat line as well. **Not "because the app cannot say
+      whose seat it is", which is what this said and is false** — on a leg carrying one rider who
+      resolved and one who did not, it can and it knows. It is a policy: the app will not attribute a
+      leg it cannot fully read. Whether that is the right policy is M2-43, raised by PR #77's third
+      review rather than answered inside it, because every alternative is a new shape and this is the
+      third round on one block. **This is reachable rather than theoretical** — `travel_person_insert_admin` needs
+      only `can_admin_day` and does not require the Person be on the Tour, and `/chat` can propose a
+      `person` and a `travel_person` together, so an orphaned rider resolves for nobody including the
+      admin who created them.
+      **Two Persons sharing a `full_name` split one passenger set into two identically-headed
+      groups**, which is the junction-versus-Person confusion surviving in the sort tiebreak: names
+      tie, the tiebreak falls to the junction row's id, that differs per leg, and the key was the join
+      of ids in that order. The key sorts the ids now, so it cannot depend on how the names read.
+      **HOTEL is untouched by the restructure and IS touched in one place**, which is the honest
+      version of a sentence that said "deliberately untouched" flat. `peopleOn` dropping a blank
+      `full_name` reaches `assignmentLabels`, so a blank-named guest in room 412 no longer prints as a
+      bare `412` on the hotel card — a room number with nobody against it, which is the labelled blank
+      that function's docstring already says it drops. Measured both ways by PR #77's fourth review.
+      `room_count` is a separate fact in `meta`, so the booking still says how many rooms there are.
+      **The restructure itself stops at TRAVEL.** `bookingLines` still returns
+      `people` and the card still prints `Rae Okafor 412` under the confirmation code. One booking to
+      a Day is the ordinary case, so the hierarchy problem this task fixes does not arise there yet —
+      and pulling it in would mean rewriting a second block inside a PR that already rewrites one,
+      which is how one round becomes four.
+- [ ] **M2-43** A Travel leg with one unreadable rider tells the reader less than the app knows.
+      Raised by PR #77's third review, which recommended recording it rather than fixing it inside a
+      PR already on its third round — the reasoning is AGENTS.md's, that a triage which changes the
+      approach is a new task.
+      **What happens today.** `travelGroups` files a leg under its passenger set only if every rider
+      resolves; otherwise the leg goes to the `Nobody named` bucket and its `details` are dropped. So
+      a leg carrying Rae in 3C and one orphaned rider renders with no name and no seat, where before
+      M2-41 it printed `Rae Okafor 3C`. Three things fall out and none is obviously right.
+      **The label is a policy wearing a fact's clothes.** `Nobody named` reads as "the app could not
+      read who", and on this leg it read one of them fine. The comment in `day-sheet.ts` says so now,
+      which is honest and is not the same as being good.
+      **Real data disappears.** The seat is the one thing on a travel line a crew member is looking
+      for at 05:00, and it is dropped to avoid making a claim about the set.
+      **Different sets are merged.** Every partially-read leg and every wholly-unread leg on a Day
+      land in one bucket, so three genuinely different passenger sets draw as one group. Round two of
+      that PR objected to a partial leg merging with one other leg; this merges it with all of them.
+      **The alternatives are all new shapes**, which is why none was taken: a per-leg bucket key, a
+      heading that names who it can and marks the rest (`Rae Okafor +1`), or refusing to draw the leg
+      at all. Each is a decision about what the sheet promises, not a line to correct.
+      **An arrival with no departure renders as if it were a departure**, which is the one thing in
+      this entry that could mislead somebody standing in an airport. `joinParts` drops the missing
+      half and leaves a bare `11:00`, so a leg that only knows when it lands reads exactly like a leg
+      that leaves then. Pre-existing — `travelLines` has joined the two ends since M1c-04 — and M2-41
+      made it louder by pulling the time out of the mono line into the block's brightest ink. It is a
+      `probe:travel` case (`an arrival alone is indistinguishable`), so whoever takes this has a
+      check to turn green rather than a sentence to trust. Raised by PR #77's fourth review, which
+      reached it by reading; the assertion is what settled it.
+      **Two smaller things belong here.** The plain-text export throws `heading.kind` away, so `Rae:`
+      and `Nobody named:` are formally identical there while the whole argument on the screen is that
+      a name and a label are not drawn alike — the export already has a label idiom (`TRAVEL`,
+      `(STAFF ONLY)` are uppercase) and the field is sitting there. And the reachability that makes
+      all of this live is worth closing at the source: `travel_person_insert_admin` requires only
+      `can_admin_day` and does not require the Person be on the Tour, so `/chat` can propose a
+      `person` and a `travel_person` together and produce a rider `person_select_colleague` admits
+      for nobody — including the admin who created them.
+- [ ] **M2-42** The model writes the whole confirmation email into `travel.notes`, so the Day Sheet
+      prints the same facts twice. Seen on production while M2-41 was being drawn, and it is an
+      extraction problem wearing a layout problem's clothes — no arrangement of the block fixes it.
+      **The instance.** A leg whose `people` line reads `Rae Okafor 14C` carries a note reading
+      "Rae Anne Okafor. Seat 14C. Reservation code QZRTWM. Embraer EMB 175. Economy." —
+      the name a second time in a longer form, the seat a second time, and a reservation code that
+      has a column of its own in `reference`. Another on the same Day restates the departure
+      terminal, the frequent flyer number and the reservation code twice within one sentence.
+      **So the question is what `notes` is FOR**, and the answer the extraction prompt is giving is
+      "everything I read", which makes it a transcript rather than a note. `day-notes.tsx` has the
+      opposite and correct model for the Day's own note — the tour manager's own words. The fix is
+      most likely in `src/lib/tour/extract.ts`'s column description rather than anywhere on a screen,
+      and it wants a case in `scripts/eval-cases.ts` so it stays fixed.
+      **Worth knowing before starting: this is grading model output, so `npm run probe:eval` is the
+      instrument** and it costs about fifty cents a pass against a gateway key with a $50 monthly
+      cap (AGENTS.md). Do not go at it by rewriting the prompt and reading one flight.
+- [ ] **M2-44** The Tour view says what each Day is and never whether it is ready, so the screen a
+      tour manager opens twenty times a day cannot answer the question they are opening it with:
+      what is still missing. Designed and not built — the canvas is at
+      (private design canvas, not published) and carries seven
+      artboards: the screen, the state matrix, the six travel modes, admin-versus-crew, and the two
+      placements this one was chosen over.
+      **Five requirements, in five fixed slots, in this order** — travel, accommodation, schedule,
+      venue, assigned. Each is a question the schema can already answer. Travel is a `travel` row on
+      a travel Day. Accommodation is an `accommodation_booking` on every Day but the last. Schedule
+      is an `event` carrying `kind = 'set'` on a show Day. Venue is `day.venue_id` plus
+      `venue.address` plus a `venue_person` to ring. Assigned is `travel_person` and
+      `accommodation_booking_person` on any Day holding a Travel or a booking. **A requirement that
+      does not apply draws nothing and keeps its slot**, which is the whole of what makes the column
+      readable down eight rows.
+      **Three states, and no new colour, because the palette already had all three.** `green` is
+      confirmed, `unresolved` is a human still has to decide this — the same amber as the chip
+      already on that screen — and `faint` is not-yet-actionable. Missing and partial are the hollow
+      glyph in those two colours; done is a filled silhouette in green. **Done knocks its interior
+      detail out in the row's own surface** rather than in a second stroke colour, so one mark reads
+      the same on `ground`, on `stripe` and on today's `selected` row. That is the trick the TODAY
+      badge and the Changeset's APPROVED tick already use, and it is what stops this needing a
+      surface-aware icon component.
+      **Placement is direction A: a trailing cluster, right edge on the gutter.** It costs the venue
+      name 94px — `Alder Creek Estate Winery` is about the longest that still fits — and it buys a
+      column of glyphs that runs dead straight, which is the only reason a gap is findable without
+      reading. **Today's row stacks the TODAY badge above the cluster instead of beside it**: side by
+      side the two want 160px and the venue name truncates to three words, stacked they want 94px and
+      the cluster's right edge stays on the gutter, so the column runs straight through the one row
+      the screen draws differently. The two rejected placements are on the canvas with their costs
+      written on them rather than described here.
+      **The travel slot draws the Travel record's own `mode`**, six glyphs, and the artboard shows
+      each at 22px and again at the 14px that ships. `travel.mode` is `not null default 'flight'`, so
+      the plane is the schema's own default rather than a fallback the design invented — and it is
+      what the missing state draws too, because a Day with no Travel row has no mode to read.
+      **A Day can hold several Travel records** and the design draws the first by departure time; a
+      flight and the drive from the airport is the ordinary case, so this is a call worth confirming
+      rather than a fact.
+      **Admin only, gated on `canAdminTour`** — which this page already calls for the note panel, so
+      it costs no query. Fold its third answer to false the way the page already does: the reader who
+      cannot be confirmed as an admin gets the row exactly as it is today, which asserts nothing.
+      **Three things the design deliberately did not settle.** Accommodation is drawn as not
+      applicable on the final travel-out Day, because the party goes home — wrong if anybody
+      overnights before an early flight. Travel is required on travel Days only, so a show Day with a
+      four-hour drive shows an empty slot; requiring it everywhere would put a permanent gap on five
+      of eight rows. And the partial thresholds are prose on the artboard rather than anything the
+      schema enforces — a booking with no `confirmation_code`, a Travel with no times, a Venue with
+      no contact — so whoever builds this is choosing them, not reading them.
+      **The real cost is queries, and it should be designed before a line of this is written.** The
+      page makes two reads today: the Tour's Days, and Events for today alone. Readiness asks about
+      `event`, `travel`, `accommodation_booking`, `travel_person`, `accommodation_booking_person` and
+      `venue` across the whole routing. Prefer embeds on the `day` select already there over six more
+      round trips, remembering that a PostgREST embed is named after the table and that M1a-09's
+      composite keys are why `venue:venue_id(...)` returns PGRST200. RLS answers every one of them,
+      so there is no filter to write and an empty result is an answer (ADR 0002).
+      **Accessibility is a decision here and `src/app/icons.tsx` does not already answer it.** Every
+      glyph in that file is `aria-hidden` because it sits beside its own label; these five sit beside
+      nothing, inside a link whose accessible name is already the day, the place and the day type.
+      Naming all five makes that name fifteen words on every row; hiding all five puts the
+      information nowhere for a reader who cannot see it. The likely shape is one `sr-only` sentence
+      per row naming only what is not done, which is also the only part worth saying aloud.
+      **Print is probably `print:hidden`**, on the changed dot's argument: a printed tour list has no
+      reader who can act on a gap. Same call, one line, worth making deliberately rather than by
+      omission.
+      **On the seeded tour every mark is missing, and that is correct rather than broken.** The seed
+      holds no Travel, no bookings, no Events and no venue addresses on purpose (ADR 0003), so a
+      local run of this screen is a wall of `faint` glyphs. `supabase/fixtures/` exists for exactly
+      this and does not run here — the docker form in AGENTS.md does. The canvas says the same thing
+      in an annotation, because the states drawn on its rows are illustrative and its venue names,
+      dates and day types are the seed's.
+      **The artboards are not in `design/`.** They are the canvas linked above, which is not one of
+      the six approved screens. `src/app/icons.tsx` opens by saying every path in it is traced from
+      an artboard, so either the `.dc.html` files come into `design/` with this task or that file's
+      comment says where these five came from instead. Do not let it say "traced from an artboard"
+      about something nobody can open.
 
 ---
 

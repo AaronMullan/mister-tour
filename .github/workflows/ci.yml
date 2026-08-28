@@ -42,18 +42,22 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
-      # The two assertions in this repo that run a lib function, fail on the answer, and can run
-      # here — the other checks of this kind are type-level (`src/lib/supabase/types.ts`), and
+      # The assertions in this repo that run a lib function, fail on the answer, and can run here —
+      # the other checks of this kind are type-level (`src/lib/supabase/types.ts`), and
       # `probe:eval` does exit non-zero but costs about fifty cents a pass and needs a gateway
-      # credential CI deliberately has not got. Neither of these needs a database, a network or a
+      # credential CI deliberately has not got. None of these needs a database, a network or a
       # model call, so together they cost a second and gate every PR.
       #
       # `probe:dates` is here because the distinction it guards was got wrong six times, each time
       # invisibly, because nothing ran it. `probe:repair` (M2-15) guards the one place model output
       # is unwrapped by hand before it becomes rows a human approves: its negative cases pass only
-      # while that unwrapping still ends in a real schema validation.
+      # while that unwrapping still ends in a real schema validation. `probe:travel` (M2-41) guards
+      # a property rather than a format: a Travel leg belongs to a SET of people, so it is drawn
+      # once however many are on it — and the wrong implementation is two lines away, looks right on
+      # screen, and silently prints the shared van under both names.
       - run: npm run probe:dates
       - run: npm run probe:repair
+      - run: npm run probe:travel
 
   # The gate that matters. Brings up a throwaway Postgres, replays every migration from zero, and
   # runs the RLS suite against the result — so this checks the migrations as well as the policies.

@@ -6,6 +6,7 @@ import { after } from "next/server";
 import { DayTypeChip } from "@/components/day-type-chip";
 import { StaffOnlyBadge } from "@/components/staff-only-badge";
 import { UnresolvedChip } from "@/components/unresolved-chip";
+import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { canAdminDay } from "@/lib/tour/day-editor";
 import type { Visibility } from "@/lib/supabase/types";
@@ -28,7 +29,8 @@ import {
   isAllStaff,
   joinParts,
   scheduleRows,
-  travelLines,
+  travelGroups,
+  travelLegs,
 } from "@/lib/tour/day-sheet";
 
 import { ChevronLeftIcon, NoteIcon } from "../../icons";
@@ -108,7 +110,9 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
   const contacts = contactsOf(day);
   const venueContacts = venueContactsOf(day);
   const mayEdit = await canAdminDay(supabase, id);
-  const travel = travelLines(day);
+  const travel = travelGroups(day);
+  /* The flat list, for the two badge helpers and the empty check — see `travelLegs`. */
+  const legs = travelLegs(travel);
   const bookings = bookingLines(day);
 
   /*
@@ -269,31 +273,91 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
        * is therefore still honoured in. A mixed section labels the records instead, because a rule
        * saying STAFF ONLY over a booking the whole tour can read is worse than no badge at all.
        */}
-      {travel.length > 0 && (
-        <Section label="Travel" badge={sectionBadge(travel)}>
-          {travel.map((leg) => (
-            <div key={leg.id} className="flex flex-col gap-1">
-              <p className="text-15 flex flex-wrap items-baseline gap-2">
-                <span>{leg.headline}</span>
-                {leg.arrivesNextDay && <span className="text-dim text-13">arrives next day</span>}
-                {changedSince(leg.updated_at, viewedAt) && <ChangedChip />}
-                {entryBadge(travel, leg.visibility)}
-              </p>
-              {leg.meta && <p className="text-dim text-14 font-mono">{leg.meta}</p>}
+      {legs.length > 0 && (
+        <Section label="Travel" badge={sectionBadge(legs)}>
+          {travel.map((group) => (
+            <div key={group.key} className="flex flex-col gap-1.5">
               {/*
-                Who is on it (M2-22), which the schema could not say until this task and which is
-                the answer to "I tried adding a flight. It wasn't attached to any person." Drawn
-                under the times and above the note, in the same ink as a venue contact's line,
-                because it is the same kind of fact: a name and a detail beside it.
+                WHO, AND IT IS THE LOUDEST THING IN THE BLOCK (M2-41). Raised from use against a Day
+                of three flights and a van: "the main concern is who — each person needs to know
+                what is happening to them." It was drawn leg-first, so a name sat at `text-13
+                ink-soft` under a full-width mono line of carrier and record locator, and read as
+                part of the paperwork rather than as the answer.
 
-                Absent rather than empty when nobody is assigned, which is most legs on this tour.
-                A TRAVEL block reading "nobody is on this" would be a sentence about the record
-                keeping rather than about the day.
+                A NAME IS CONTENT AND `Not assigned` IS A LABEL, so they are not drawn alike. Every
+                uppercase tracked string in this app is a label — SCHEDULE, PRODUCTION, STAFF ONLY —
+                and a person is not one; `Contact` has printed names in body face since M1c-04.
+                So a name takes body face at the block's top ink, and the housekeeping bucket takes
+                the label idiom the rest of the screen uses for its headings.
+
+                `h3` because `Section` already owns a level-2 heading. Without it these are loose
+                text, and this is the one block on the sheet a reader navigates by name.
               */}
-              {leg.people.length > 0 && (
-                <p className="text-ink-soft text-13 text-pretty">{leg.people.join(" · ")}</p>
+              {group.heading && (
+                <div className="flex items-center gap-2.5 pt-1">
+                  <h3
+                    className={cn(
+                      HEADING[group.heading.kind],
+                      group.heading.kind === "people" ? "min-w-0 text-pretty" : "shrink-0",
+                    )}
+                  >
+                    {group.heading.text}
+                  </h3>
+                  <span aria-hidden className="bg-rule-soft h-px grow" />
+                </div>
               )}
-              {leg.notes && <p className="text-ink-soft text-13 text-pretty">{leg.notes}</p>}
+
+              {group.legs.map((leg) => (
+                <div key={leg.id} className="flex flex-col gap-0.5">
+                  <p className="text-14 text-ink-soft flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                    <span>{leg.headline}</span>
+                    {/* The time travels with the route rather than trailing a mono line that wraps
+                        — the second question anybody asks of a leg, after whose it is. */}
+                    {leg.times && <span className="text-ink text-14 font-mono">{leg.times}</span>}
+                    {leg.arrivesNextDay && (
+                      <span className="text-dim text-13">arrives next day</span>
+                    )}
+                    {changedSince(leg.updated_at, viewedAt) && <ChangedChip />}
+                    {entryBadge(legs, leg.visibility)}
+                  </p>
+                  {leg.meta && <p className="text-dim text-13 font-mono">{leg.meta}</p>}
+                  {/*
+                    The seat, not the name (M2-41) — the name is the heading above. Under a group of
+                    one this is a bare `12A`, and under a group of several it is prefixed, which is
+                    `travelGroups`' decision rather than this component's.
+                  */}
+                  {leg.details.length > 0 && (
+                    <p className="text-13 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      {leg.details.map((entry, index) => (
+                        /* Keyed by position, because `name` is not unique — two Persons sharing a
+                           `full_name` on one leg produced two identical keys (PR #77's review). The
+                           list is derived and re-ordered only by a re-render, so index is safe. */
+                        <span key={index} className="flex items-baseline gap-1.5">
+                          {index > 0 && (
+                            <span aria-hidden className="text-faint">
+                              ·
+                            </span>
+                          )}
+                          {/* Body face for the name and mono for the seat — the heading above
+                              argues that a name is content, and this line printed one in
+                              `font-mono text-dim` until PR #77's review pointed at it. */}
+                          {entry.name && <span className="text-ink-soft">{entry.name}</span>}
+                          {/*
+                            `ink-soft`, not `dim`. At `dim` this line was byte-identical to the
+                            `meta` line directly above it — measured on the seed Day, `Drive` and
+                            `driver` both IBM Plex Mono 13px `rgb(143,160,170)` — which is the
+                            content-versus-paperwork collapse this task exists to remove,
+                            reintroduced one line down. A seat is a fact about a person; the
+                            carrier and the mode are the record's paperwork.
+                          */}
+                          <span className="text-ink-soft font-mono">{entry.detail}</span>
+                        </span>
+                      ))}
+                    </p>
+                  )}
+                  {leg.notes && <p className="text-dim text-13 text-pretty">{leg.notes}</p>}
+                </div>
+              ))}
             </div>
           ))}
         </Section>
@@ -320,6 +384,26 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
     </main>
   );
 }
+
+/**
+ * The two kinds of TRAVEL group heading (M2-41), chosen once from a table rather than layered — `cn`
+ * joins and does not resolve.
+ *
+ * `people` is content and takes body face: every uppercase tracked string in this app is a label,
+ * and a person is not one — `Contact` has printed names in body face since M1c-04. `label` is the
+ * app talking about the record instead of naming anybody, so it takes the label idiom the rest of
+ * the screen's headings use.
+ *
+ * **`label` is `SectionRule`'s `tone="dim"` branch written out by hand, and that is a knowing
+ * duplication rather than an oversight** (PR #77's third review asked). The primitive hardcodes
+ * `aria-level={2}` and this is a level-3 heading inside a section that already owns the level 2, so
+ * reusing it means giving it a `level` prop — a change to a component five screens share, made
+ * inside a PR about one block. If a third caller ever wants the same thing, that is the moment.
+ */
+const HEADING = {
+  people: "text-15 font-semibold",
+  label: "font-label text-dim text-12 tracking-20 font-semibold uppercase",
+} as const;
 
 /**
  * "Changed since you last read this" — the whole point of M1c-09, in one line under the header.

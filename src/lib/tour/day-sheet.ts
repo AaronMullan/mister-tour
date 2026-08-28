@@ -40,18 +40,18 @@ import type { TourDay } from "@/lib/tour/day-list";
  */
 export const DAY_SHEET_COLUMNS = `
   id, date, day_type, leg, city, timezone, notes, updated_at,
-  venue(name, city, address, notes, venue_person(id, role, person(full_name, phone))),
-  tour(name, tour_person(id, role, access, person(full_name, phone))),
+  venue(name, city, address, notes, venue_person(id, role, person(id, full_name, phone))),
+  tour(name, tour_person(id, person_id, role, access, person(id, full_name, phone))),
   event(id, title, starts_at_local, day_offset, timezone, location, notes, sort_order, kind,
         updated_at),
   travel(id, mode, reference, carrier, origin, destination,
          depart_at_local, depart_timezone,
          arrive_at_local, arrive_day_offset, arrive_timezone,
          notes, visibility, updated_at,
-         travel_person(id, seat, person(full_name))),
+         travel_person(id, person_id, seat, person(id, full_name))),
   accommodation_booking(id, confirmation_code, room_count, notes, visibility, updated_at,
                         accommodation(name, address),
-                        accommodation_booking_person(id, room, person(full_name)))
+                        accommodation_booking_person(id, person_id, room, person(id, full_name)))
 `;
 
 export type SheetEvent = {
@@ -108,15 +108,33 @@ export type SheetBooking = {
  *
  * `person` is nullable because the embed is: `person_select_colleague` admits everyone who shares a
  * Tour with the reader, so on a Day Sheet this is never null in practice — but it is the shape
- * PostgREST answers with, and `assignmentLabels` drops such a row rather than printing a seat with
- * nobody in it. The same call `venueContactsOf` makes, for the same reason.
+ * PostgREST answers with, and `peopleOn` drops such a row rather than printing a seat with nobody in
+ * it. The same call `venueContactsOf` makes, for the same reason.
+ *
+ * **What a dropped row MEANS changed at M2-41, and the consequence is written where it bites.** For
+ * a booking it is still a name that does not print. For a leg it decides which group the leg lands
+ * in, and a leg whose riders ALL fail to resolve must not fall into the bucket labelled `Not
+ * assigned` — somebody is on it, the reader just may not read who. `travelGroups` keys those
+ * separately for that reason; PR #77's review is why the distinction exists.
  */
-export type SheetAssignment = { id: string; person: { full_name: string } | null };
+export type SheetAssignment = {
+  /** The JUNCTION row's id — a fresh uuid per assignment, so it differs on every leg. */
+  id: string;
+  /**
+   * The PERSON's id, and the distinction is not pedantry: `travelGroups` keys its groups on this,
+   * and keying on `id` above is the defect PR #77's review caught. The two are both uuids and both
+   * typecheck, so nothing but this sentence and `probe:travel` tells them apart.
+   */
+  person_id: string;
+  person: { id: string; full_name: string } | null;
+};
 export type SheetTravelPerson = SheetAssignment & { seat: string | null };
 export type SheetBookingPerson = SheetAssignment & { room: string | null };
 
 /**
- * `Rae Whitcombe 12A`, in the order the names sort, for a leg or a booking.
+ * `Rae Whitcombe 12A`, in the order the names sort — for a booking, and for anything wanting one
+ * flat list of names. **Not for a Travel leg since M2-41**, which groups by who and puts the name in
+ * the heading; `peopleOn` below is the half the two still share.
  *
  * **Printed as names and not as a count**, which is the whole of M2-22: `room_count = 6` was already
  * on the booking and answered nothing, and "6 rooms" beside six names is two facts rather than one
@@ -129,15 +147,56 @@ export type SheetBookingPerson = SheetAssignment & { room: string | null };
 export function assignmentLabels(
   rows: (SheetAssignment & { seat?: string | null; room?: string | null })[],
 ): string[] {
+  return peopleOn(rows).map((row) => joinParts([row.name, row.detail], " ") ?? row.name);
+}
+
+/**
+ * The people on a set of link rows — resolved, ordered, and with their free-text column beside them.
+ *
+ * **One implementation, because there were briefly two.** `travelGroups` copied this body out while
+ * its docstring said the ordering "is `assignmentLabels`' rule", which is the sentence that stops
+ * being true the first time either copy changes — the argument `travelLegs` makes a few lines up
+ * about its own extraction. Caught by PR #77's review.
+ *
+ * A row whose Person did not resolve is dropped, which is `person_select_colleague` failing rather
+ * than a missing assignment, and matters to `travelGroups`: a leg whose riders ALL fail to resolve
+ * is not a leg nobody is on, and must not be labelled as one.
+ */
+function peopleOn(rows: (SheetAssignment & { seat?: string | null; room?: string | null })[]) {
   return rows
-    .filter((row) => row.person !== null)
-    .map((row) => ({
-      id: row.id,
-      name: row.person!.full_name,
-      detail: present(row.seat ?? row.room ?? null),
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-    .map((row) => joinParts([row.name, row.detail], " ") ?? row.name);
+    .flatMap((row) => {
+      /*
+       * **A blank name is dropped exactly as an unresolved row is**, one rule rather than two.
+       * `person.full_name` is `text not null` with no non-empty CHECK, and `extract.ts` validates it
+       * as `z.string().optional()`, so a model-proposed Person can carry `""`. On a Day Sheet's TRAVEL
+       * block it was invisible before M2-41, because every consumer went through `joinParts`, which
+       * drops a blank — until this task
+       * promoted the string to a heading, where it drew an empty `<h3>` over a hairline and led a
+       * pair with the separator (`" · Rae Okafor"`, measured). AGENTS.md's widening rule; found by
+       * PR #77's third review.
+       *
+       * **It was NOT invisible on the HOTEL card, and dropping it here changes that block too** —
+       * the one thing in M2-41 that reaches beyond TRAVEL, so it is said out loud rather than left
+       * for somebody to find. `assignmentLabels` falls back to the bare name, so a blank-named guest
+       * in room 412 printed as `412`: a room number with nobody against it, which is the "labelled
+       * blank" that function's own docstring says it drops. Measured both ways by PR #77's fourth
+       * review — `["412", "Rae Okafor 413"]` before, `["Rae Okafor 413"]` after. `room_count` is a
+       * separate fact in `meta`, so the booking still says how many rooms there are.
+       */
+      const name = present(row.person?.full_name ?? null);
+
+      return name === null
+        ? []
+        : [
+            {
+              id: row.id,
+              person_id: row.person_id,
+              name,
+              detail: present(row.seat ?? row.room ?? null),
+            },
+          ];
+    })
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
 /**
@@ -158,6 +217,8 @@ export type SheetDay = TourDay & {
     name: string;
     tour_person: {
       id: string;
+      /** Who is on the Tour, which is what `travelGroups` measures `Everyone` against. */
+      person_id: string;
       role: string | null;
       access: string;
       person: SheetPerson | null;
@@ -168,7 +229,7 @@ export type SheetDay = TourDay & {
   accommodation_booking: SheetBooking[];
 };
 
-type SheetPerson = { full_name: string; phone: string | null };
+type SheetPerson = { id: string; full_name: string; phone: string | null };
 
 /** Free text, trimmed, and empty is the same as absent — the rule `day-list.ts` sets out. */
 function present(value: string | null | undefined): string | null {
@@ -432,12 +493,17 @@ export function venueContactsOf(day: SheetDay): SheetContact[] {
 
 /**
  * No artboard draws a Travel record — `design/Main.dc.html` has SCHEDULE, VENUE and HOTEL, and
- * `design/DayEditor.dc.html` has no field for one either — so this section is built in HOTEL's
- * shape rather than invented from nothing: a section rule that carries the STAFF ONLY badge when
- * the record is staff-only, then a headline and a mono line under it. The backlog asks the Day
- * Sheet for travel and ADR 0002 makes it one of the two records the whole visibility split exists
- * for, so leaving it out would be leaving out the half of the screen that decision was written
- * about.
+ * `design/DayEditor.dc.html` has no field for one either. The backlog asks the Day Sheet for travel
+ * and ADR 0002 makes it one of the two records the whole visibility split exists for, so leaving it
+ * out would be leaving out the half of the screen that decision was written about.
+ *
+ * **It was built in HOTEL's shape until M2-41 and no longer is**, which is worth saying because the
+ * borrowed shape is what went wrong. HOTEL is one record a Day, so a headline and a mono line under
+ * it are enough; travel is several records with different people on them, and in that shape the
+ * person came out beneath the paperwork. It is grouped by who now — see `travelGroups`. This
+ * paragraph said "a headline and a mono line under it" until the change that stopped it being true,
+ * and was caught by the widening grep rather than by the review, because the sentence is nowhere
+ * near the lines that falsified it.
  */
 const TRAVEL_MODE_LABEL: Record<TravelMode, string> = {
   flight: "Flight",
@@ -451,14 +517,103 @@ const TRAVEL_MODE_LABEL: Record<TravelMode, string> = {
 export type TravelLines = {
   id: string;
   headline: string;
+  /**
+   * `11:40 – 14:05`, split out of `meta` by M2-41 and rendered beside the route rather than at the
+   * end of it.
+   *
+   * It used to be the last of three things joined into one mono line, so on a real leg — a carrier
+   * name, "(operated by Alaska Airlines)" and a record locator ahead of it — the time wrapped onto a
+   * second line and was the least findable fact in the block. A time is the second question anybody
+   * asks of a leg, after whether it is theirs, so it travels with the route.
+   */
+  times: string | null;
   meta: string | null;
   arrivesNextDay: boolean;
   notes: string | null;
-  /** Who is on it (M2-22). Empty where nobody has been assigned, which is most legs today. */
-  people: string[];
+  /**
+   * The per-person free-text column — a seat, `driver` — for the people on THIS leg (M2-41).
+   *
+   * Not the names, mostly. Those moved up to the group heading, which is the whole of M2-41: a name
+   * repeated on every leg under a heading that already says it is noise, and a seat is not. `name`
+   * is null where the group holds one person, because under a heading naming them `12A` needs no
+   * subject; it is filled where the group holds several and is then the only thing saying whose seat
+   * is whose. Empty where nobody on the leg has a detail, which is every leg on a Day whose
+   * assignments carry no seats.
+   *
+   * **A pair rather than a joined string**, so the screen can draw the name in body face and the
+   * seat in mono. It was one string, which made the sheet print a person's name in `font-mono
+   * text-dim` one line under a heading arguing that a name is content and takes body face — the
+   * task's own principle broken by the task, found by PR #77's review.
+   */
+  details: { name: string | null; detail: string }[];
   visibility: Visibility;
   /** Carried through so the Day Sheet can mark a leg that moved since the reader last read it. */
   updated_at: string;
+};
+
+/**
+ * The legs one set of people is on (M2-41), which is how the TRAVEL block is drawn rather than how
+ * it is stored.
+ *
+ * **Raised from use, against a Day carrying three flights and a van**: "the main concern is who —
+ * each person needs to know what is happening to them." The block was drawn leg-first, so the
+ * person was `text-13 ink-soft` beneath a full-width mono line of carrier and record locator, and
+ * the loudest fact about a 05:07 flight was which aircraft type it is.
+ *
+ * **Grouped by the passenger SET and not by person, which is the decision that makes this work.**
+ * Filing each leg under every person on it would print the van twice on a Day where two people
+ * share it — the shape the request explicitly asked to avoid ("Rae with his flights, Mari with
+ * his, and then all of them with the van"). A set has exactly one home, so every leg is drawn once
+ * whatever the size of the group.
+ *
+ * **A Day where nothing is assigned comes back as one group with no heading**, so it gains no
+ * heading it has no answer for. That matters more than it looks: M2-22 shipped the capability a
+ * fortnight ago and most legs on the real tour still carry nobody, so a version that headed every
+ * one of them "Not assigned" would have made the common Day worse to read in order to improve the
+ * rare one. The bucket earns its label only when some other group has one.
+ *
+ * **The STRUCTURE is unchanged for that Day and the TYPOGRAPHY is not**, which is a correction: this
+ * paragraph and two others said such a Day "renders exactly as it did before", and read off the diff
+ * every line of a headingless leg moved — the headline `text-15` to `text-14 text-ink-soft`, `meta`
+ * `text-14` to `text-13`, the note `text-ink-soft` to `text-dim`, the gap `gap-1` to `gap-0.5`, and
+ * the time out of `meta` into its own span. That re-weighting is the point of the task and applies to
+ * every Day; what does not change is that nothing sprouts a heading. Since most real legs carry
+ * nobody, the sentence was telling a reader not to look at the common case. Found by PR #77's
+ * review.
+ */
+export type TravelGroup = {
+  /**
+   * The Person ids on the leg, sorted as ids and joined — NOT in the order the names sort, which is
+   * what this line said while the paragraph below it explained why it must not be.
+   *
+   * **This is the grouping key and the whole feature turns on it**, which is what the sentence here
+   * denied — it read "a React key, nothing more", and said "sorted Person ids" of a value that was
+   * neither sorted by id nor made of Person ids. It was built from `travel_person.id`, the junction
+   * row, which is unique per assignment: two legs carrying the same person could not share a key, so
+   * nothing ever merged and the Day that raised M2-41 drew one heading per flight with the same name
+   * over each. Measured by PR #77's review and independently before it.
+   *
+   * `""` is the legs nobody is on. `unnamed` is the legs the app will not attribute, which is a
+   * different thing and is not the same as nobody — see `heading`. (This said `unresolved` until PR
+   * #77's third review: that was round two's value, renamed by round three, in the one docstring
+   * that exists to explain the key.)
+   */
+  key: string;
+  /**
+   * What to draw over the legs, and what KIND of thing it is — or null, which means this is the only
+   * group on the Day and its legs are drawn bare.
+   *
+   * **One field rather than a string beside a count**, because the two can disagree and did: `size`
+   * was "how many people the heading names", which is false of `Everyone` (names none, counted two)
+   * and of every label. Its only consumer used it to choose body face or label face, so that is what
+   * it says now and the wrong branch is unrepresentable. PR #77's second review asked for exactly
+   * this.
+   *
+   * `people` is a name, a list of names, or `Everyone` — content, in body face. `label` is the app
+   * talking about the record instead: `Not assigned`, `Nobody named`.
+   */
+  heading: { text: string; kind: "people" | "label" } | null;
+  legs: TravelLines[];
 };
 
 /**
@@ -526,7 +681,7 @@ export type SortableTravel = {
   arrive_day_offset: number;
 };
 
-export function travelLines(day: SheetDay): TravelLines[] {
+function travelLines(day: SheetDay): TravelLines[] {
   return inTravelOrder(day.travel, day).map((travel) => {
     const route = joinParts([travel.origin, travel.destination], " → ");
     const mode = TRAVEL_MODE_LABEL[travel.mode];
@@ -550,18 +705,203 @@ export function travelLines(day: SheetDay): TravelLines[] {
       // The route is the fact; the mode is the fallback when both ends are still open, which on
       // this tour is the ordinary state of both travel Days.
       headline: route ?? mode,
-      meta: joinParts([
-        route ? mode : null,
-        joinParts([travel.carrier, travel.reference], " "),
-        times,
-      ]),
+      // Out of `meta` as of M2-41, for the reason written on the field.
+      times,
+      meta: joinParts([route ? mode : null, joinParts([travel.carrier, travel.reference], " ")]),
       arrivesNextDay: travel.arrive_day_offset === 1,
       notes: present(travel.notes),
-      people: assignmentLabels(travel.travel_person),
+      // Filled in by `travelGroups`, which is the only thing that knows how many people the leg's
+      // heading names and therefore whether a detail needs a name in front of it.
+      details: [],
       visibility: travel.visibility,
       updated_at: travel.updated_at,
     };
   });
+}
+
+/**
+ * `travelLines` filed under who is on each leg (M2-41). The type carries the argument; this is the
+ * mechanics.
+ *
+ * **A group takes the position of its earliest leg**, because `travelLines` already returns
+ * departure order and a Day Sheet is a timeline before it is a directory.
+ *
+ * **That orders the GROUPS and not the legs, and the difference is visible**: grouping by who means
+ * a person's whole day is contiguous, so their late leg is drawn above somebody else's early one.
+ * Rae at 04:00 and 20:00 with Casey at 05:07 draws Rae's 20:00 above Casey's 05:07 — which is a
+ * `probe:travel` case rather than a sentence, because this one was got wrong once already: it read
+ * "a 05:07 flight sorts above an 08:49 one whoever is on them", true inside a group and false across
+ * them. **The correction then cited a measurement that had not been taken** — PR #77's fourth review
+ * reasoned it out by reading, reported it as measured, and retracted that. The behaviour was right
+ * and the provenance was not, so it is asserted now and cited from nowhere. It is the trade the whole
+ * task makes: a reader looking for their own name finds one block rather than three scattered rows.
+ *
+ * The exception is the housekeeping buckets, which go last however early their legs are: "nobody has
+ * said yet" is not a person's morning, and putting it between two of them would interrupt the thing
+ * this task
+ * exists to make readable.
+ *
+ * **Names inside a heading sort by name**, which is `peopleOn`'s rule and is here for the
+ * same reason: PostgREST returns an embed in heap order, that order moves when a row is written,
+ * and `travel_person` is written from a screen. Two loads of the same Day naming the same pair in a
+ * different order would look like two different groups.
+ */
+export function travelGroups(day: SheetDay): TravelGroup[] {
+  /*
+   * Looked up by id rather than zipped by index. `travelLines` and this both walk `inTravelOrder`,
+   * so the two lists are in the same order today and pairing them positionally would work — and
+   * would be a silent coupling to that fact, which is the shape AGENTS.md's widening rule keeps
+   * catching. A `Map` costs nothing and cannot come apart.
+   */
+  const ridersOf = new Map(day.travel.map((leg) => [leg.id, leg.travel_person]));
+  const groups = new Map<
+    string,
+    { key: string; names: string[]; ids: string[]; legs: TravelLines[] }
+  >();
+
+  for (const leg of travelLines(day)) {
+    const rows = ridersOf.get(leg.id) ?? [];
+    const people = peopleOn(rows);
+    /*
+     * **A leg is filed under its passenger set only if EVERY rider on it resolves.** `peopleOn` drops
+     * a row whose Person did not come back, so a leg carrying three riders one of whom is orphaned
+     * would otherwise be headed by the two that did — a set that is wrong rather than partial, and
+     * merged with a genuinely different leg carrying only those two. A heading names the set or it
+     * does not name it. PR #77's second review measured that; the round before had fixed the
+     * all-null case and left this one.
+     */
+    const named = people.length > 0 && people.length === rows.length;
+
+    /*
+     * KEYED ON THE PERSON AND NOT ON THE JUNCTION ROW, which is the defect this function shipped
+     * with — see `key` on the type for what it cost. `person_id` is stable across legs; `row.id` is
+     * a fresh uuid per assignment, so it can only ever produce one group per leg.
+     *
+     * **Sorted, and not left in the display order**, which is the same confusion surviving in the
+     * tiebreak: `peopleOn` orders by name and breaks ties on the junction row's id, so two Persons
+     * sharing a `full_name` came out in a different order on each leg and split one passenger set
+     * into two identically-headed groups. Sorting the ids makes the key independent of how the names
+     * happen to read.
+     */
+    const key = named
+      ? [...people.map((person) => person.person_id)].sort().join(",")
+      : rows.length > 0
+        ? "unnamed"
+        : "";
+
+    const group = groups.get(key) ?? {
+      key,
+      names: named ? people.map((person) => person.name) : [],
+      ids: named ? people.map((person) => person.person_id) : [],
+      legs: [],
+    };
+
+    group.legs.push({
+      ...leg,
+      /*
+       * The name rides with a detail only where the heading names more than one person. Under
+       * `Rae Okafor` a line reading `Rae Okafor 12A` says the name twice and the seat once; under
+       * `Casey Lindqvist · Rae Okafor` it is the only thing that says whose seat 12A is.
+       */
+      details: (named ? people : [])
+        .filter((person) => person.detail !== null)
+        .map((person) => ({
+          name: people.length > 1 ? person.name : null,
+          detail: person.detail!,
+        })),
+    });
+    groups.set(key, group);
+  }
+
+  /*
+   * WHO IS ON THE TOUR, which is what `Everyone` is measured against (M2-41, asked for from use).
+   *
+   * `day.tour.tour_person` is already in `DAY_SHEET_COLUMNS` because the CONTACTS section renders
+   * it, so this costs no second query. Empty when the embed did not come back, and an empty roster
+   * never answers `Everyone` — a sheet that could not read the party must not claim to know it.
+   */
+  const roster = new Set((day.tour?.tour_person ?? []).map((member) => member.person_id));
+
+  /*
+   * Named groups keep the legs' own departure order; the two buckets follow, in a fixed order. Left
+   * to `Map` insertion the two could interleave, which put three legs on screen as 05:00, 07:00,
+   * 06:00 — measured by PR #77's second review. Housekeeping goes last and goes in one place.
+   */
+  const ordered = [...groups.values()];
+  const byName = ordered.filter((group) => group.names.length > 0);
+  const noRiders = ordered.filter((group) => group.key === "");
+  const unnamed = ordered.filter((group) => group.key === "unnamed");
+  const all = [...byName, ...noRiders, ...unnamed];
+
+  return all.map((group) => ({
+    key: group.key,
+    heading: headingFor(group, roster, all.length > 1),
+    legs: group.legs,
+  }));
+}
+
+/**
+ * What a group of people is called.
+ *
+ * **`Everyone` is set equality and never a count match.** A leg carrying three riders one of whom is
+ * not on the roster is not everyone, even where the roster is also three — so the test is that every
+ * rider is on the roster AND the two are the same size.
+ *
+ * **And never for a group of one**, which is the case worth stating: on a solo tour the single
+ * Person is technically the whole party, and `Everyone` there is strictly less useful than their
+ * name. The word earns its place by standing in for a list, so there has to be a list.
+ */
+function headingFor(
+  group: { names: string[]; ids: string[]; key: string },
+  roster: Set<string>,
+  hasCompany: boolean,
+): TravelGroup["heading"] {
+  if (group.names.length > 0) {
+    const whole =
+      group.names.length > 1 &&
+      roster.size === group.ids.length &&
+      group.ids.every((id) => roster.has(id));
+
+    return { text: whole ? "Everyone" : group.names.join(" · "), kind: "people" };
+  }
+
+  /*
+   * **A bucket is labelled unless it is the only group on the Day**, which is one rule covering
+   * every case and replaces two that did not. A Day with nothing assigned — most Days on the real
+   * tour — is still one bare group, so the block keeps the shape it had. The moment there is
+   * anything to confuse it with, it says which it is.
+   *
+   * **Neither label is a claim about people.** `Not assigned` says the rows are not there.
+   * `Nobody named` is a POLICY and not a fact about readability: the app will not attribute a leg it
+   * cannot fully read, so it names nobody on it and shows no seats. **That distinction is load-bearing
+   * and the first draft of this sentence got it wrong** — it said the riders "could not be read",
+   * which is false of a leg carrying one rider who resolved and one who did not. Whether the policy
+   * is right, and what it costs in dropped seats, is M2-43.
+   *
+   * Round two of PR #77 drew this bucket as a headingless group directly beneath a person's name, so
+   * its legs read as that person's — a stronger false statement than the one it was fixing, and a
+   * label is the fix.
+   */
+  if (!hasCompany) {
+    return null;
+  }
+
+  return group.key === "unnamed"
+    ? { text: "Nobody named", kind: "label" }
+    : { text: "Not assigned", kind: "label" };
+}
+
+/**
+ * The legs out of their groups, in the order they are drawn (M2-41).
+ *
+ * Both consumers need this and neither needs it for layout: `isAllStaff` and `entryMarker` ask
+ * whether every RECORD in the section is staff-only, and a group is not a record — a group of one
+ * leg and a group of four would otherwise weigh the same. Kept here rather than written out twice,
+ * because the two would answer differently the first time either changed and the one that got it
+ * wrong would be the copy leaving the building.
+ */
+export function travelLegs(groups: TravelGroup[]): TravelLines[] {
+  return groups.flatMap((group) => group.legs);
 }
 
 /** `11:40` in the Day's own zone, `14:05 EDT` in any other. */
