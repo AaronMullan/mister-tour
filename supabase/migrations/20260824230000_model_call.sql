@@ -65,7 +65,7 @@ create table public.model_call (
   -- arrives afterwards and never at write time.
   tour_id          uuid,
 
-  -- Same nulling as the seven provenance columns M2-01 added, for the same reason and with the
+  -- Same nulling as the other provenance columns M2-01 added, for the same reason and with the
   -- same consequence: deleting the email clears which email it was, and does not remove the fact
   -- that a call was made or what it cost.
   source_id        uuid,

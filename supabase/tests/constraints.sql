@@ -73,7 +73,8 @@ begin
 
   insert into _fx values
     ('org_a', org_a), ('org_b', org_b), ('act_b', act_b), ('tour_a', tour_a), ('tour_b', tour_b),
-    ('venue_b', venue_b), ('accom_b', accom_b), ('person_a', person_a), ('person_b', person_b),
+    ('venue_b', venue_b), ('accom_a', accom_a), ('accom_b', accom_b),
+    ('person_a', person_a), ('person_b', person_b),
     ('day_a', day_a), ('day_b', day_b), ('venue_a', venue_a),
     ('source_a', source_a), ('source_b', source_b),
     ('changeset_a', changeset_a), ('changeset_b', changeset_b);
@@ -100,6 +101,10 @@ declare
   venue_a uuid := (select v from _fx where k = 'venue_a');
   source_a uuid := (select v from _fx where k = 'source_a');
   source_keep uuid;
+  -- Made here rather than in the fixture block, because these two are written and then deleted by
+  -- the cascade assertion below and nothing else may depend on them.
+  travel_a uuid := gen_random_uuid();
+  booking_a uuid := gen_random_uuid();
   outcome text;
   n int;
 begin
@@ -257,6 +262,86 @@ begin
   end;
   insert into _results values ('Same Person twice at one Venue', 'refused', outcome);
 
+  /*
+   * ASSIGNMENTS (M2-22), and these exist because the migration's central argument rests on them.
+   * `20260827160000_person_assignment.sql` chooses two join tables over one polymorphic table on
+   * the grounds that only the first can carry a composite foreign key — "there is no polymorphic
+   * form of it at all" — so a suite that does not test the guard is a suite that would go green on
+   * weakening it back to `references travel (id)`. Both directions on both tables, plus the unique,
+   * exactly as `venue_person` above: this is the structurally identical precedent, and it is the
+   * table these were written from. Found missing by PR #73's triage.
+   */
+  insert into public.travel (id, organization_id, day_id, mode)
+    values (travel_a, org_a, day_a, 'drive');
+  insert into public.accommodation_booking (id, organization_id, day_id, accommodation_id)
+    values (booking_a, org_a, day_a, (select v from _fx where k = 'accom_a'));
+
+  begin
+    insert into public.travel_person (organization_id, travel_id, person_id)
+      values (org_a, travel_a, person_b);
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Travel assignment names another org Person', 'refused', outcome);
+
+  begin
+    insert into public.travel_person (organization_id, travel_id, person_id)
+      values (org_b, travel_a, person_b);
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Travel assignment on another org Travel', 'refused', outcome);
+
+  begin
+    insert into public.travel_person (organization_id, travel_id, person_id)
+      values (org_a, travel_a, person_a);
+    insert into public.travel_person (organization_id, travel_id, person_id, seat)
+      values (org_a, travel_a, person_a, '12A');
+    outcome := 'accepted';
+  exception when unique_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Same Person twice on one Travel', 'refused', outcome);
+
+  begin
+    insert into public.accommodation_booking_person
+      (organization_id, accommodation_booking_id, person_id)
+      values (org_a, booking_a, person_b);
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Room assignment names another org Person', 'refused', outcome);
+
+  begin
+    insert into public.accommodation_booking_person
+      (organization_id, accommodation_booking_id, person_id)
+      values (org_b, booking_a, person_b);
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Room assignment on another org booking', 'refused', outcome);
+
+  begin
+    insert into public.accommodation_booking_person
+      (organization_id, accommodation_booking_id, person_id)
+      values (org_a, booking_a, person_a);
+    insert into public.accommodation_booking_person
+      (organization_id, accommodation_booking_id, person_id, room)
+      values (org_a, booking_a, person_a, '412');
+    outcome := 'accepted';
+  exception when unique_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Same Person twice on one booking', 'refused', outcome);
+
+  /*
+   * The cascade the migration promises, and the reason the Travel editor's REMOVE button says the
+   * assignments go with the leg. `on delete cascade` on the composite key, so this also asserts the
+   * key is the composite one — a single-column `references travel (id)` would cascade too, which is
+   * why the two direction tests above are what carry the tenant claim and this carries the delete.
+   */
+  delete from public.travel where id = travel_a;
+  select count(*) into n from public.travel_person where travel_id = travel_a;
+  insert into _results values ('Assignments go with the Travel', '0 left', n || ' left');
+
   -- Claimed is one fact in two columns. Half of it means an invite that has been spent by nobody,
   -- which the claim would then hand to the next caller.
   begin
@@ -270,7 +355,7 @@ begin
   insert into _results values ('Invite claimed by nobody', 'refused', outcome);
 
   -- Ingestion (M2-01). A Source belongs to a Tour, a Changeset to a Source, an item to a
-  -- Changeset, and the seven provenance columns to a Source — every one of those references
+  -- Changeset, and the ten provenance columns to a Source — every one of those references
   -- carries organization_id, so none of them can reach across.
   begin
     insert into public.source (organization_id, tour_id, kind, content)
@@ -550,7 +635,7 @@ begin
   insert into _results values ('Item proposes its own provenance', 'refused', outcome);
 
   /*
-   * `tour_id` joined that list in M2-06, and `day` is the only one of the eight targets that has
+   * `tour_id` joined that list in M2-06, and `day` is the only one of the targets that has
    * one. `extract.ts`'s strict union already has no `tour_id` on any branch, which was the whole
    * answer while that file was the only writer of `changeset_item`; `apply_changeset` turns
    * `proposed` into a write and `authenticated` holds an insert grant on the table, so the Zod

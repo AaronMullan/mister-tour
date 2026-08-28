@@ -45,12 +45,13 @@
 --
 -- THE COST, STATED SO IT IS NOT DISCOVERED. A Travel leg or a hotel booking that changes does not
 -- move the Day's stamp, so it marks nothing and it does not date the Share Link footer. Today that
--- costs almost nothing — nothing in the app writes `travel`, and the only write to
--- `accommodation_booking` is the staff/tour toggle in the day editor, which is the single leakiest
--- thing that could have moved it. It stops being cheap the day a screen edits either table, and
--- that is the task that has to solve the `anon` problem rather than re-hang this trigger: what it
--- needs is a second stamp that `anon` cannot read, not a wider one that it can. Recorded against
--- M1c-09 in docs/BACKLOG.md.
+-- cost almost nothing until M2-28 item 4 — nothing in the app wrote `travel` at all, and the only
+-- write to `accommodation_booking` was the staff/tour toggle in the day editor, which is the single
+-- leakiest thing that could have moved it. **That day has now come**: the day editor's TRAVEL
+-- section writes both tables, so a corrected flight time marks nothing for the crew. The answer is
+-- still what this comment said it was — a second stamp that `anon` cannot read, not a wider one that
+-- it can — and re-hanging this trigger would trade a leak for a marker. **M2-32** in docs/BACKLOG.md
+-- owns it; it was recorded against M1c-09 while it was still theoretical.
 --
 -- `venue` is out for a different reason and always was: it is organization-level and outlives any
 -- Tour, so touching it would fan out to every Day that ever played the room, across Tours the

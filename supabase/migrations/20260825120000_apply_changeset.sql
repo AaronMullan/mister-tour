@@ -10,7 +10,7 @@
 --   good one a retry would write. It carried a best-effort `update … set status = 'discarded'` to
 --   soften that, and its own comment said the real fix was one function here.
 --
---   `apply_changeset` writes every approved item across up to eight tables, stamps each one, and
+--   `apply_changeset` writes every approved item across up to ten tables, stamps each one, and
 --   closes the Changeset. Halfway through is the state that must not exist: a booking written
 --   against a Day whose creation failed is worse than nothing written at all, because nobody is
 --   told to look for it.
@@ -45,6 +45,14 @@
 --   and M2-05's own writes are built around. So every write here counts its rows and raises. An
 --   INSERT is the other way about and raises `42501` itself.
 --
+-- ONE SENTENCE IN THE BODY BELOW IS STALE AND IS LEFT THAT WAY ON PURPOSE. The comment beside the
+-- `tour_id` union still reads "the only one of the eight that does, and a rule survives the ninth
+-- target"; M2-22 made it ten and the rule did survive, which is the half worth having. It is not
+-- corrected because a comment inside a PL/pgSQL body is stored in `pg_proc.prosrc`, so editing it
+-- here makes CI's `db diff` report the whole function as drift — measured in M2-22, and now a bullet
+-- in AGENTS.md. Fixing it means `create or replace` in a new migration, which is a second copy of
+-- three hundred lines for a number. The header is the place that is free to be current.
+--
 --   NOTHING HERE MAY USE `RETURNING`, and the reason took a while to find because the error names
 --   the wrong policy. `RETURNING` is a read of the row just written, so the table's SELECT policies
 --   have to admit it — and `person_select_colleague` admits a Person to the reader's own row or to
@@ -53,8 +61,9 @@
 --   succeeds, and the identical statement with `returning id` fails with `new row violates
 --   row-level security policy for table "person"` — the message for the WITH CHECK that in fact
 --   passed. So a create generates its own `id` before the insert and an update takes `target_id`,
---   and both count rows with `get diagnostics`. The same trap is waiting for the PEOPLE screen
---   nothing has built yet, and for anything else that creates a contact. (This said "M2-02's Person
+--   and both count rows with `get diagnostics`. The same trap was waiting for the PEOPLE screen,
+--   which M2-28 item 3 built and which takes this shape rather than a function of its own, and for
+--   anything else that creates a contact. (This said "M2-02's Person
 --   screen"; M2-02 is the private Sources bucket and creates no Person.)
 
 -- Two columns the model may not propose ---------------------------------------------------------
@@ -64,7 +73,7 @@
 -- second writer of `changeset_item` ever exists. `apply_changeset` is not a second writer, but it
 -- is a second *reader* that turns `proposed` into a write, and `authenticated` holds an insert
 -- grant on `changeset_item`, so the Zod schema is not the only door. A Day carries the only
--- `tour_id` among the eight targets, and moving one to another Tour in the same organization is a
+-- `tour_id` among the targets, and moving one to another Tour in the same organization is a
 -- change an approver reads as a uuid meaning nothing.
 --
 -- `person.email` on an update is the rule `CREATE_ONLY_COLUMNS` in `src/lib/tour/extract.ts`

@@ -45,6 +45,12 @@ A movement of people between places — flight, drive, ferry, overnight bus. Bel
 and has no life beyond it.
 _Avoid_: Transport, transfer, leg
 
+**Assignment**:
+Which People a Travel or an Accommodation booking carries — who is on AS 1129, whose room is 412.
+An assignment says who is on a record; it never says who may read one, which stays the record's own
+**visibility**.
+_Avoid_: Manifest, passenger, rooming list, pax
+
 **Day Sheet**:
 The shareable rendering of a single Day, and the system's primary deliverable.
 _Avoid_: Itinerary, call sheet, schedule

@@ -271,7 +271,12 @@ sentences get skimmed along with the rest.
   the zero-fill are `unnest(array[…])`, where a shorter array is quietly fewer assertions. Only the
   `service_role` count fires, because it alone compares against the live table count — and it
   reports `18 of 18` against `19 of 19`, a true sentence about a number that names no object.
-  So the suite tells you that you forgot _something_, once, and never what. **This is the same "that
+  So the suite tells you that you forgot _something_, once, and never what.
+  **A table referencing one that nothing referenced before also needs a key added to the parent, and
+  that error at least names itself.** M1a-09 gave `unique (id, organization_id)` to the six tables
+  that were parents at the time; `travel` and `accommodation_booking` were leaves and never got one,
+  so M2-22's composite tenant guard was refused with `42830 there is no unique constraint matching
+given keys for referenced table "travel"` until the migration added both. **This is the same "that
   is a list, not a rule" hazard as the column grants above**, and the table list is carried three
   times over: expected counts per population, the `tables` array the measure loop walks, and the
   zero-fill for the three link populations. Add your table to all three, plus the `anon` closed
@@ -280,6 +285,20 @@ sentences get skimmed along with the rest.
   arrives granted. `anon` and `authenticated` do not — production's defaults hand both of them
   everything on a new table, so the `revoke all … from anon, authenticated` in your migration is
   load-bearing and its absence passes every check that runs locally.
+- **A comment INSIDE a PL/pgSQL function body is schema, so it cannot be corrected in place.** The
+  body is stored in `pg_proc.prosrc` verbatim, comments and all, so editing one in an already-applied
+  migration makes CI's `supabase db diff --local --schema public,private` report the whole function
+  as changed — the live database still holds the old sentence. Measured in M2-22, which corrected
+  four stale counts in `20260825120000_apply_changeset.sql` and found the one inside
+  `apply_changeset` reported as drift while the three in the file's header did not. **Header
+  comments, DDL comments and anything outside a `$function$` body are free to edit**; the CLI matches
+  applied migrations by version and not by content, so the file may move under them (measured:
+  `supabase migration list --local` reported every version matched with the edited files on disk).
+  **Fixing an in-body sentence means `create or replace` in a new migration**, which is a second copy
+  of the whole function in the history for a sentence —
+  `20260827140000_can_admin_tour_comment.sql` refuses exactly that trade for a `COMMENT ON` and the
+  same reasoning applies here. So a stale sentence in a function body is usually left standing and
+  corrected in the file that reads it.
 - **A migration cannot add an enum value and then use it**, and the failure names neither the file
   nor the fix. `alter type … add value 'repaired'` followed by a CHECK naming `'repaired'` in the
   same file is refused whole with `55P04 unsafe use of new value "repaired" of enum type
@@ -318,9 +337,16 @@ model_call_status`, because the Supabase CLI runs a file in one transaction and 
   statement with `returning id` fails with `new row violates row-level security policy for table
 "person"` — the message for the WITH CHECK that in fact passed, which is why this reads for an hour
   as a broken `is_org_admin`. `public.apply_changeset` generates the `id` before inserting and
-  counts rows with `get diagnostics` instead (M2-06). Anything else that creates a Person — the
-  PEOPLE screen nothing has built, a contacts import — needs the same shape. (This named M2-02,
-  which is the private Sources bucket and creates no Person.)
+  counts rows with `get diagnostics` instead (M2-06). Anything else that creates a Person — a
+  contacts import, and the PEOPLE screen until M2-28 item 3 built it — needs the same shape. (This
+  named M2-02, which is the private Sources bucket and creates no Person.)
+  **The shape is what is needed and not a `security definer` function, which is the cheaper half and
+  is what the PEOPLE screen does.** `person_insert_org_admin` is already the rule, so there is nothing
+  for a definer function to enforce; generating the `id` in TypeScript and inserting _without_
+  `.select()` is the whole of it, and a refused INSERT raises `42501` rather than matching zero rows,
+  so there is nothing to count either. `src/app/people/actions.ts` is the worked example and records
+  what it costs: two statements and no transaction, so a failure between the insert and the
+  `tour_person` row leaves a Person on no Tour.
 - **A `security invoker` function cannot reach `private`, where a stored policy expression can.**
   `revoke usage on schema private from public` (M1a-01) is re-checked when a function _body_ runs
   and is not re-checked when a policy Postgres stored earlier runs — which is the whole reason the
@@ -502,6 +528,22 @@ allowed` unless `storage.allow_delete_query` is `'true'`. It fires before any po
   measurement that settled a claim `src/app/chat/source-box.tsx` had been carrying as `UNVERIFIED`
   since M2-07. The trap is a screen that contradicts itself: React state saying a file is attached
   over a form that no longer carries one, so pressing again reads something else.
+  **"Uncontrolled" is not the whole rule, and a controlled `<select>` is reset where a controlled
+  `<input>` is not** (M2-28 item 4). The reset restores each control to its DOM _default_: for an
+  input that is the `value` attribute, which React sets alongside the property, and for a select it is
+  the `selected` attribute on an option, which React never sets for a controlled one. So a form whose
+  action refuses redraws every text field holding what was typed, and the select alone snaps back to
+  its first option. Traced on a production build in
+  `src/app/day/[id]/edit/travel-editor.tsx`: at +0ms after submit the select read `ferry` at index 4,
+  and from +50ms — when the action answered — `flight` at index 0, permanently.
+  **Two obvious fixes do not work, both measured**, because the ordering is not what it looks like:
+  re-committing the state inside the action runs _before_ the reset, and queuing that behind a
+  `setTimeout(…, 0)` runs before it too, since the reset arrives with the server's answer tens of
+  milliseconds later. What works is making the select uncontrolled — `defaultValue` puts the
+  attribute there — with a `key` on it, so a value the app changes still takes.
+  **This is a refusal-path bug and therefore an invisible one**: on the happy path the form is meant
+  to clear, so nothing looks wrong until somebody is told to fix a field and the form has answered by
+  forgetting what they typed.
 - **The extraction model's per-image limit is stated in base64 and differs by provider, so the
   number the app can rely on is not the one the happy path gets.** 10 MB base64 on the Claude API
   directly, **5 MB on Amazon Bedrock and Google Cloud** — and the Vercel AI Gateway routes across a

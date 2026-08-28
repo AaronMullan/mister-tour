@@ -280,6 +280,19 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
                 {entryBadge(travel, leg.visibility)}
               </p>
               {leg.meta && <p className="text-dim text-14 font-mono">{leg.meta}</p>}
+              {/*
+                Who is on it (M2-22), which the schema could not say until this task and which is
+                the answer to "I tried adding a flight. It wasn't attached to any person." Drawn
+                under the times and above the note, in the same ink as a venue contact's line,
+                because it is the same kind of fact: a name and a detail beside it.
+
+                Absent rather than empty when nobody is assigned, which is most legs on this tour.
+                A TRAVEL block reading "nobody is on this" would be a sentence about the record
+                keeping rather than about the day.
+              */}
+              {leg.people.length > 0 && (
+                <p className="text-ink-soft text-13 text-pretty">{leg.people.join(" · ")}</p>
+              )}
               {leg.notes && <p className="text-ink-soft text-13 text-pretty">{leg.notes}</p>}
             </div>
           ))}
@@ -296,6 +309,9 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
                 {entryBadge(bookings, booking.visibility)}
               </p>
               {booking.meta && <p className="text-dim text-14 font-mono">{booking.meta}</p>}
+              {booking.people.length > 0 && (
+                <p className="text-ink-soft text-13 text-pretty">{booking.people.join(" · ")}</p>
+              )}
             </div>
           ))}
         </Section>

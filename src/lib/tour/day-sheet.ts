@@ -47,9 +47,11 @@ export const DAY_SHEET_COLUMNS = `
   travel(id, mode, reference, carrier, origin, destination,
          depart_at_local, depart_timezone,
          arrive_at_local, arrive_day_offset, arrive_timezone,
-         notes, visibility, updated_at),
+         notes, visibility, updated_at,
+         travel_person(id, seat, person(full_name))),
   accommodation_booking(id, confirmation_code, room_count, notes, visibility, updated_at,
-                        accommodation(name, address))
+                        accommodation(name, address),
+                        accommodation_booking_person(id, room, person(full_name)))
 `;
 
 export type SheetEvent = {
@@ -86,6 +88,7 @@ export type SheetTravel = {
   notes: string | null;
   visibility: Visibility;
   updated_at: string;
+  travel_person: SheetTravelPerson[];
 };
 
 export type SheetBooking = {
@@ -96,7 +99,46 @@ export type SheetBooking = {
   visibility: Visibility;
   updated_at: string;
   accommodation: { name: string; address: string | null } | null;
+  accommodation_booking_person: SheetBookingPerson[];
 };
+
+/**
+ * Who is on a leg, or in a room (M2-22) — one shape for both, because the sheet prints them the same
+ * way and the only difference is the word for the free-text column.
+ *
+ * `person` is nullable because the embed is: `person_select_colleague` admits everyone who shares a
+ * Tour with the reader, so on a Day Sheet this is never null in practice — but it is the shape
+ * PostgREST answers with, and `assignmentLabels` drops such a row rather than printing a seat with
+ * nobody in it. The same call `venueContactsOf` makes, for the same reason.
+ */
+export type SheetAssignment = { id: string; person: { full_name: string } | null };
+export type SheetTravelPerson = SheetAssignment & { seat: string | null };
+export type SheetBookingPerson = SheetAssignment & { room: string | null };
+
+/**
+ * `Rae Whitcombe 12A`, in the order the names sort, for a leg or a booking.
+ *
+ * **Printed as names and not as a count**, which is the whole of M2-22: `room_count = 6` was already
+ * on the booking and answered nothing, and "6 rooms" beside six names is two facts rather than one
+ * restated. A row whose Person did not resolve is dropped — a seat number with nobody against it is
+ * a labelled blank, which `venue_contact`'s migration argues at length is worse than an absence.
+ *
+ * Sorted by name then id, so the list is stable across renders: PostgREST returns an embed in heap
+ * order, which moves when a row is updated, and this one is now written from a screen.
+ */
+export function assignmentLabels(
+  rows: (SheetAssignment & { seat?: string | null; room?: string | null })[],
+): string[] {
+  return rows
+    .filter((row) => row.person !== null)
+    .map((row) => ({
+      id: row.id,
+      name: row.person!.full_name,
+      detail: present(row.seat ?? row.room ?? null),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+    .map((row) => joinParts([row.name, row.detail], " ") ?? row.name);
+}
 
 /**
  * Structurally a `TourDay` and more, so the four helpers in `day-list.ts` — `titleOf`,
@@ -412,13 +454,80 @@ export type TravelLines = {
   meta: string | null;
   arrivesNextDay: boolean;
   notes: string | null;
+  /** Who is on it (M2-22). Empty where nobody has been assigned, which is most legs today. */
+  people: string[];
   visibility: Visibility;
   /** Carried through so the Day Sheet can mark a leg that moved since the reader last read it. */
   updated_at: string;
 };
 
+/**
+ * Travel on a Day, in departure order — the sort `inScheduleOrder` is for Events, and it exists for
+ * the same reason one level over (M2-28 item 4).
+ *
+ * **The Day Sheet has been rendering this list in heap order since M1c-04 and it never showed**,
+ * which is the AGENTS.md widening rule almost word for word: PostgREST returns an embed in whatever
+ * order Postgres gives it, that order moves when a row is updated, and until this task nothing under
+ * `src/` wrote `travel` at all. So the order was stable by accident. The editor writes it now, and a
+ * tour manager who corrects a landing time and watches the two legs swap places is watching the bug
+ * `inScheduleOrder` was written about.
+ *
+ * **Sorted by instant and not by string**, which is docs/adr/0001 and matters more here than it does
+ * for Events: Travel is the record that *crosses* zones, and it is the one carrying a zone per end.
+ * Leave Tokyo at 10:00 JST and land in Los Angeles at 04:00 PDT on the same Day and sorting text
+ * puts the landing first.
+ *
+ * **Departure, then arrival, then id.** A leg with no departure time sorts last rather than being
+ * dropped, exactly as a timeless Event does — on this tour both travel Days have a Travel record
+ * with neither end filled in, which `travelLines` already calls "the ordinary state of both travel
+ * Days", so this is the common case and not an edge one. Arrival breaks the tie because two legs
+ * leaving at once and landing at different times are in a real order; the id breaks what is left, so
+ * the list is stable across renders rather than inheriting whatever Postgres returned.
+ */
+export function inTravelOrder<T extends SortableTravel>(
+  travel: T[],
+  day: { date: string; timezone: string },
+): T[] {
+  const at = (leg: T, end: "depart" | "arrive") =>
+    end === "depart"
+      ? instantOfWallTime(day.date, leg.depart_at_local, leg.depart_timezone ?? day.timezone, 0)
+      : instantOfWallTime(
+          day.date,
+          leg.arrive_at_local,
+          leg.arrive_timezone ?? day.timezone,
+          leg.arrive_day_offset,
+        );
+
+  return [...travel].sort((a, b) => {
+    for (const end of ["depart", "arrive"] as const) {
+      const left = at(a, end);
+      const right = at(b, end);
+
+      if (left !== right) {
+        // Null last, on both ends, rather than sorting as zero — a leg whose time nobody has yet is
+        // not a leg that leaves at midnight.
+        if (left === null) return 1;
+        if (right === null) return -1;
+        return left - right;
+      }
+    }
+
+    return a.id.localeCompare(b.id);
+  });
+}
+
+/** What `inTravelOrder` needs, so the editor's row type and the sheet's both satisfy it. */
+export type SortableTravel = {
+  id: string;
+  depart_at_local: string | null;
+  depart_timezone: string | null;
+  arrive_at_local: string | null;
+  arrive_timezone: string | null;
+  arrive_day_offset: number;
+};
+
 export function travelLines(day: SheetDay): TravelLines[] {
-  return day.travel.map((travel) => {
+  return inTravelOrder(day.travel, day).map((travel) => {
     const route = joinParts([travel.origin, travel.destination], " → ");
     const mode = TRAVEL_MODE_LABEL[travel.mode];
 
@@ -448,6 +557,7 @@ export function travelLines(day: SheetDay): TravelLines[] {
       ]),
       arrivesNextDay: travel.arrive_day_offset === 1,
       notes: present(travel.notes),
+      people: assignmentLabels(travel.travel_person),
       visibility: travel.visibility,
       updated_at: travel.updated_at,
     };
@@ -469,6 +579,8 @@ export type BookingLines = {
   id: string;
   headline: string;
   meta: string | null;
+  /** Whose room is which (M2-22), beside `room_count` rather than instead of it. */
+  people: string[];
   visibility: Visibility;
   /** As on `TravelLines`, and for the same marker. */
   updated_at: string;
@@ -496,6 +608,12 @@ export function bookingLines(day: SheetDay): BookingLines[] {
         : null,
       booking.notes,
     ]),
+    /*
+     * `room_count` stays in `meta` and the names are their own line. Six rooms and four names is an
+     * ordinary state of an advance halfway through, so neither number is derived from the other and
+     * a sheet that printed one of them would be answering a question nobody asked.
+     */
+    people: assignmentLabels(booking.accommodation_booking_person),
     visibility: booking.visibility,
     updated_at: booking.updated_at,
   }));

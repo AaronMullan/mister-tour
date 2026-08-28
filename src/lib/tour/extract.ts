@@ -48,7 +48,8 @@ import {
  * with the day-sheet fixture: see the M2-04 entry in `docs/BACKLOG.md` for the numbers rather than
  * an estimate. **Most of the input is not the tour**, which is the part that surprises: of ~7,950
  * input tokens, the grounding context is ~1,700 and these instructions ~950, so roughly 3,700 are
- * the eight-branch JSON schema below and the rest is the Source itself — the figure here read
+ * the JSON schema below — measured when it had eight branches, which M2-22 made ten, so the figure
+ * is a floor now rather than a reading and the rest is the Source itself — the figure here read
  * ~5,000 until M2-12 measured the cached prefix (schema plus instructions) at 4,657 and the
  * subtraction stopped needing to swallow the pasted email — a fixed cost per call that does not grow with the tour. The
  * context does grow, so a 60-date run is roughly eight times its share and still cents, and `usage`
@@ -110,8 +111,8 @@ export const EXTRACTION_MODEL = "anthropic/claude-opus-4.8";
  *
  * Every field here is optional, including the ones the database requires: an update proposes only
  * what changes, and `REQUIRED_ON_CREATE` below is what holds a create to the columns the table will
- * not accept without. Splitting the union into create and update variants would double eight
- * branches into sixteen for one property, and the model reads the operation off `operation`.
+ * not accept without. Splitting the union into create and update variants would double ten
+ * branches into twenty for one property, and the model reads the operation off `operation`.
  *
  * **What is absent is the point of writing it this way.** The seven columns
  * `changeset_item_proposes_no_reserved_columns` refuses — `id`, `organization_id`, `source_id`,
@@ -359,6 +360,21 @@ const COLUMNS = {
     visibility: VISIBILITY.optional(),
     notes: z.string().optional(),
   }),
+  /*
+   * Who is on the leg (M2-22). `seat` is free text because "12A", "row 3", "middle bench" and
+   * "driver" are all things an itinerary says — the migration argues that at length.
+   *
+   * **There is no `visibility` here and there must not be.** It stays on the Travel record, so a
+   * proposal cannot make one Person's presence on a flight more or less visible than the flight.
+   * That is the schema's decision rather than this file's, and it is the reason these two targets do
+   * not cross the line `tour_person` sits behind: an assignment grants nothing.
+   */
+  travel_person: z.strictObject({
+    travel_id: REFERENCE.optional(),
+    person_id: REFERENCE.optional(),
+    seat: z.string().optional(),
+    notes: z.string().optional(),
+  }),
   accommodation_booking: z.strictObject({
     day_id: REFERENCE.optional(),
     accommodation_id: REFERENCE.optional(),
@@ -375,6 +391,13 @@ const COLUMNS = {
     room_count: z.number().int().optional(),
     confirmation_code: z.string().optional(),
     visibility: VISIBILITY.optional(),
+    notes: z.string().optional(),
+  }),
+  /** Whose room is 412 (M2-22). `room` is free text for the reason `seat` is. */
+  accommodation_booking_person: z.strictObject({
+    accommodation_booking_id: REFERENCE.optional(),
+    person_id: REFERENCE.optional(),
+    room: z.string().optional(),
     notes: z.string().optional(),
   }),
   venue: z.strictObject({
@@ -408,7 +431,7 @@ const COLUMNS = {
   }),
 } as const satisfies Record<ChangesetTarget, z.ZodType>;
 
-/** A column name on one of the eight targets, so a stale key here fails the typecheck. */
+/** A column name on one of the ten targets, so a stale key here fails the typecheck. */
 type ColumnOf<T extends ChangesetTarget> = keyof (typeof COLUMNS)[T]["shape"] & string;
 
 /**
@@ -514,13 +537,15 @@ function numericValuesOf(schema: z.ZodType): NumericColumn | null {
  *
  * **Keyed by column name and not by target, following every other dispatch on that screen** —
  * `renderValue(column, value)` is what `npm run probe:dates` asserts and it is handed a column, not a
- * target. That is safe only while a column name means one enum across the eight tables, which is
- * measured rather than assumed: `information_schema.columns` over those eight, `data_type =
- * 'USER-DEFINED'`, grouped by `column_name`, returns four names — `day_type`, `kind`, `mode`,
- * `visibility` — each with **one** distinct `udt_name`, `visibility` being the only one on two tables
- * (`travel` and `accommodation_booking`) and the same enum both times.
+ * target. That is safe only while a column name means one enum across the target tables, which is
+ * measured rather than assumed and **re-measured over the ten M2-22 left**:
+ * `information_schema.columns` over all ten, `data_type = 'USER-DEFINED'`, grouped by `column_name`,
+ * returns four names — `day_type`, `kind`, `mode`, `visibility` — each with **one** distinct
+ * `udt_name`, `visibility` being the only one on two tables (`travel` and `accommodation_booking`)
+ * and the same enum both times. The answer is unchanged from the eight because neither assignment
+ * table has an enum column at all, which is a fact about those two rather than a rule.
  *
- * **Nothing makes that stay true, so the map is a snapshot in `npm run probe:dates`.** A ninth target,
+ * **Nothing makes that stay true, so the map is a snapshot in `npm run probe:dates`.** An eleventh target,
  * or a `kind` on a second table meaning something else, changes what this map holds; the probe fails
  * on the contents and the answer is to re-run that query rather than to update the expectation. It is
  * a prompt to check, in the shape AGENTS.md gives for `rls.sql`'s counts.
@@ -559,7 +584,7 @@ export const ENUM_COLUMNS: ReadonlyMap<string, readonly string[]> = new Map(
  * the same shape, and for the same reason, as `_EveryProvenanceIsATarget` in
  * `src/lib/supabase/types.ts`.
  *
- * **A rule rather than one assertion per enum**, so a ninth target or a fifth closed column is
+ * **A rule rather than one assertion per enum**, so an eleventh target or a fifth closed column is
  * covered by the edit that adds it. `ClosedValuesOf` answers `never` for anything that is not a
  * literal string union, which is how `z.string()` (whose `z.infer` is `string`) and
  * `z.number().int()` stay out of it; `DAY_OFFSET`'s `0 | 1` is not a string and is out for the same
@@ -632,7 +657,7 @@ export type _EveryEnumColumnMatchesTheSchema = Assert<
  * `changeset-review.ts` accepts and for the same reason.
  *
  * **Keyed by column name, following `ENUM_COLUMNS` and carrying its hazard** — `renderValue` is
- * handed a column and not a target. The five names are distinct across the eight targets today and
+ * handed a column and not a target. The five names are distinct across the ten targets today and
  * nothing keeps them so, which is why the map is snapshotted in `npm run probe:dates` rather than
  * asserted to be collision-free.
  */
@@ -688,7 +713,7 @@ export type _EveryNumericColumnMatchesTheSchema = Assert<
  * the types below rather than trusted.
  *
  * **Keyed by target and not by column, unlike the two maps above, because the fact is per table.**
- * Measured out of `information_schema.columns` over the eight targets: `timezone` is `NO` on `day`
+ * Measured out of `information_schema.columns` over the ten targets: `timezone` is `NO` on `day`
  * and `YES` on `event`, `venue` and `accommodation`, so a column-keyed map would flag a cleared
  * `venue.timezone` — a legitimate write — or miss a cleared `day.timezone`, which is refused.
  *
@@ -711,7 +736,9 @@ const NOT_NULL = {
   day: ["date", "day_type", "timezone"],
   event: ["day_id", "title", "day_offset", "sort_order"],
   travel: ["day_id", "mode", "arrive_day_offset", "visibility"],
+  travel_person: ["travel_id", "person_id"],
   accommodation_booking: ["day_id", "accommodation_id", "visibility"],
+  accommodation_booking_person: ["accommodation_booking_id", "person_id"],
   venue: ["name"],
   venue_person: ["venue_id", "person_id"],
   accommodation: ["name"],
@@ -758,7 +785,7 @@ export type _EveryNotNullColumnMatchesTheSchema = Assert<
  *
  * This is what makes a handle safer than a uuid, which is M2-03's decision and this file's to
  * honour: `changeset_item.target_id` has no foreign key — `target` decides the table, so no one
- * constraint can point at eight of them — and a uuid the model got *nearly* right is accepted by
+ * constraint can point at all of them — and a uuid the model got *nearly* right is accepted by
  * the database and matches no row when M2-06 applies it, weeks later, on the record that mattered:
  * `apply_changeset` refuses the whole apply, which is louder than the silent no-op an earlier
  * version of this sentence predicted and is still a queue somebody has to unpick. Every
@@ -780,7 +807,12 @@ export const REFERENCE_COLUMNS = {
   day: { venue_id: "venue" },
   event: { day_id: "day" },
   travel: { day_id: "day" },
+  travel_person: { travel_id: "travel", person_id: "person" },
   accommodation_booking: { day_id: "day", accommodation_id: "accommodation" },
+  accommodation_booking_person: {
+    accommodation_booking_id: "accommodation_booking",
+    person_id: "person",
+  },
   venue: {},
   venue_person: { venue_id: "venue", person_id: "person" },
   accommodation: {},
@@ -817,7 +849,9 @@ const REQUIRED_ON_CREATE = {
   day: ["date", "day_type", "timezone"],
   event: ["day_id", "title"],
   travel: ["day_id"],
+  travel_person: ["travel_id", "person_id"],
   accommodation_booking: ["day_id", "accommodation_id"],
+  accommodation_booking_person: ["accommodation_booking_id", "person_id"],
   venue: ["name"],
   venue_person: ["venue_id", "person_id"],
   accommodation: ["name"],
@@ -829,7 +863,7 @@ const REQUIRED_ON_CREATE = {
  *
  * **Two hand-maintained lists with the same key shape, a hundred lines apart, and neither named the
  * other** — the "that is a list, not a rule" hazard AGENTS.md gives, in the file that already
- * carries three assertions against it. Six of the eight rows are identical; the difference is
+ * carries three assertions against it. Seven of the ten rows are identical; the difference is
  * exactly the NOT NULL columns that carry a DEFAULT and so need no proposal —
  * `event.day_offset`, `event.sort_order`, `travel.mode`, `travel.arrive_day_offset`,
  * `travel.visibility` and `accommodation_booking.visibility`.
@@ -899,9 +933,9 @@ function proposalFor<T extends ChangesetTarget>(target: T, proposed: (typeof COL
  * One proposed operation, discriminated on `target` so each branch carries only its own columns.
  *
  * Written out rather than mapped over `COLUMNS`, because `Object.entries` widens the key to
- * `string` and the union stops discriminating — the eight literals are what make `proposed` narrow
+ * `string` and the union stops discriminating — the ten literals are what make `proposed` narrow
  * with `target` for every reader of a `Proposal`. `_EveryTargetIsProposable` below is the other
- * direction, the same assertion `SECTION_ORDER` signs in the grounding builder: a ninth
+ * direction, the same assertion `SECTION_ORDER` signs in the grounding builder: an eleventh
  * `changeset_target` fails `npm run typecheck` in this file until somebody has decided which
  * columns a Source may write on it, rather than silently becoming a target no Source can propose.
  */
@@ -909,7 +943,9 @@ const ITEM = z.discriminatedUnion("target", [
   proposalFor("day", COLUMNS.day),
   proposalFor("event", COLUMNS.event),
   proposalFor("travel", COLUMNS.travel),
+  proposalFor("travel_person", COLUMNS.travel_person),
   proposalFor("accommodation_booking", COLUMNS.accommodation_booking),
+  proposalFor("accommodation_booking_person", COLUMNS.accommodation_booking_person),
   proposalFor("venue", COLUMNS.venue),
   proposalFor("venue_person", COLUMNS.venue_person),
   proposalFor("accommodation", COLUMNS.accommodation),
@@ -1634,7 +1670,9 @@ export async function extractChangeset(
        *
        * **What the breakpoint buys, measured rather than estimated.** Anthropic caches by prefix in
        * the order tools, then system, then messages, so a breakpoint at the end of the system
-       * message covers the eight-branch JSON schema below as well. Two consecutive calls on the same
+       * message covers the JSON schema below as well — eight branches when this was measured, ten
+       * since M2-22, so the cached region is larger than the figure and the figure is not re-derived.
+       * Two consecutive calls on the same
        * Source: the first wrote `cache_write_tokens = 4657` and read 0, the second read **4,657 of
        * its 7,769 input tokens** and wrote 0 — 60% of that request.
        *

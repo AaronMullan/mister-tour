@@ -4715,7 +4715,7 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       draws**: the `:focus-visible` ring in `globals.css` was invented rather than found, borrowing
       the blue that already means selection, and says so in a comment.
 
-- [ ] **M2-22** A Travel record says how the party moves and cannot say who is on it. Neither can an
+- [x] **M2-22** A Travel record says how the party moves and cannot say who is on it. Neither can an
       Accommodation booking. Raised from use during M2-17: "I tried adding a flight. It wasn't
       attached to any person."
       **Measured against the live schema rather than assumed.** Every Person-bearing relation in
@@ -4741,6 +4741,40 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       **There is no UI to add a flight either**, which is worth knowing before reproducing this: no
       file under `src/` writes `travel`, so the route in is `/chat` — paste the email, approve the
       Changeset, and `public.apply_changeset` writes the row.
+      **Done, with M2-28 items 3 and 4, and the two join tables are
+      `20260827160000_person_assignment.sql`.** `travel_person` carries `seat` and
+      `accommodation_booking_person` carries `room`, which are the two questions this entry says the
+      schema could not answer; both take M1c-07's composite tenant guard, both cascade from their
+      parent, and both are changeset targets. `seat` is the one field added on symmetry rather than on
+      the complaint, and the migration says so. **Not one polymorphic table**, on this entry's own
+      evidence: `changeset_item.target_id` is the worked example of a column that can carry no foreign
+      key, and there is no polymorphic form of the composite guard at all.
+      **The visibility question is deferred rather than answered, which is the half worth reading.**
+      `visibility` stays on the parent and is not consulted per Person, so a staff-only flight
+      carrying one crew member is still readable by admins and not by the crew member on it — exactly
+      as before. This entry predicted that answering it is a third access level and an ADR 0002
+      change, and it is; it is **M2-31**.
+      **The select policy names no rule, which is the decision inside the decision.** A
+      `private.can_read_travel` helper would be a second copy of the predicate in
+      `travel_select_visible`; instead the policy asks whether the parent row is visible at all, and a
+      policy expression runs with the caller's privileges, so `travel`'s own SELECT policy is applied
+      to that subquery. Measured in a rolled-back transaction, over a Tour with one `tour` leg and one
+      `staff` leg each carrying an assignment for the same crew member: the admin reads 2 of 2 and the
+      crew member 1 of 2, on both tables, and the crew member's insert is refused. `rls.sql` asserts
+      the same and was mutation-tested — widening that policy to `using (true)` fails three
+      populations.
+      **No new `person` policy, unlike `venue_person`**, and that is a claim about who gets assigned
+      rather than an omission: both pickers offer the Tour's own People, every one of whom is already
+      a colleague. The `person` counts in `rls.sql` are unchanged by the four new fixture rows, which
+      is the assertion — they moved by one when `person_select_venue_contact` landed and they do not
+      move here.
+      **What it cost elsewhere.** `travel` and `accommodation_booking` were leaves with no composite
+      key for a foreign key to point at, so both gained one. The Day Sheet had been rendering
+      `day.travel` in PostgREST heap order since M1c-04 and nothing had ever written the table, so
+      `inTravelOrder` is new beside `inScheduleOrder` and both screens sort through it.
+      `_EveryTargetIsProposable`, `_EverySectionIsWritten` and the two assertions in
+      `src/lib/supabase/types.ts` all fired exactly as designed, which is four lists that could not go
+      stale.
 
 - [x] **M2-23** A Tour has nowhere to keep what is true of the whole run. Asked for while using it:
       "we
@@ -5169,12 +5203,64 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       before starting: `insert … returning` is refused on `person` by `person_select_colleague`, so
       a create goes through a function that generates the id and counts with `get diagnostics`, the
       way `public.apply_changeset` does. Editing an existing row does not have that problem.
+      **Done.** `/people` is the screen, and the PEOPLE tab in `tour-chrome.tsx` is a link for the
+      first time — it has been a dim `<span>` with a comment saying the screen does not exist since
+      M1c-03. A row is one Person and one membership, drawn as two forms because they are two records
+      with two rules: `person_update_org_admin` writes the name, email, phone and notes, and
+      `tour_person_update_admin` writes the role and the access. **The `returning` constraint has a
+      cheaper answer than this entry assumed**: it needs the shape `apply_changeset` uses and not a
+      `security definer` function, because `person_insert_org_admin` is already the rule — generate
+      the id in TypeScript, insert without asking for the row back, and let a refused INSERT raise
+      `42501`. AGENTS.md's bullet now says so. **What that costs is two statements and no
+      transaction**, so a failure between the Person and the `tour_person` row leaves a Person on no
+      Tour and therefore invisible to the screen that created them; recorded as **M2-33**, which is
+      the same limit `grounding.ts` records from the other side.
+      **Membership is on this screen and that is not an ADR 0005 conflict**, which was worth checking
+      rather than assuming. ADR 0005 governs linking an _account_ to a Person, which only an invite
+      does; `tour_person` is Tour membership, which M2-01 keeps away from a _Source_ and which its own
+      wording defers to "a separate human decision". This is the screen where that decision gets made.
+      Inviting is still `npm run invite`, and the screen says so rather than implying a button.
       **4. There is no way to edit a Travel record either**, which is the other half of M2-22 — that
       entry established that **no file under `src/` writes `travel` at all**, so the only route in is
       `/chat` and an approved Changeset. That is also why a Travel leg's `visibility` cannot be
       changed from any screen in either direction, which M2-17's write-up leans on.
       **Take 3 and 4 together and probably with M2-22**: one editor pattern, `day-notes.tsx` and
       `schedule-editor.tsx` are the precedents, and the write policies already exist.
+      **Done, all three together as that line suggested.** The TRAVEL section is a card per leg on the
+      day editor, with the same STAFF ONLY switch the HOTEL card has — `visibility-toggle.tsx` split
+      into a control and two callers for that, since `travel` and `accommodation_booking` are the two
+      tables ADR 0002 was written for and their switches must say the same thing. **No artboard draws
+      any of it**, which `travel-editor.tsx` states rather than citing an approval; `day-sheet.ts`
+      already made the same call for the Day Sheet's travel block.
+      **The zone fields are the one thing this editor has that no other does**, and the reason is in
+      `travelLines`: each end prints in its own zone, so leaving `depart_timezone` unwritable meant a
+      JFK→LAX leg reading `08:00 – 11:00` and a six-hour flight reading as three. `resolveTimeZone` in
+      `dates.ts` is new and refuses a typo, because the column is free text and Postgres has no
+      opinion; blank still means the Day's zone.
+      **`day.updated_at` does not move when this writes**, which `20260824120000_day_view.sql`
+      predicted as the cost of keeping `travel` out of its trigger — "it stops being cheap the day a
+      screen edits either table", and this is that day. Re-hanging the trigger would publish the
+      timing of staff-only edits to a Share Link footer, so it is not done here; **M2-32** is the
+      second stamp that migration says is the actual answer.
+      **One defect found by using it, fixed, and one left.** On a refusal React resets the form, so
+      the sentence telling somebody which field to fix was drawn over ten empty boxes. The Travel card
+      is controlled for that reason — and the select needed a different fix from the inputs, which is
+      now in AGENTS.md with the trace. `schedule-editor.tsx` still has the same shape and is
+      deliberately untouched: that is M2-30's first half, and rewriting a working screen inside this
+      PR is how one round becomes four. **The PEOPLE screen's four forms were in that sentence and
+      are not any more** — PR #73's triage pointed out that they are new in the same PR, so deferring
+      them was deferring a defect this task introduced rather than one it inherited, and all four are
+      controlled now.
+      **What else the review changed, all of it a defect fix and none of it a rewrite.** The last
+      admin can no longer take their own access away (**M2-34** owns the race that guard cannot
+      close). `constraints.sql` gained seven assertions, without which weakening either composite
+      tenant key back to a single column passed both suites — mutation-tested, and it does. The two
+      unassign functions verify the Day rather than taking it on trust, so a hand-built POST cannot
+      stamp a Day nobody opened. A duplicate assignment says so instead of advising a retry. Every
+      STAFF ONLY switch has an accessible name that says which record it is about, which stopped
+      being true the moment there were four on a Day. The account id and the unshown directory stop
+      being serialized to the client. And six more stale target counts were corrected — the widening
+      grep cannot see them, because every one is in a file the diff already touches.
       **5. An empty string on an enum column draws `cleared` for a value Postgres refuses.** Found by
       PR #67's review while checking M2-24. `renderValue`'s empty-string guard names the time and
       calendar-date columns, so `""` on an enum falls to `describeItem`'s `?? "cleared"` — ordinary
@@ -5375,6 +5461,17 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       #72's third review, by reading the three functions end to end rather than by writing into the
       seed. `src/app/tour-actions.ts` refuses instead and names the two numbers, which is the shape
       the day editor should take.
+      **That third thing is done, by M2-22, because M2-22 was the widening that made it live.**
+      `text()` in the day editor is now `bounded()`, which answers a value, nothing, or too-long, and
+      every caller has to decide; over-length is `refused` and names both numbers. It was fixed there
+      rather than left here because that task pointed seven new nullable fields across two tables at
+      the same helper, which is AGENTS.md's rule about widening a helper's callers making its unstated
+      preconditions live. **The first half is still open and is the larger one**: `day-notes.tsx` and
+      `schedule-editor.tsx` still lose what was typed when a write does not land, and so do the PEOPLE
+      screen's two forms, whose refusal sentence says "trim it and save again" over a field that has
+      reverted to the stored value. `travel-editor.tsx` is now a second worked example of the fix
+      beside `tour-notes.tsx`, and it carries the one thing that example did not have: a controlled
+      `<select>` is reset where a controlled `<input>` is not, and the fix for it is different.
       **The second half is last-write-wins on a shared note, and it is not a regression.** Nothing
       propagates another admin's save to a mounted page — no realtime, no `router.refresh`, and
       `revalidatePath` in a Server Function refreshes the client that invoked it and nobody else. So
@@ -5384,6 +5481,72 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       decision rather than a fix by reflex — the cheap end is re-seeding from the server value when
       the field is untouched, and the expensive end is optimistic concurrency, which is a column and
       an ADR.
+
+- [ ] **M2-34** The last admin on a Tour is guarded in TypeScript and should be guarded in Postgres.
+      PR #73's triage found that `tour_person_update_admin` and `_delete_admin` evaluate against the
+      row as it stands, so the only admin on a Tour could demote themselves or delete their own
+      membership — both succeeded and reported `saved`, measured in a rolled-back transaction, after
+      which `can_admin_tour` answers false and nothing in the app can undo it. `wouldOrphanTheTour` in
+      `src/app/people/actions.ts` closes the case that happens: it counts the Tour's admins under RLS
+      and refuses. **What it cannot close is the race**, and that is why this entry exists: PostgREST
+      gives one statement per request, so two admins standing down at the same moment both count two
+      and both write. **A trigger on `tour_person` is the shape** — `after update or delete`, raising
+      when the Tour has no `admin` row left — which is race-free by row lock and is the same "put the
+      rule where the writes are" argument every policy in this schema is built on. Two things to get
+      right when it is written: `supabase/tests/rls.sql` and `constraints.sql` both write
+      `tour_person` as the owner while building fixtures, so the trigger fires for them too; and a
+      Tour being torn down legitimately (`on delete cascade` from `tour`) must not be refused, which
+      means the trigger has to tell a cascade from a hand-written delete.
+
+- [ ] **M2-31** "May I see my own flight?" — the question M2-22 deferred rather than answered, and it
+      is an ADR change before it is a policy edit. `visibility` is per record, so a `staff` Travel leg
+      carrying one crew member is readable by Tour admins and not by the crew member on it, and
+      `travel_person` inherits that and adds nothing, deliberately — which is the whole reason it
+      needed no rule of its own. **`20260820232411_rls_policies_sensitive.sql` is the authority and
+      says the shape**: the schema has no staff flag, `tour_person.access` is `admin` or `member`, and
+      `role` is free text nothing should key access off — so "the working crew but not the artist", or
+      "you, about yourself", is a third access level and a change to docs/adr/0002, not a change to
+      those policies. **What it is not is a one-line `or`.** Adding an `exists` over `travel_person`
+      for the reader's own Person to `travel_select_visible` would make somebody's presence on a
+      record decide whether they may read it, which is a fourth thing that column would mean and is
+      not what "whole records, never fields" (CONTEXT.md) describes. It also asks what a staff-only leg
+      carrying a member is _for_, which is a product question: the reason to hide a flight from the
+      crew is usually the artist's, and the crew on it already know they are on it. **Nothing is
+      broken today**, which is why this is a task: the assignment is invisible exactly when the leg is,
+      `rls.sql` asserts it both ways, and the editor is admin-only.
+
+- [ ] **M2-32** A Travel leg or a hotel booking that changes marks nothing as changed, and as of
+      M2-28 item 4 that is live rather than theoretical. `20260824120000_day_view.sql` hangs
+      `touch_day_updated_at` on `event` alone and states the reason at length: `day.updated_at` is
+      granted to `anon` and is the `updated 16:40` a logged-out promoter reads in the Share Link
+      footer, and `travel` and `accommodation_booking` are precisely the two tables a holder reads
+      zero rows of — so stamping from them publishes the timing of touring-party edits to the
+      least-trusted population in the system. Measured before that migration changed: a booking edit
+      on a `staff` record moved `day.updated_at` from 19:58:33.340 to 19:58:33.454. That comment says
+      the line "stops being cheap the day a screen edits either table" and names the answer — **a
+      second stamp `anon` cannot read, not a wider trigger** — and this is that task. The cost until
+      then, stated so it is not rediscovered: a tour manager who corrects a flight time leaves no
+      "Changed since you last read this" marker for the crew, and `constraints.sql` fails if anybody
+      re-hangs the trigger instead. Two readers to keep apart: `updatedStampOf` in `share-link.ts` is
+      the promoter's footer and must not move, and `changedSince` in `day-view.ts` is the signed-in
+      marker and is the one that should.
+
+- [ ] **M2-33** A Person nobody has put on a Tour is invisible to the admin who created them, which
+      the PEOPLE screen makes visible as a limit rather than causing. `person` has no
+      organization-scoped select: `person_select_colleague` admits the reader's own row and anybody
+      they share a Tour with, plus `person_select_venue_contact` for the contacts at Venues they can
+      see. So the "add somebody already on file" picker reaches the reader's colleagues across their
+      other Tours and the venue contacts, and nothing else — the screen says so under the picker
+      rather than leaving somebody hunting for a name. **Two places already record the same limit from
+      other sides**: `src/lib/tour/grounding.ts` records it against M2-05, because a Person an admin
+      has added and not yet placed is one the model proposes creating again; and `createPerson` in
+      `src/app/people/actions.ts` is two statements with no transaction, so a failure between them
+      leaves exactly such a Person. **Widening it is docs/adr/0002's decision**, and the thing to weigh
+      is that a Person row carries a mobile number and free text about a human: `venue_person`'s
+      migration already documents that attaching anybody to a Venue publishes their whole row to the
+      organization, and an org-wide select would do that for everybody at once. The cheaper
+      alternatives are a scoped one — People on no Tour, readable to org admins only — or making the
+      create atomic so the orphan case stops arising.
 
 ---
 

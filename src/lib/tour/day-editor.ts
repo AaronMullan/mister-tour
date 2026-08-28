@@ -3,7 +3,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { Database } from "@/lib/supabase/database.types";
-import type { DayType, EventKind, Visibility } from "@/lib/supabase/types";
+import type { DayType, EventKind, TravelMode, Visibility } from "@/lib/supabase/types";
 import type { TourDay } from "@/lib/tour/day-list";
 import { TOUR_DAY_COLUMNS } from "@/lib/tour/day-list";
 
@@ -28,9 +28,56 @@ export const DAY_EDITOR_COLUMNS = `
         venue_person(id, role, person(id, full_name, phone))),
   event(id, title, starts_at_local, ends_at_local, day_offset, timezone,
         location, notes, sort_order, kind),
+  travel(id, mode, carrier, reference, origin, destination, depart_at_local, depart_timezone,
+         arrive_at_local, arrive_day_offset, arrive_timezone, notes, visibility, created_at,
+         travel_person(id, seat, person(id, full_name))),
   accommodation_booking(id, confirmation_code, room_count, notes, visibility, created_at,
-                        accommodation(name, address))
+                        accommodation(name, address),
+                        accommodation_booking_person(id, room, person(id, full_name)))
 `;
+
+/**
+ * One Person on a Travel leg or in a room (M2-22).
+ *
+ * `person` is nullable because the embed is: `travel_person` names a Person the reader may not be
+ * able to read, and PostgREST answers that with a null rather than dropping the join row.
+ *
+ * **The two readers do different things with that, and the difference is the point rather than an
+ * inconsistency** — this sentence claimed they both dropped it, which was wrong about its only
+ * editor and was caught by PR #73's triage. The Day Sheet drops the row (`assignmentLabels` in
+ * `day-sheet.ts`), because a seat number with nobody against it is a labelled blank and
+ * `venueContactsOf` already settled that. The **editor** draws it as an unnamed row, because that
+ * row carries a REMOVE button and dropping it would leave an admin looking at a leg with a passenger
+ * they can neither see nor take off. `assignment-list.tsx` argues it where it happens.
+ *
+ * In practice both editors offer the Tour's own People and every one of those is a colleague, so
+ * this is a shape the type has to have rather than a state the app produces.
+ */
+export type EditorAssignment = {
+  id: string;
+  person: { id: string; full_name: string } | null;
+};
+
+export type EditorTravelPerson = EditorAssignment & { seat: string | null };
+export type EditorBookingPerson = EditorAssignment & { room: string | null };
+
+export type EditorTravel = {
+  id: string;
+  created_at: string;
+  mode: TravelMode;
+  carrier: string | null;
+  reference: string | null;
+  origin: string | null;
+  destination: string | null;
+  depart_at_local: string | null;
+  depart_timezone: string | null;
+  arrive_at_local: string | null;
+  arrive_day_offset: number;
+  arrive_timezone: string | null;
+  notes: string | null;
+  visibility: Visibility;
+  travel_person: EditorTravelPerson[];
+};
 
 export type EditorEvent = {
   id: string;
@@ -59,6 +106,7 @@ export type EditorBooking = {
   notes: string | null;
   visibility: Visibility;
   accommodation: { name: string; address: string | null } | null;
+  accommodation_booking_person: EditorBookingPerson[];
 };
 
 export type EditorDay = {
@@ -82,6 +130,7 @@ export type EditorDay = {
     venue_person: EditorVenueContact[];
   } | null;
   event: EditorEvent[];
+  travel: EditorTravel[];
   accommodation_booking: EditorBooking[];
 };
 

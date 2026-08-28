@@ -143,6 +143,30 @@ begin
     (org_a, v_tour, p_admin, 'tour manager', 'admin'),
     (org_a, v_tour, p_crew,  'FOH',          'member');
 
+  /*
+   * Who is on what (M2-22). One assignment on each side of the visibility split, on both tables,
+   * and always the same Person — the crew member, who is a colleague of everybody here.
+   *
+   * **That is what makes the counts below discriminating.** An assignment has no `visibility` of
+   * its own; it inherits the parent's, through a policy that names no rule (see
+   * `20260827160000_person_assignment.sql`). So `crew` reading 1 of 2 on each table is the whole
+   * claim, and a policy that forgot the parent would read 2.
+   *
+   * **And the `person` counts are what assert the other half.** `travel_person` deliberately adds
+   * no policy to `person`, unlike `venue_person`, which had to — so putting somebody on a flight
+   * must not make a new row readable to anybody. The `person` expectations are unchanged by these
+   * four rows, which is that assertion: they moved by one when `person_select_venue_contact`
+   * landed, and they do not move here.
+   */
+  insert into public.travel_person (organization_id, travel_id, person_id, seat)
+  select org_a, t.id, p_crew, case when t.visibility = 'staff' then '12A' else 'front' end
+    from public.travel t where t.day_id = v_day1;
+
+  insert into public.accommodation_booking_person
+    (organization_id, accommodation_booking_id, person_id, room)
+  select org_a, b.id, p_crew, case when b.visibility = 'staff' then '9' else '412' end
+    from public.accommodation_booking b where b.day_id = v_day1;
+
   -- A venue contact (M1c-07), and deliberately on no Tour — that is what distinguishes them from
   -- everybody else here. `person_select_colleague` lets you read yourself and anyone who shares a
   -- Tour with you, so without `person_select_venue_contact` this row is unreadable to every
@@ -248,6 +272,9 @@ insert into _expected (population, subject, expected) values
   -- not administer, and these policies are tour-admin (M2-01).
   ('admin', 'source', 1), ('admin', 'changeset', 1), ('admin', 'changeset_item', 2),
   ('admin', 'venue_person', 1),
+  -- Both sides of the split on each table (M2-22): an admin reads every record on their Tour
+  -- whatever its visibility, so they read every assignment hanging off one.
+  ('admin', 'travel_person', 2), ('admin', 'accommodation_booking_person', 2),
   -- Two, against the 1 for `source` three lines up, and the difference is the decision rather than
   -- an oversight: spend is the organization's question and content is the Tour's (M2-11). Narrowing
   -- this policy to the Tour would read 1 here and this line is what would catch it.
@@ -266,6 +293,9 @@ insert into _expected (population, subject, expected) values
   -- Sheet was extracted from carries the guarantee, the promoter's mobile and the deal memo.
   ('crew', 'source', 0), ('crew', 'changeset', 0), ('crew', 'changeset_item', 0),
   ('crew', 'venue_person', 1), ('crew', 'day_view', 1),
+  -- One of two on each, and this pair is the point of M2-22's policy: the assignment on the
+  -- `staff` leg is invisible because the leg is, without either policy naming `visibility`.
+  ('crew', 'travel_person', 1), ('crew', 'accommodation_booking_person', 1),
   -- Crew are on the Tour and administer none of it, so `is_org_admin` is false for them and the
   -- bill is not theirs to read.
   ('crew', 'model_call', 0),
@@ -278,6 +308,7 @@ insert into _expected (population, subject, expected) values
   ('stranger', 'person_invite', 0),
   ('stranger', 'source', 0), ('stranger', 'changeset', 0), ('stranger', 'changeset_item', 0),
   ('stranger', 'venue_person', 1), ('stranger', 'day_view', 0),
+  ('stranger', 'travel_person', 0), ('stranger', 'accommodation_booking_person', 0),
   -- In the organization and on no Tour, which is exactly the case `is_org_admin` answers false for:
   -- it tests administering at least one Tour there, not membership of the organization.
   ('stranger', 'model_call', 0),
@@ -290,6 +321,7 @@ insert into _expected (population, subject, expected) values
   ('outsider', 'person_invite', 0),
   ('outsider', 'source', 0), ('outsider', 'changeset', 0), ('outsider', 'changeset_item', 0),
   ('outsider', 'venue_person', 0), ('outsider', 'day_view', 0),
+  ('outsider', 'travel_person', 0), ('outsider', 'accommodation_booking_person', 0),
   ('outsider', 'model_call', 0),
 
   -- share_link: one Day, its Events, its Venue, and the Tour and Act names for the header.
@@ -319,7 +351,11 @@ insert into _expected (population, subject, expected) values
   -- `venue_person` stayed shut anyway, because `design/ShareLink.dc.html` draws no PRODUCTION line.
   -- The contact it draws is the **Tour's** manager, not the room's. So a promoter still cannot read
   -- who runs the venue, and this zero is now the artboard's decision rather than a side effect.
-  ('share_link', 'venue_person', 0), ('share_link', 'day_view', 0);
+  ('share_link', 'venue_person', 0), ('share_link', 'day_view', 0),
+  -- Zero for the reason the two rows above it are zero, one step further out: a holder reads no
+  -- Travel and no booking at all, so who is on one is not a question they can reach. `anon` holds
+  -- no grant on either table either, which the catalog assertion below is what actually pins.
+  ('share_link', 'travel_person', 0), ('share_link', 'accommodation_booking_person', 0);
 
 -- Expired, revoked and tokenless all see nothing anywhere.
 insert into _expected (population, subject, expected)
@@ -328,7 +364,8 @@ from unnest(array['share_link_expired', 'share_link_revoked', 'anon']) p
 cross join unnest(array[
   'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
   'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite', 'source',
-  'changeset', 'changeset_item', 'venue_person', 'day_view', 'model_call'
+  'changeset', 'changeset_item', 'venue_person', 'travel_person',
+  'accommodation_booking_person', 'day_view', 'model_call'
 ]) s;
 
 -- Measure --------------------------------------------------------------------------------------
@@ -342,7 +379,8 @@ declare
   tables text[] := array[
     'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
     'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite',
-    'source', 'changeset', 'changeset_item', 'venue_person', 'day_view', 'model_call'
+    'source', 'changeset', 'changeset_item', 'venue_person', 'travel_person',
+    'accommodation_booking_person', 'day_view', 'model_call'
   ];
   pops text[] := array[
     'admin', 'crew', 'stranger', 'outsider',
@@ -513,6 +551,41 @@ begin
   get diagnostics affected = row_count;
   execute 'set local role none';
   insert into _writes values ('crew edits a Venue contact', '0 rows', affected || ' rows');
+
+  /*
+   * WHO IS ON A LEG IS AN ADMIN ACT, AND A MEMBER'S REFUSAL IS BOTH SHAPES (M2-22).
+   *
+   * The insert raises and the update matches nothing, which is the asymmetry every writing screen
+   * in this app is built around, so both are asserted rather than one standing in for the other.
+   *
+   * The read half is the counts above; this is the write half, and the interesting case is the
+   * crew member editing an assignment **that names them** on a leg they can see. It is still
+   * refused: an assignment says who is on a flight and grants nothing, so being on it is not a way
+   * to write it. That is the sentence the migration's "may I see my own flight" note defers, kept
+   * unambiguous in the direction that is settled.
+   */
+  set local role authenticated;
+  begin
+    insert into public.travel_person (organization_id, travel_id, person_id)
+      select org_a, t.id, p_stranger from public.travel t
+       where t.day_id = day1 and t.visibility = 'tour';
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew puts somebody on a Travel', 'refused', outcome);
+
+  set local role authenticated;
+  update public.travel_person set seat = 'crew tried this';
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew edits their own Travel seat', '0 rows', affected || ' rows');
+
+  set local role authenticated;
+  delete from public.accommodation_booking_person;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew empties a booking''s rooms', '0 rows', affected || ' rows');
 
   -- Crew cannot mint a Share Link.
   set local role authenticated;
@@ -760,6 +833,23 @@ begin
   execute 'set local role none';
   insert into _writes values ('admin edits a Venue contact', '1 rows', affected || ' rows');
 
+  /*
+   * The admin half of M2-22, because a refusal nobody can pass is a refusal that proves nothing —
+   * the same argument the Tour-note assertions above make. Four rows exist, two per table, and the
+   * admin reaches all of them whatever the parent's visibility.
+   */
+  set local role authenticated;
+  update public.travel_person set seat = 'admin set this';
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('admin edits every Travel seat', '2 rows', affected || ' rows');
+
+  set local role authenticated;
+  update public.accommodation_booking_person set room = 'admin set this';
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('admin edits every room', '2 rows', affected || ' rows');
+
   -- `public.can_admin_day` is the question the day editor asks before it draws a control, so the
   -- two answers it must give are asserted here rather than trusted. It is a `security definer`
   -- wrapper in `public` because `private` is not callable over PostgREST (AGENTS.md).
@@ -983,7 +1073,8 @@ begin
   insert into _writes
   select 'anon may select public.' || t, 'no',
          case when has_table_privilege('anon', 'public.' || t, 'select') then 'yes' else 'no' end
-  from unnest(array['source', 'changeset', 'changeset_item', 'venue_person', 'model_call']) t;
+  from unnest(array['source', 'changeset', 'changeset_item', 'venue_person', 'model_call',
+                    'travel_person', 'accommodation_booking_person']) t;
 
   /*
    * THE COLUMN LIST, ASSERTED (M1c-08). The seven tables `anon` can reach are granted column by
@@ -1027,7 +1118,10 @@ begin
     -- Whole tables, restated as columns, so the same mechanism covers them. A table-level `no`
     -- lives in the block above; this catches a *column* grant on one of them.
     ('travel', 'reference'), ('accommodation_booking', 'confirmation_code'),
-    ('share_link', 'token_hash'), ('venue_person', 'role')
+    ('share_link', 'token_hash'), ('venue_person', 'role'),
+    -- M2-22's two, for the same reason: the table-level `no` is in the block above and this is
+    -- what catches a column grant on one of them. A seat number names who is travelling.
+    ('travel_person', 'seat'), ('accommodation_booking_person', 'room')
   ) as withheld(tbl, col);
 
   insert into _writes
@@ -1138,7 +1232,7 @@ begin
    * than a live bug — and it makes this match the function assertion below, which already uses oid.
    */
   insert into _writes
-  select 'public tables granting service_role DML', '19 of 19',
+  select 'public tables granting service_role DML', '21 of 21',
          count(*) filter (where granted)::text || ' of ' || count(*)::text
          || coalesce(', missing: ' || string_agg(c.relname, ', ') filter (where not granted), '')
   from (

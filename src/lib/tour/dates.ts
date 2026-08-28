@@ -326,6 +326,34 @@ export function zoneAbbreviation(timeZone: string, date: Date): string | null {
 }
 
 /**
+ * Is this a zone name `Intl` can resolve? — the check the Travel editor makes before writing one
+ * (M2-28 item 4).
+ *
+ * **This file already knows what a bad zone costs and had no way to refuse one.** `zoneFormatter`
+ * above falls back to UTC on a `RangeError` "because the alternative is a screen that does not
+ * render at all", and `zoneNameFormatter` returns null for the same reason — both are rendering, and
+ * both are right to swallow it. A form is the other case: `travel.depart_timezone` is free text with
+ * nothing in the schema validating it, so `Amercia/Los_Angeles` is one keystroke away, and it is
+ * accepted by Postgres and then silently read as UTC on the Day Sheet — a departure printed seven
+ * hours out, with no error anywhere. The place to say no is where somebody can still fix it.
+ *
+ * **What it is and is not.** It asks `Intl` and nothing else, so it accepts what `Intl` accepts.
+ * Measured on Node 26.7.0: `America/Los_Angeles` and the lower-case `america/los_angeles` both
+ * resolve to `America/Los_Angeles`, `utc` resolves to `UTC`, the offset forms `+05:00` and
+ * `Etc/GMT+5` resolve to themselves, and `Amercia/Los_Angeles`, `""` and a trailing space all raise
+ * `RangeError`. So it is a typo check, not a claim that the value names an IANA region. The resolved
+ * spelling is what comes back rather than the input, so two Days typed differently are one string —
+ * and `""` declining is what makes the caller's "cleared" branch a separate decision from this one.
+ */
+export function resolveTimeZone(value: string): string | null {
+  try {
+    return new Intl.DateTimeFormat(LOCALE, { timeZone: value }).resolvedOptions().timeZone ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * `21:00` from the `HH:MM:SS` a Postgres `time` column arrives as.
  *
  * Truncated rather than formatted, deliberately. `Intl` would need an instant to format, which

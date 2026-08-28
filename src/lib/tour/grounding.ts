@@ -47,12 +47,12 @@ import { inScheduleOrder } from "@/lib/tour/day-sheet";
  * same reason. What has not changed is this function: it still takes any client and still checks
  * none of this, so a fourth caller is a fourth place to get it right.
  *
- * **All eight `changeset_target` tables, not the four the ADR sentence names.** A model that
+ * **All ten `changeset_target` tables, not the four the ADR sentence names.** A model that
  * cannot see `event/4` cannot propose changing it, so "the set time moved to 21:30" would come
  * back as a second Event beside the first — and a set time off by an hour is the exact error ADR
  * 0003 was written about. The four in the sentence are the entity-resolution surface (which hotel,
  * which venue, which person); the other four are the records a Source most often *corrects*. The
- * section list is keyed by the enum, so a ninth target fails the typecheck here until somebody has
+ * section list is keyed by the enum, so an eleventh target fails the typecheck here until somebody has
  * decided how it reads.
  *
  * **Venues and Accommodations are the organisation's whole library, not this Tour's slice** —
@@ -118,9 +118,11 @@ export const GROUNDING_TOUR_COLUMNS = `
       event(id, title, kind, starts_at_local, ends_at_local, day_offset, timezone, location,
             notes, sort_order),
       travel(id, mode, carrier, reference, origin, destination, depart_at_local, depart_timezone,
-             arrive_at_local, arrive_day_offset, arrive_timezone, notes, visibility),
+             arrive_at_local, arrive_day_offset, arrive_timezone, notes, visibility,
+             travel_person(id, seat, notes, person(id, full_name))),
       accommodation_booking(id, accommodation_id, confirmation_code, room_count, check_in_local,
-                            check_out_local, notes, visibility))
+                            check_out_local, notes, visibility,
+                            accommodation_booking_person(id, room, notes, person(id, full_name))))
 `;
 
 export const GROUNDING_VENUE_COLUMNS = `
@@ -147,6 +149,21 @@ export type GroundingEvent = {
   sort_order: number;
 };
 
+/**
+ * Who is on a leg or in a room (M2-22). One shape for both, because the two tables differ only in
+ * which parent they hang off and in the word for the seat — and a section reading `seat` off one and
+ * `room` off the other would be two near-identical blocks a hundred lines apart, which is the shape
+ * this repo keeps finding one stale half of.
+ */
+export type GroundingAssignment = {
+  id: string;
+  notes: string | null;
+  person: { id: string; full_name: string } | null;
+};
+
+export type GroundingTravelPerson = GroundingAssignment & { seat: string | null };
+export type GroundingBookingPerson = GroundingAssignment & { room: string | null };
+
 export type GroundingTravel = {
   id: string;
   mode: TravelMode;
@@ -161,6 +178,7 @@ export type GroundingTravel = {
   arrive_timezone: string | null;
   notes: string | null;
   visibility: Visibility;
+  travel_person: GroundingTravelPerson[];
 };
 
 export type GroundingBooking = {
@@ -172,6 +190,7 @@ export type GroundingBooking = {
   check_out_local: string | null;
   notes: string | null;
   visibility: Visibility;
+  accommodation_booking_person: GroundingBookingPerson[];
 };
 
 export type GroundingDay = {
@@ -372,7 +391,9 @@ const SECTION_ORDER = [
   "day",
   "event",
   "travel",
+  "travel_person",
   "accommodation_booking",
+  "accommodation_booking_person",
   "venue",
   "venue_person",
   "accommodation",
@@ -482,6 +503,42 @@ const SECTIONS: Record<ChangesetTarget, Section> = {
       ),
   },
 
+  /*
+   * Who is on a leg (M2-22). Read under the Travel it hangs off rather than as a flat list, so a
+   * model looking at `travel/3` finds its passengers in the section immediately below it.
+   *
+   * **The section exists even where the Travel it names does not reach this reader**, which is not a
+   * leak and is worth stating: `day.travel` was filtered by `travel_select_visible` on the way in
+   * (docs/adr/0002), and `travel_person` is embedded under it, so an assignment on a Travel the
+   * reader cannot see is not in `rows` at all. There is no filtering written here.
+   */
+  travel_person: {
+    blurb:
+      "Who is on a Travel. `seat` is whatever the itinerary calls it — a seat number, a bench, a driver.",
+    empty: "No Travel on this Tour says who is on it.",
+    rows: ({ tour }) =>
+      daysInOrder(tour).flatMap((day) =>
+        [...day.travel]
+          .sort(
+            byText((travel) => `${travel.depart_at_local ?? "99:"}${SORT_SEPARATOR}${travel.id}`),
+          )
+          .flatMap((travel) =>
+            [...travel.travel_person]
+              .sort(
+                byText((rider) => `${rider.person?.full_name ?? ""}${SORT_SEPARATOR}${rider.id}`),
+              )
+              .map((rider) => ({
+                id: rider.id,
+                line: (handles: Handles) =>
+                  assignmentLine(handles.travel_person.get(rider.id), handles, rider, [
+                    ["travel_id", ref(handles.travel, travel.id)],
+                    ["seat", rider.seat],
+                  ]),
+              })),
+          ),
+      ),
+  },
+
   accommodation_booking: {
     blurb:
       "Which nights the party sleeps where. The booking is the sensitive record, not the hotel.",
@@ -503,6 +560,27 @@ const SECTIONS: Record<ChangesetTarget, Section> = {
             ...note(booking.notes),
           ],
         })),
+      ),
+  },
+
+  /* Whose room is 412 (M2-22), and the twin of the section above in every respect. */
+  accommodation_booking_person: {
+    blurb: "Who is in which room on a booking. `room` is whatever the confirmation calls it.",
+    empty: "No booking on this Tour says who is in it.",
+    rows: ({ tour }) =>
+      daysInOrder(tour).flatMap((day) =>
+        [...day.accommodation_booking].sort(byText((booking) => booking.id)).flatMap((booking) =>
+          [...booking.accommodation_booking_person]
+            .sort(byText((guest) => `${guest.person?.full_name ?? ""}${SORT_SEPARATOR}${guest.id}`))
+            .map((guest) => ({
+              id: guest.id,
+              line: (handles: Handles) =>
+                assignmentLine(handles.accommodation_booking_person.get(guest.id), handles, guest, [
+                  ["accommodation_booking_id", ref(handles.accommodation_booking, booking.id)],
+                  ["room", guest.room],
+                ]),
+            })),
+        ),
       ),
   },
 
@@ -879,6 +957,32 @@ function ref(handles: Map<string, string>, id: string | null): string | null {
   return id ? (handles.get(id) ?? "unreadable") : null;
 }
 
+/**
+ * One assignment row, written the same way for both of M2-22's tables.
+ *
+ * They differ in exactly two fields — which parent they name and whether the free-text column is
+ * called `seat` or `room` — so those arrive as pairs and everything else is written once. Two
+ * near-identical blocks a hundred lines apart is the shape this repo keeps finding one stale half
+ * of; `person_id` in particular is the field that must resolve, and it resolves in one place.
+ */
+function assignmentLine(
+  handle: string | undefined,
+  handles: Handles,
+  assignment: GroundingAssignment,
+  own: [string, FieldValue][],
+): string[] {
+  const [parent, ...rest] = own;
+
+  return [
+    field(handle, [
+      parent,
+      ["person_id", ref(handles.person, assignment.person?.id ?? null)],
+      ...rest,
+    ]),
+    ...note(assignment.notes),
+  ];
+}
+
 /** A zone worth printing: the record's own, and only where it is not the Day's. */
 function zoneUnless(zone: string | null, dayZone: string): string | null {
   return zone && zone !== dayZone ? zone : null;
@@ -906,7 +1010,7 @@ function weekdayOf(date: string): string | null {
  * the reproducibility M2-10 needs. A screen sorting people by name wants the reader's collation and
  * is right to; a prompt wants the same answer everywhere.
  *
- * **Seven of the eight sections, not all eight.** `event` does not sort through this at all: it
+ * **Nine of the ten sections, not all ten.** `event` does not sort through this at all: it
  * delegates to `inScheduleOrder`, whose final tie-break is `a.id.localeCompare(b.id)`
  * (`day-sheet.ts`). That is deliberate — one function decides what order the night runs in, for
  * this and for three screens — so making the sentence literally true would mean changing a shared

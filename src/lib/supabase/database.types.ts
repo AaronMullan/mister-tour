@@ -143,6 +143,71 @@ export type Database = {
           },
         ]
       }
+      accommodation_booking_person: {
+        Row: {
+          accommodation_booking_id: string
+          created_at: string
+          id: string
+          notes: string | null
+          organization_id: string
+          person_id: string
+          room: string | null
+          source_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          accommodation_booking_id: string
+          created_at?: string
+          id?: string
+          notes?: string | null
+          organization_id: string
+          person_id: string
+          room?: string | null
+          source_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          accommodation_booking_id?: string
+          created_at?: string
+          id?: string
+          notes?: string | null
+          organization_id?: string
+          person_id?: string
+          room?: string | null
+          source_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "accommodation_booking_person_booking_fkey"
+            columns: ["accommodation_booking_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "accommodation_booking"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "accommodation_booking_person_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "accommodation_booking_person_person_fkey"
+            columns: ["person_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "person"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "accommodation_booking_person_source_fkey"
+            columns: ["source_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "source"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
       act: {
         Row: {
           created_at: string
@@ -1033,6 +1098,71 @@ export type Database = {
           },
         ]
       }
+      travel_person: {
+        Row: {
+          created_at: string
+          id: string
+          notes: string | null
+          organization_id: string
+          person_id: string
+          seat: string | null
+          source_id: string | null
+          travel_id: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          notes?: string | null
+          organization_id: string
+          person_id: string
+          seat?: string | null
+          source_id?: string | null
+          travel_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          notes?: string | null
+          organization_id?: string
+          person_id?: string
+          seat?: string | null
+          source_id?: string | null
+          travel_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "travel_person_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "travel_person_person_fkey"
+            columns: ["person_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "person"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "travel_person_source_fkey"
+            columns: ["source_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "source"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "travel_person_travel_fkey"
+            columns: ["travel_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "travel"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
       venue: {
         Row: {
           address: string | null
@@ -1215,6 +1345,8 @@ export type Database = {
         | "travel"
         | "person"
         | "venue_person"
+        | "travel_person"
+        | "accommodation_booking_person"
       day_type: "show" | "travel" | "off" | "press" | "rehearsal"
       event_kind: "set" | "van_call"
       model_call_purpose: "extraction"
@@ -1367,6 +1499,8 @@ export const Constants = {
         "travel",
         "person",
         "venue_person",
+        "travel_person",
+        "accommodation_booking_person",
       ],
       day_type: ["show", "travel", "off", "press", "rehearsal"],
       event_kind: ["set", "van_call"],

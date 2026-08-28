@@ -1095,7 +1095,7 @@ const CAVEAT_CASES: {
  * A snapshot of `ENUM_COLUMNS`, and it is a snapshot on purpose.
  *
  * `renderValue` is handed a column and not a target, so the map is keyed by column name — safe only
- * while a column name means one enum across the eight target tables. That is measured in
+ * while a column name means one enum across every target table. That is measured in
  * `extract.ts`'s docstring and nothing keeps it true. This fails the day the derivation changes,
  * which is a prompt to re-run that `information_schema` query, not an expectation to update.
  *
@@ -1114,7 +1114,7 @@ const EXPECTED_ENUM_COLUMNS: [string, string[]][] = [
  *
  * `any` is the open integer columns — `z.number().int()`, which says nothing about which integers —
  * and the two `DAY_OFFSET` columns print their literals. The five names are distinct across the
- * eight targets today; this is what fails the day a sixth arrives or a name is reused.
+ * ten targets today; this is what fails the day a sixth arrives or a name is reused.
  *
  * **`NOT_NULL_COLUMNS` deliberately has no snapshot here.** It is checked against the generated
  * types by `_EveryNotNullColumnMatchesTheSchema` in `extract.ts`, which fails the typecheck in both

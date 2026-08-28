@@ -225,4 +225,44 @@ on conflict (id) do update
       arrive_timezone = excluded.arrive_timezone, notes = excluded.notes,
       visibility = excluded.visibility;
 
+-- Who is on what (M2-22) -------------------------------------------------------------------------
+-- No artboard draws a per-person anything either, so these are here for the same reason the Travel
+-- rows above are: to exercise the cases that go wrong rather than to reproduce a picture. Four
+-- rows, shaped around three of them.
+--
+--   * An assignment on the `staff` flight and one on a `tour` leg. The assignment carries no
+--     visibility of its own — it inherits the parent's through a policy that names no rule — so
+--     signed in as Casey the AS 1129 line is absent entirely, not a flight with nobody on it.
+--   * Two names on one record, so the list is a list. One of anything hides an ordering bug, which
+--     is what the three Travel rows above were shaped for.
+--   * A seat on one row and none on the next. The label is `Rae Okafor 12A` where there is one and
+--     the bare name where there is not, and a row that printed a trailing separator would show.
+--
+-- The rooms are the other half of M2-22's complaint: `room_count` is 6 on both bookings and could
+-- never say whose 412 is. Two names against six rooms is deliberate — an advance halfway through
+-- looks exactly like that, and nothing reconciles the two numbers.
+--
+-- Cleared first for the reason the venue contact above is: two unique keys, only one arbiter, and
+-- deleting both shapes is the only form that survives editing this file.
+
+delete from public.travel_person where id in (
+  'f1c70000-0000-4000-8000-0000000000f1', 'f1c70000-0000-4000-8000-0000000000f2',
+  'f1c70000-0000-4000-8000-0000000000f3');
+delete from public.accommodation_booking_person where id = 'f1c70000-0000-4000-8000-0000000000f4';
+
+insert into public.travel_person (id, organization_id, travel_id, person_id, seat) values
+  ('f1c70000-0000-4000-8000-0000000000f1', :org, 'f1c70000-0000-4000-8000-000000000301',
+   'f1c70000-0000-4000-8000-000000000001', '12A'),
+  ('f1c70000-0000-4000-8000-0000000000f2', :org, 'f1c70000-0000-4000-8000-000000000301',
+   'f1c70000-0000-4000-8000-000000000002', null),
+  ('f1c70000-0000-4000-8000-0000000000f3', :org, 'f1c70000-0000-4000-8000-000000000302',
+   'f1c70000-0000-4000-8000-000000000002', 'driver')
+on conflict (travel_id, person_id) do update set seat = excluded.seat;
+
+insert into public.accommodation_booking_person
+  (id, organization_id, accommodation_booking_id, person_id, room) values
+  ('f1c70000-0000-4000-8000-0000000000f4', :org, 'f1c70000-0000-4000-8000-000000000212',
+   'f1c70000-0000-4000-8000-000000000001', '412')
+on conflict (accommodation_booking_id, person_id) do update set room = excluded.room;
+
 commit;

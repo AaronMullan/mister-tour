@@ -16,15 +16,16 @@ import { CalendarIcon, ChatIcon, PersonIcon } from "./icons";
  * joins them.
  *
  * One thing on it leads nowhere, and that is the honest state of the app rather than an oversight.
- * PEOPLE is a screen nothing has built, and the account marker opens whatever eventually holds
- * "you". They are drawn as the artboard draws them, dim, and rendered as plain text rather than as
- * links or buttons, so nothing claims to be pressable that is not. CHAT was the same until M2-07,
- * which is the screen it was waiting for.
+ * The account marker opens whatever eventually holds "you". It is drawn as the artboard draws it,
+ * dim, and rendered as plain text rather than as a link or a button, so nothing claims to be
+ * pressable that is not. CHAT was the same until M2-07 and PEOPLE until M2-28 item 3, and in both
+ * cases what changed was that the screen behind it got built.
  *
- * DAYS and CHAT are real links, and that is not decoration either. A `<nav>` whose every child is
- * a `<span>` is a navigation landmark with nothing in it to operate: somebody arriving by keyboard
- * or screen reader lands in "Sections, navigation" and finds no way out of it, and an
- * `aria-current="page"` on a paragraph claims a relationship that does not exist.
+ * Every tab is a real link now, and that was not decoration when only two were. A `<nav>` whose
+ * every child is a `<span>` is a navigation landmark with nothing in it to operate: somebody
+ * arriving by keyboard or screen reader lands in "Sections, navigation" and finds no way out of it,
+ * and an `aria-current="page"` on a paragraph claims a relationship that does not exist. The
+ * `href: null` branch below is kept for the next tab that is drawn before it is built.
  *
  * There is deliberately no sign-out here. `/auth/no-access` has one, because an account with
  * nothing to read needs a way to hand the laptop back. This screen is the opposite case: it is
@@ -47,8 +48,7 @@ export function TourHeader() {
 }
 
 /**
- * `href` is what makes a tab a tab, and `id` is what lets a screen say which one it is. PEOPLE has
- * neither, because the screen does not exist.
+ * `href` is what makes a tab a tab, and `id` is what lets a screen say which one it is.
  *
  * **`aria-current="page"` is on the current tab only**, which it was not before M2-07 — with one
  * link in the bar the two were the same thing, and with two they are not. A tab bar whose every
@@ -56,7 +56,7 @@ export function TourHeader() {
  */
 const TABS = [
   { id: "days", label: "Days", Icon: CalendarIcon, href: "/" },
-  { id: "people", label: "People", Icon: PersonIcon, href: null },
+  { id: "people", label: "People", Icon: PersonIcon, href: "/people" },
   { id: "chat", label: "Chat", Icon: ChatIcon, href: "/chat" },
 ] as const;
 

@@ -7,11 +7,14 @@ import { requireSignedInPerson, type SignedInPerson } from "@/lib/auth/person";
 import {
   DAY_TYPES,
   EVENT_KINDS,
+  TRAVEL_MODES,
   type DayType,
   type EventKind,
+  type TravelMode,
   VISIBILITIES,
 } from "@/lib/supabase/types";
 import type { Visibility } from "@/lib/supabase/types";
+import { resolveTimeZone } from "@/lib/tour/dates";
 import { markDayViewed } from "@/lib/tour/day-view";
 
 import type { WriteState } from "./write-state";
@@ -58,6 +61,9 @@ import type { WriteState } from "./write-state";
 const REFUSED =
   "That didn't save. The row may have been changed or removed, or this day may not be yours to edit — reload to see where it stands.";
 const FAILED = "That didn't save. Check your signal and try again.";
+/** `23505` — a unique constraint, which on this screen only ever means one thing (M2-22). */
+const ALREADY_THERE =
+  "They are already on this one. Reload to see where it stands — nothing has been changed.";
 
 /**
  * The only way this file touches the database.
@@ -91,9 +97,22 @@ async function write(
   const { data, error } = await run(who);
 
   if (error) {
-    // A refused INSERT lands here rather than below, because that one does raise. Same message to
-    // the reader either way — they cannot act on the difference — but the log keeps it.
+    /*
+     * A refused INSERT lands here rather than below, because that one does raise. Same message to
+     * the reader either way — they cannot act on the difference — but the log keeps it.
+     *
+     * **`23505` is the third code and it needs its own sentence, which triage of PR #73 found.** It
+     * is what `travel_person_unique_per_travel` and its booking twin raise when somebody is added to
+     * a leg they are already on — reachable by two tabs, or by a stale page whose picker still
+     * offers them. Retrying never fixes it, so it is `refused` rather than `failed`, and the
+     * distinction is the whole reason `src/components/save-state.tsx` draws the two differently.
+     */
     console.error("[day-editor] write failed", error.code, error.message);
+
+    if (error.code === "23505") {
+      return { status: "refused", message: ALREADY_THERE };
+    }
+
     return {
       status: error.code === "42501" ? "refused" : "failed",
       message: error.code === "42501" ? REFUSED : FAILED,
@@ -125,20 +144,104 @@ async function write(
  * every action validates its own input, and length was the one dimension neither helper bounded.
  *
  * Generous rather than tight, because these are free text a human types and the schema is not the
- * place to argue with them: a title is a line on a sheet, a note is a paragraph. `null` for a field
- * that is over — the caller gets the ordinary "give the row a name" refusal rather than silent
- * truncation, which would put words in a tour manager's mouth.
+ * place to argue with them: a title is a line on a sheet, a note is a paragraph.
+ *
+ * **This paragraph used to say a field over the limit comes back as `null`, and that was the defect
+ * rather than the design** (M2-30, fixed by M2-22 — see `bounded` below). It does not any more: over
+ * the limit is its own outcome, the caller has to handle it, and `overLength` names both numbers.
+ * Nothing truncates, which is the half that was always true and always the point.
  */
 const MAX_TEXT = { title: 200, location: 200, notes: 4000, default: 200 } as const;
 
-/** A field out of a caller-supplied form, trimmed and bounded, or null. */
-function text(formData: FormData, name: string): string | null {
+/**
+ * A field out of a caller-supplied form, trimmed and bounded — as a decision, not a value.
+ *
+ * **This used to return `null` over the limit and that is silent data loss, which M2-30 recorded and
+ * M2-22 is the widening that had to fix.** `setDayNotes` passed the `null` straight into the update,
+ * so a Day note one character over 4,000 was written as NULL — the existing note destroyed — and
+ * reported as `● saved`. The shape only ever held for `title`, where NOT NULL turned the same bug
+ * into an ordinary refusal. AGENTS.md's rule is that widening a helper's callers makes its unstated
+ * preconditions live, and this task widens it by seven fields across two tables, every one of them
+ * nullable; leaving it would be shipping seven more ways to erase a value and be told it saved.
+ *
+ * **So over-length is now its own outcome and the caller must handle it.** Three states rather than
+ * two — a value, nothing (`null`, which really is "clear this column"), and too long, which is
+ * `refused` and never `failed`: retrying is exactly what cannot fix it, which is the distinction
+ * `src/components/save-state.tsx` exists to draw. `overLength` below turns one into the sentence,
+ * which names the limit and the length because "too long" with no number is not actionable.
+ *
+ * Nothing truncates. `src/app/tour-actions.ts` argues that at length and it is the same argument
+ * here: truncating a paste puts words in a tour manager's mouth, and the text is still on the screen
+ * to trim.
+ */
+type Bounded = { ok: true; value: string | null } | { ok: false; length: number; limit: number };
+
+function bounded(formData: FormData, name: string): Bounded {
   const value = formData.get(name);
-  if (typeof value !== "string") return null;
+
+  if (typeof value !== "string") {
+    return { ok: true, value: null };
+  }
+
   const trimmed = value.trim();
   const limit = name in MAX_TEXT ? MAX_TEXT[name as keyof typeof MAX_TEXT] : MAX_TEXT.default;
 
-  return trimmed.length > 0 && trimmed.length <= limit ? trimmed : null;
+  if (trimmed.length > limit) {
+    return { ok: false, length: trimmed.length, limit };
+  }
+
+  return { ok: true, value: trimmed.length > 0 ? trimmed : null };
+}
+
+/** The refusal for a field that is over its bound. Past tense — see `src/app/tour-actions.ts`. */
+function overLength(
+  field: string,
+  { length, limit }: { length: number; limit: number },
+): WriteState {
+  return {
+    status: "refused",
+    message:
+      `That ${field} was ${length.toLocaleString("en-GB")} characters and the limit is ` +
+      `${limit.toLocaleString("en-GB")}. Trim it and save again — nothing has been written.`,
+  };
+}
+
+/**
+ * Read several bounded fields at once, answering with the first refusal or with all of the values.
+ *
+ * The alternative is a guard clause per field, which is six of them on `saveTravel` alone and is how
+ * one gets forgotten. The name in the refusal is the form field's, humanised, so the sentence says
+ * which box to trim.
+ */
+function boundedFields<K extends string>(
+  formData: FormData,
+  names: readonly K[],
+): { ok: true; values: Record<K, string | null> } | { ok: false; refusal: WriteState } {
+  const values = {} as Record<K, string | null>;
+
+  for (const name of names) {
+    const read = bounded(formData, name);
+
+    if (!read.ok) {
+      return { ok: false, refusal: overLength(name.replace(/_/g, " "), read) };
+    }
+
+    values[name] = read.value;
+  }
+
+  return { ok: true, values };
+}
+
+/**
+ * The same read where the caller has nothing to say about the bound — a `day_id` or a `travel_id`,
+ * which is a uuid this app wrote and is never near 200 characters.
+ *
+ * A uuid over the limit is a malformed request rather than a human's mistake, and `null` sends it
+ * down the ordinary "give it an id" branch every one of these functions already has.
+ */
+function text(formData: FormData, name: string): string | null {
+  const read = bounded(formData, name);
+  return read.ok ? read.value : null;
 }
 
 /** A member of a closed set, or null. Never a cast — the caller writes this form. */
@@ -184,18 +287,21 @@ export async function setDayType(_previous: WriteState, formData: FormData): Pro
  */
 export async function setDayNotes(_previous: WriteState, formData: FormData): Promise<WriteState> {
   const dayId = text(formData, "day_id");
+  const notes = bounded(formData, "notes");
 
   if (!dayId) {
     return { status: "failed", message: FAILED };
   }
 
+  // M2-30, and this is the line it was about: `text()` answered null over the limit and this passed
+  // it into the update, so an over-long note erased the note and reported `● saved`.
+  if (!notes.ok) {
+    return overLength("note", notes);
+  }
+
   return write(
     ({ supabase }) =>
-      supabase
-        .from("day")
-        .update({ notes: text(formData, "notes") })
-        .eq("id", dayId)
-        .select("id"),
+      supabase.from("day").update({ notes: notes.value }).eq("id", dayId).select("id"),
     { revalidate: `/day/${dayId}`, stampDay: dayId },
   );
 }
@@ -220,7 +326,13 @@ export async function setDayNotes(_previous: WriteState, formData: FormData): Pr
 export async function saveEvent(_previous: WriteState, formData: FormData): Promise<WriteState> {
   const dayId = text(formData, "day_id");
   const eventId = text(formData, "event_id");
-  const title = text(formData, "title");
+  const fieldsRead = boundedFields(formData, ["title", "location", "starts_at_local"] as const);
+
+  if (!fieldsRead.ok) {
+    return fieldsRead.refusal;
+  }
+
+  const { title, location } = fieldsRead.values;
 
   if (!dayId || !title) {
     return {
@@ -259,7 +371,7 @@ export async function saveEvent(_previous: WriteState, formData: FormData): Prom
    * `null` is a real value and different from invalid: an Event whose time nobody knows yet is
    * kept, which is the same call the column being nullable made (see below).
    */
-  const startsAt = text(formData, "starts_at_local");
+  const startsAt = fieldsRead.values.starts_at_local;
 
   if (startsAt !== null && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(startsAt)) {
     return { status: "failed", message: "Times are 24-hour, like 21:00 or 00:30." };
@@ -268,7 +380,7 @@ export async function saveEvent(_previous: WriteState, formData: FormData): Prom
   const fields = {
     title,
     starts_at_local: startsAt,
-    location: text(formData, "location"),
+    location,
     day_offset: formData.get("day_offset") === "1" ? 1 : 0,
     kind,
   };
@@ -370,6 +482,392 @@ export async function setBookingVisibility(
         .update({ visibility })
         .eq("id", bookingId)
         .select("id"),
+    { revalidate: `/day/${dayId}`, stampDay: dayId },
+  );
+}
+
+/* Travel ------------------------------------------------------------------------------------------ */
+
+/**
+ * A Travel leg, created or edited (M2-28 item 4).
+ *
+ * **Nothing under `src/` wrote this table until now**, which M2-22 measured and which is why "I
+ * tried adding a flight" had only one answer — paste the email into `/chat` and approve the
+ * Changeset. That is a fine way to enter an advance and a poor way to fix a departure time.
+ *
+ * **The two zone columns are here and every other editor on this screen leaves zones alone**, which
+ * is a departure worth its line. The day editor does not offer `day.timezone` because the zone
+ * belongs to the Day and no artboard asks; Travel is the record that *crosses* zones, and
+ * `travelLines` in `day-sheet.ts` says what happens when both ends are printed against one — "a
+ * JFK→LAX leg reads `08:00 – 11:00` under a header naming one zone, which turns a six-hour flight
+ * into a three-hour one". `depart_timezone` and `arrive_timezone` exist for that, the sheet already
+ * renders them, and without a control here the only way to set one stays `/chat`.
+ *
+ * A zone is checked against `Intl` and written back in `Intl`'s spelling — see `resolveTimeZone`,
+ * which records what that does and does not promise. Empty clears the column, which is a real value:
+ * it means "this end is in the Day's zone", and the sheet reads null exactly that way.
+ *
+ * `visibility` is deliberately not on this form. It is one press with a consequence a sentence has
+ * to explain, so it is the toggle beside the heading — the same shape and the same component as the
+ * booking's, rather than a select among nine other fields.
+ */
+export async function saveTravel(_previous: WriteState, formData: FormData): Promise<WriteState> {
+  const dayId = text(formData, "day_id");
+  const travelId = text(formData, "travel_id");
+  const mode = oneOf<TravelMode>(formData, "mode", TRAVEL_MODES);
+
+  const read = boundedFields(formData, [
+    "carrier",
+    "reference",
+    "origin",
+    "destination",
+    "notes",
+    "depart_at_local",
+    "arrive_at_local",
+    "depart_timezone",
+    "arrive_timezone",
+  ] as const);
+
+  if (!read.ok) {
+    return read.refusal;
+  }
+
+  if (!dayId) {
+    return { status: "failed", message: FAILED };
+  }
+
+  if (!mode) {
+    return { status: "failed", message: "That isn't a way of travelling. Pick one from the list." };
+  }
+
+  /*
+   * Both ends validated here and not only by the field's `pattern`, for the reason `saveEvent`
+   * gives: a Server Function is reachable by direct POST and a pattern is a browser convenience.
+   * Null is a real value and different from invalid — a leg whose landing time nobody has yet is
+   * kept, which is what the column being nullable already says.
+   */
+  const times: Record<string, string | null> = {};
+
+  for (const field of ["depart_at_local", "arrive_at_local"] as const) {
+    const value = read.values[field];
+
+    if (value !== null && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(value)) {
+      return { status: "failed", message: "Times are 24-hour, like 21:00 or 00:30." };
+    }
+
+    times[field] = value;
+  }
+
+  const zones: Record<string, string | null> = {};
+
+  for (const field of ["depart_timezone", "arrive_timezone"] as const) {
+    const value = read.values[field];
+    const resolved = value === null ? null : resolveTimeZone(value);
+
+    if (value !== null && resolved === null) {
+      return {
+        status: "refused",
+        message: `“${value}” isn't a time zone. Use an IANA name like America/Los_Angeles, or leave it blank for the day's own zone.`,
+      };
+    }
+
+    zones[field] = resolved;
+  }
+
+  const fields = {
+    mode,
+    carrier: read.values.carrier,
+    reference: read.values.reference,
+    origin: read.values.origin,
+    destination: read.values.destination,
+    notes: read.values.notes,
+    depart_at_local: times.depart_at_local,
+    arrive_at_local: times.arrive_at_local,
+    depart_timezone: zones.depart_timezone,
+    arrive_timezone: zones.arrive_timezone,
+    arrive_day_offset: formData.get("arrive_day_offset") === "1" ? 1 : 0,
+  };
+
+  return write(
+    async ({ supabase }) => {
+      if (travelId) {
+        // Scoped to the Day as well, for `saveEvent`'s reason: RLS already stops the write and
+        // `fields` carries no `day_id`, so this only closes a caller pairing a real `travel_id`
+        // with somebody else's `day_id` and having the other Day's sheet revalidated below.
+        return supabase
+          .from("travel")
+          .update(fields)
+          .eq("id", travelId)
+          .eq("day_id", dayId)
+          .select("id");
+      }
+
+      // `organization_id` off the Day and never off the form or the caller's own Person — M1a-09
+      // made `travel_day_id_fkey` composite, so the Day's own value is the only one that satisfies
+      // it, and the read is RLS's answer so a Day this caller cannot see comes back as nothing.
+      const { data: day, error: dayError } = await supabase
+        .from("day")
+        .select("organization_id")
+        .eq("id", dayId)
+        .maybeSingle();
+
+      if (dayError) {
+        return { data: null, error: dayError };
+      }
+
+      if (!day) {
+        return { data: [], error: null };
+      }
+
+      return supabase
+        .from("travel")
+        .insert({ ...fields, day_id: dayId, organization_id: day.organization_id })
+        .select("id");
+    },
+    { revalidate: `/day/${dayId}`, stampDay: dayId },
+  );
+}
+
+/** Remove a Travel leg. Its assignments go with it — `on delete cascade` in the migration. */
+export async function deleteTravel(_previous: WriteState, formData: FormData): Promise<WriteState> {
+  const dayId = text(formData, "day_id");
+  const travelId = text(formData, "travel_id");
+
+  if (!dayId || !travelId) {
+    return { status: "failed", message: FAILED };
+  }
+
+  return write(
+    ({ supabase }) =>
+      supabase.from("travel").delete().eq("id", travelId).eq("day_id", dayId).select("id"),
+    { revalidate: `/day/${dayId}`, stampDay: dayId },
+  );
+}
+
+/**
+ * The STAFF ONLY toggle on a Travel leg — the same control and the same sentence as the booking's.
+ *
+ * M2-17's write-up leans on the fact that a Travel leg's visibility could not be changed from any
+ * screen in either direction; M2-28 item 4 records it. This is that.
+ */
+export async function setTravelVisibility(
+  _previous: WriteState,
+  formData: FormData,
+): Promise<WriteState> {
+  const dayId = text(formData, "day_id");
+  const travelId = text(formData, "travel_id");
+  const visibility = oneOf<Visibility>(formData, "visibility", VISIBILITIES);
+
+  if (!dayId || !travelId || !visibility) {
+    return { status: "failed", message: FAILED };
+  }
+
+  return write(
+    ({ supabase }) =>
+      supabase
+        .from("travel")
+        .update({ visibility })
+        .eq("id", travelId)
+        .eq("day_id", dayId)
+        .select("id"),
+    { revalidate: `/day/${dayId}`, stampDay: dayId },
+  );
+}
+
+/* Who is on it (M2-22) ----------------------------------------------------------------------------- */
+
+/**
+ * Put a Person on a Travel leg, or take them off it.
+ *
+ * **`organization_id` comes off the parent record and not off the Person**, which looks like the
+ * arbitrary half of a choice and is not. `travel_person` carries two composite foreign keys —
+ * `(travel_id, organization_id)` and `(person_id, organization_id)` — so whichever one this reads,
+ * Postgres checks the other against it and a cross-tenant pairing is refused rather than written.
+ * Reading the Travel is the half that is also an authorization read: it comes back under RLS, so a
+ * leg this caller cannot see answers nothing and the insert never happens.
+ *
+ * **The visibility of the leg is not consulted and must not be.** An assignment says who is on a
+ * flight; it does not decide who may read it. That stays on the Travel record, which is the line the
+ * migration draws and the reason "may I see my own flight" is a separate backlog entry rather than
+ * something this function quietly answers.
+ */
+export async function assignToTravel(
+  _previous: WriteState,
+  formData: FormData,
+): Promise<WriteState> {
+  const dayId = text(formData, "day_id");
+  const travelId = text(formData, "travel_id");
+  const personId = text(formData, "person_id");
+  const seat = bounded(formData, "seat");
+
+  if (!seat.ok) {
+    return overLength("seat", seat);
+  }
+
+  if (!dayId || !travelId || !personId) {
+    return { status: "failed", message: "Pick who is on this leg." };
+  }
+
+  return write(
+    async ({ supabase }) => {
+      const { data: travel, error: travelError } = await supabase
+        .from("travel")
+        .select("organization_id")
+        .eq("id", travelId)
+        .eq("day_id", dayId)
+        .maybeSingle();
+
+      if (travelError) {
+        return { data: null, error: travelError };
+      }
+
+      if (!travel) {
+        return { data: [], error: null };
+      }
+
+      return supabase
+        .from("travel_person")
+        .insert({
+          travel_id: travelId,
+          person_id: personId,
+          seat: seat.value,
+          organization_id: travel.organization_id,
+        })
+        .select("id");
+    },
+    { revalidate: `/day/${dayId}`, stampDay: dayId },
+  );
+}
+
+/**
+ * Take a Person off a Travel leg.
+ *
+ * **The Day is verified rather than taken on trust, which every other action in this file does by
+ * pairing two ids in one predicate and this one cannot** — `travel_person` carries no `day_id`, and
+ * PostgREST has no way to filter a delete through an embed. Found by triage of PR #73. RLS refuses
+ * the delete either way, so what the check closes is smaller and is not nothing: a POST pairing a
+ * real `assignment_id` with a *different* Day this caller also administers would have stamped that
+ * Day as read and revalidated its sheet — suppressing the "changed since you last read this" marker
+ * on a Day nobody opened, which is the exact thing `stampDay` exists to protect.
+ */
+export async function unassignFromTravel(
+  _previous: WriteState,
+  formData: FormData,
+): Promise<WriteState> {
+  const dayId = text(formData, "day_id");
+  const assignmentId = text(formData, "assignment_id");
+
+  if (!dayId || !assignmentId) {
+    return { status: "failed", message: FAILED };
+  }
+
+  return write(
+    async ({ supabase }) => {
+      const { data: row, error: readError } = await supabase
+        .from("travel_person")
+        .select("id, travel(day_id)")
+        .eq("id", assignmentId)
+        .maybeSingle();
+
+      if (readError) {
+        return { data: null, error: readError };
+      }
+
+      // Unreadable, gone, or on another Day: all three are "no row to remove", which is the answer
+      // the reader gets for any of them and the same collapse the rest of this file makes.
+      if (!row || row.travel?.day_id !== dayId) {
+        return { data: [], error: null };
+      }
+
+      return supabase.from("travel_person").delete().eq("id", assignmentId).select("id");
+    },
+    { revalidate: `/day/${dayId}`, stampDay: dayId },
+  );
+}
+
+/** Put a Person in a room on a booking. The twin of `assignToTravel` in every respect. */
+export async function assignToBooking(
+  _previous: WriteState,
+  formData: FormData,
+): Promise<WriteState> {
+  const dayId = text(formData, "day_id");
+  const bookingId = text(formData, "booking_id");
+  const personId = text(formData, "person_id");
+  const room = bounded(formData, "room");
+
+  if (!room.ok) {
+    return overLength("room", room);
+  }
+
+  if (!dayId || !bookingId || !personId) {
+    return { status: "failed", message: "Pick whose room this is." };
+  }
+
+  return write(
+    async ({ supabase }) => {
+      const { data: booking, error: bookingError } = await supabase
+        .from("accommodation_booking")
+        .select("organization_id")
+        .eq("id", bookingId)
+        .eq("day_id", dayId)
+        .maybeSingle();
+
+      if (bookingError) {
+        return { data: null, error: bookingError };
+      }
+
+      if (!booking) {
+        return { data: [], error: null };
+      }
+
+      return supabase
+        .from("accommodation_booking_person")
+        .insert({
+          accommodation_booking_id: bookingId,
+          person_id: personId,
+          room: room.value,
+          organization_id: booking.organization_id,
+        })
+        .select("id");
+    },
+    { revalidate: `/day/${dayId}`, stampDay: dayId },
+  );
+}
+
+/** Take a Person out of a room. The twin of `unassignFromTravel`, including the Day check. */
+export async function unassignFromBooking(
+  _previous: WriteState,
+  formData: FormData,
+): Promise<WriteState> {
+  const dayId = text(formData, "day_id");
+  const assignmentId = text(formData, "assignment_id");
+
+  if (!dayId || !assignmentId) {
+    return { status: "failed", message: FAILED };
+  }
+
+  return write(
+    async ({ supabase }) => {
+      const { data: row, error: readError } = await supabase
+        .from("accommodation_booking_person")
+        .select("id, accommodation_booking(day_id)")
+        .eq("id", assignmentId)
+        .maybeSingle();
+
+      if (readError) {
+        return { data: null, error: readError };
+      }
+
+      if (!row || row.accommodation_booking?.day_id !== dayId) {
+        return { data: [], error: null };
+      }
+
+      return supabase
+        .from("accommodation_booking_person")
+        .delete()
+        .eq("id", assignmentId)
+        .select("id");
+    },
     { revalidate: `/day/${dayId}`, stampDay: dayId },
   );
 }

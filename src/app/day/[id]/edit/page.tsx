@@ -5,17 +5,20 @@ import { notFound, redirect } from "next/navigation";
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { DAY_EDITOR_COLUMNS, type EditorDay, canAdminDay, tourDays } from "@/lib/tour/day-editor";
+import { tourMembers } from "@/lib/tour/people";
 import { shareLinksFor } from "@/lib/tour/share-admin";
 import { dayAndMonthLabel, fullDateLabel, parseCalendarDate, weekdayLabel } from "@/lib/tour/dates";
 import { placeDetailOf, titleOf } from "@/lib/tour/day-list";
-import { inScheduleOrder } from "@/lib/tour/day-sheet";
+import { inScheduleOrder, inTravelOrder } from "@/lib/tour/day-sheet";
 
 import { ChevronLeftIcon } from "../../../icons";
+import { AssignmentList, type Candidate } from "./assignment-list";
 import { DayRailList } from "./day-rail-list";
 import { DayTypePicker } from "./day-type-picker";
 import { DayNotes } from "./day-notes";
 import { ScheduleEditor } from "./schedule-editor";
 import { ShareLinks } from "./share-links";
+import { TravelEditor } from "./travel-editor";
 import { VisibilityToggle } from "./visibility-toggle";
 
 /**
@@ -97,7 +100,7 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
     redirect(`/day/${id}`);
   }
 
-  const [days, shareLinks] = await Promise.all([
+  const [days, shareLinks, members] = await Promise.all([
     tourDays(supabase, day.tour?.id ?? ""),
     /*
      * `new Date()` is read here, once, and passed down — rather than inside `shareLinksFor`, so the
@@ -105,7 +108,27 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
      * how one list row disagrees with another on a slow render, and it is untestable besides.
      */
     shareLinksFor(supabase, { id, timezone: day.timezone ?? "UTC" }, new Date()),
+    /*
+     * Who may be put on a leg or in a room (M2-22): the Tour's own People, and nobody else.
+     *
+     * Not the whole directory `person_select_colleague` would hand back, which also carries this
+     * reader's colleagues on other Tours and every venue contact they can see. Two reasons, and the
+     * second is the load-bearing one. A picker listing the promoter's box office alongside the crew
+     * is a picker nobody can find a name in. And `travel_person` deliberately adds no policy to
+     * `person` — the migration says so — so the assignment list can name a Person only because
+     * everyone it offers shares this Tour with the reader; offering somebody who does not would draw
+     * a row this screen cannot label the moment the page reloads.
+     */
+    tourMembers(supabase, day.tour?.id ?? ""),
   ]);
+
+  const candidates: Candidate[] = members
+    .filter((member) => member.person !== null)
+    .map((member) => ({
+      id: member.person!.id,
+      full_name: member.person!.full_name,
+      role: member.role,
+    }));
   const date = parseCalendarDate(day.date);
   /*
    * Oldest first, then id — not "whatever the embed returned". The card writes the STAFF ONLY
@@ -173,9 +196,30 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
           <ScheduleEditor dayId={id} events={inScheduleOrder(day.event, day)} />
         </section>
 
+        {/*
+          TRAVEL, which no artboard draws — `travel-editor.tsx` states that deviation and its cost.
+          Above VENUE and HOTEL because it is the record with the most fields and the one this task
+          exists for, and because the Day Sheet already prints travel between the schedule and the
+          hotel (`src/app/day/[id]/page.tsx`), so the two screens run in the same order.
+        */}
+        <section className="flex flex-col gap-2.5 px-7 pt-5 pb-2">
+          <div className="flex items-center gap-2.5">
+            <h2 className="font-label text-dim text-12 tracking-20 font-semibold uppercase">
+              Travel
+            </h2>
+            <span className="bg-rule h-px flex-1" />
+          </div>
+          <TravelEditor
+            dayId={id}
+            dayTimezone={day.timezone ?? "UTC"}
+            travel={inTravelOrder(day.travel, day)}
+            candidates={candidates}
+          />
+        </section>
+
         <div className="grid gap-6 px-7 pt-4 pb-8 md:grid-cols-2">
           <VenueCard day={day} />
-          <HotelCard dayId={id} booking={booking} />
+          <HotelCard dayId={id} booking={booking} candidates={candidates} />
         </div>
 
         <div className="border-rule-soft border-t px-7 py-5">
@@ -353,9 +397,11 @@ function VenueCard({ day }: { day: EditorDay }) {
 function HotelCard({
   dayId,
   booking,
+  candidates,
 }: {
   dayId: string;
   booking: EditorDay["accommodation_booking"][number] | null;
+  candidates: Candidate[];
 }) {
   return (
     <section className="flex flex-col gap-2.5">
@@ -363,7 +409,12 @@ function HotelCard({
         <h2 className="font-label text-dim text-12 tracking-20 font-semibold uppercase">Hotel</h2>
         <span className="bg-rule h-px flex-1" />
         {booking && (
-          <VisibilityToggle dayId={dayId} bookingId={booking.id} visibility={booking.visibility} />
+          <VisibilityToggle
+            dayId={dayId}
+            bookingId={booking.id}
+            visibility={booking.visibility}
+            accommodationName={booking.accommodation?.name}
+          />
         )}
       </div>
 
@@ -385,6 +436,32 @@ function HotelCard({
                 .filter(Boolean)
                 .join(" · ") || "No details yet"}
             </p>
+
+            {/*
+              Whose room is 412 (M2-22). The card above it is still read-only — choosing an
+              Accommodation means a picker with no artboard, which is the call this file already
+              makes about ADD DAY and the VENUE block — so this is the first thing on it that
+              writes, and it writes a different table.
+
+              `room_count` and this list are two facts and neither derives the other: six rooms with
+              four names against them is an ordinary state of an advance halfway through, and the
+              card draws both rather than picking one. Nothing here reconciles them, deliberately —
+              a screen that quietly corrected `room_count` to the number of names would be
+              overwriting what the hotel confirmed with what the tour manager has typed so far.
+            */}
+            <div className="border-rule-soft mt-1 border-t pt-2.5">
+              <AssignmentList
+                kind="booking"
+                dayId={dayId}
+                parentId={booking.id}
+                assignments={booking.accommodation_booking_person.map((guest) => ({
+                  id: guest.id,
+                  detail: guest.room,
+                  person: guest.person,
+                }))}
+                candidates={candidates}
+              />
+            </div>
           </>
         ) : (
           <p className="text-dim text-14 text-pretty">

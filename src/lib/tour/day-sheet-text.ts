@@ -196,6 +196,16 @@ export function daySheetText(day: SheetDay, tourName: string | null): string {
             leg.meta,
           ]),
           /*
+           * Who is on it (M2-22), on its own line and carrying the marker for the reason the note
+           * below does: it is a separate line, so without one it sits unlabelled under a labelled
+           * headline. It is here at all because the point of this export is that the crew read the
+           * day sheet in a group chat rather than in the app, and "who is on the 06:40" is exactly
+           * what somebody asks there.
+           */
+          ...(leg.people.length > 0
+            ? [joinParts([leg.people.join(" · "), entryMarker(travel, leg.visibility)], " ")]
+            : []),
+          /*
            * The note carries the marker too when the section is mixed. It is its own line, so
            * without one it sits unlabelled below a labelled headline — and the whole claim of this
            * export is that the marker travels with the data rather than with the layout.
@@ -213,12 +223,20 @@ export function daySheetText(day: SheetDay, tourName: string | null): string {
     blocks.push(
       section(
         "Hotel",
-        bookings.map((booking) =>
+        bookings.flatMap((booking) => [
           joinParts([
             joinParts([booking.headline, entryMarker(bookings, booking.visibility)], " "),
             booking.meta,
           ]),
-        ),
+          ...(booking.people.length > 0
+            ? [
+                joinParts(
+                  [booking.people.join(" · "), entryMarker(bookings, booking.visibility)],
+                  " ",
+                ),
+              ]
+            : []),
+        ]),
         isAllStaff(bookings),
       ),
     );

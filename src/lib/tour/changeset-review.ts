@@ -105,7 +105,7 @@ export type ReviewChangeset = {
 };
 
 /**
- * A row of one of the eight target tables, as this file needs it.
+ * A row of one of the ten target tables, as this file needs it.
  *
  * An index signature because the columns are decided by `target`, which is a column value. The
  * embeds below are the only keys read by name, and each renderer checks the shape it found rather
@@ -133,7 +133,9 @@ const TARGET_READ = {
   day: "*, venue(name)",
   event: "*, day(date)",
   travel: "*, day(date)",
+  travel_person: "*, travel(mode, carrier, reference), person(full_name)",
   accommodation_booking: "*, day(date), accommodation(name)",
+  accommodation_booking_person: "*, accommodation_booking(confirmation_code), person(full_name)",
   venue: "*",
   venue_person: "*, venue(name), person(full_name)",
   accommodation: "*",
@@ -302,6 +304,14 @@ export const TARGET_NOUN: Record<ChangesetTarget, string> = {
    * tables in the same list.
    */
   accommodation_booking: "Booking",
+  /*
+   * "Assignment", not "passenger" or "rooming list" — CONTEXT.md's entry, added by M2-22. The two
+   * nouns keep their parents' words in front of them so a card saying which table it writes is
+   * still reading as English: a Travel assignment sits next to a Travel, a Booking assignment next
+   * to a Booking.
+   */
+  travel_person: "Travel assignment",
+  accommodation_booking_person: "Booking assignment",
   venue: "Venue",
   venue_person: "Venue contact",
   accommodation: "Accommodation",
@@ -360,6 +370,26 @@ export function labelOfRow(target: ChangesetTarget, row: TargetRow): string | nu
           .filter(Boolean)
           .join(" · ") || null
       );
+    case "travel_person":
+      return (
+        [
+          embedded(row, "person", "full_name"),
+          [embedded(row, "travel", "carrier"), embedded(row, "travel", "reference")]
+            .filter(Boolean)
+            .join(" ") || embedded(row, "travel", "mode"),
+        ]
+          .filter(Boolean)
+          .join(" on ") || null
+      );
+    case "accommodation_booking_person":
+      return (
+        [
+          embedded(row, "person", "full_name"),
+          embedded(row, "accommodation_booking", "confirmation_code"),
+        ]
+          .filter(Boolean)
+          .join(" on ") || null
+      );
     case "venue":
     case "accommodation":
       return text(row.name);
@@ -400,6 +430,15 @@ export function labelOfProposed(
       return text(proposed.role);
     case "accommodation_booking":
       return text(proposed.confirmation_code);
+    /*
+     * A seat or a room number, which is all a create carries that is not a reference. The Person is
+     * frequently `person/2` or `item/3` and naming a card after a handle would be naming it after
+     * the thing the reader is trying to look up, so it is left to the caller's fallback sentence.
+     */
+    case "travel_person":
+      return text(proposed.seat);
+    case "accommodation_booking_person":
+      return text(proposed.room);
   }
 }
 
@@ -945,7 +984,7 @@ function orderedColumns(target: ChangesetTarget, proposed: Record<string, unknow
  * takes the raw value rather than just the column.
  *
  * **Per target and not per column**, which is why this is here and not in `renderValue`. Measured
- * out of `information_schema.columns` over the eight targets: `timezone` is NOT NULL on `day` and
+ * out of `information_schema.columns` over the ten targets: `timezone` is NOT NULL on `day` and
  * nullable on `event`, `venue` and `accommodation`, so a column-keyed answer would either flag a
  * legitimate `venue.timezone` clearing or miss a `day.timezone` one that fails the whole queue.
  * `event.kind` is the same shape one enum over: nullable, where the identical value is a
@@ -1023,7 +1062,7 @@ export function describeItem(
    * `day` AND a `CALENDAR_DATE_COLUMNS` member, so `{"date": null}` drew "date is not written
    * YYYY-MM-DD…" — a formatting rule about a value nobody proposed, on the column that decides which
    * Day the item lands on — above the true sentence. The time loop has the same shape and is latent:
-   * `DATE_TIME_COLUMNS ∪ WALL_TIME_COLUMNS` and the NOT NULL columns of the eight targets do not
+   * `DATE_TIME_COLUMNS ∪ WALL_TIME_COLUMNS` and the NOT NULL columns of the ten targets do not
    * intersect today, which is a fact about the schema and not about the code, so it is guarded too.
    * All four loops consult this set now, and a case in `probe:dates` holds each that can be reached.
    *

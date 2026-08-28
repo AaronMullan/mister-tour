@@ -73,7 +73,7 @@ export const MODEL_CALL_STATUSES = Constants.public.Enums.model_call_status;
 /**
  * The tables extraction may write (M2-01, docs/adr/0003).
  *
- * The two assertions below are the whole point of this block. `changeset_target` and the seven
+ * The two assertions below are the whole point of this block. `changeset_target` and the ten
  * `source_id` provenance columns are one decision written down in two places, and nothing in
  * Postgres makes them agree — so a migration that adds a value to the enum without adding the
  * column, or the column without the value, would be accepted by the database and discovered by
@@ -87,7 +87,7 @@ export const CHANGESET_TARGETS = Constants.public.Enums.changeset_target;
  * Every table in `public` whose row carries a `source_id`, read off the generated types — minus the
  * two whose `source_id` is not provenance at all. `changeset.source_id` names the Source a proposal
  * was made *from* and `model_call.source_id` names the Source a request to a model provider was
- * *about*; the seven below name the Source a record was extracted *out of*. Same column name, three
+ * *about*; the ten below name the Source a record was extracted *out of*. Same column name, three
  * different facts, and conflating them is what this exclusion exists to prevent.
  *
  * The exclusion list is the cost of the assertion and worth stating as such: a table added later
