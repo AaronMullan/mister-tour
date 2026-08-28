@@ -748,12 +748,16 @@ export function renderValue(column: string, value: unknown): Rendered | null {
     }
 
     /*
-     * **`visibility` is the one proposed column whose wrong value is a disclosure rather than a
-     * correction, and it fell through to the line below until M2-24** — `"staff"` in ordinary ink,
-     * the same as a `notes` value beside it, on the field the approver's whole job is to check.
-     * Unreachable before M2-17, which is what made the model propose the field at all: 0 of 20
-     * records that can carry one, across 10 runs, until that task added the section the model
-     * answers from.
+     * **`visibility` is the one proposed column whose wrong value is silent in both directions, and
+     * it fell through to the line below until M2-24** — `"staff"` in ordinary ink, the same as a
+     * `notes` value beside it, on the field the approver's whole job is to check. Unreachable before
+     * M2-17, which is what made the model propose the field at all: 0 of 20 records that can carry
+     * one, across 10 runs, until that task added the section the model answers from.
+     *
+     * **M2-46 reversed which direction is the dangerous one and did not make either safe.** The
+     * default proposed on silence is now `tour`, so the wrong value is a record the whole Tour reads
+     * rather than one only admins do — a disclosure to the touring party where it used to be a gap.
+     * Both are still worth an approver's eye, which is why this draws the way it does.
      *
      * The word is not what a reader checks. `staff` and `tour` are the schema's spelling of "Tour
      * admins only" and "everyone on this Tour", and the second is the one nobody notices, so both

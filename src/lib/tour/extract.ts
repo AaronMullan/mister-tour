@@ -181,104 +181,122 @@ const TRAVEL_MODE = z
       "Source names something none of the rest covers.",
   );
 /**
- * **The tie-break in this description is a policy, not a definition, and it is the half worth
- * arguing with.** The first two sentences restate what the columns mean; the third tells the model
- * what to answer where the Source says nothing about who may read a record, which is nearly every
- * Source. It is not derivable from the schema — `travel.visibility` and
- * `accommodation_booking.visibility` are both `not null default 'tour'`, so the database's own
- * answer to silence is the opposite one.
+ * **Answer `tour` where the Source is silent, and `staff` only where the Source restricts the
+ * record.** M2-46 reversed this; it read the other way from M2-17 until then, and the measurement
+ * history below is kept because the reasoning it records is what changed rather than what was
+ * wrong.
  *
- * **That default is what makes silence the dangerous answer rather than a neutral one.** M2-17
- * measured this case before writing anything here: given an email booking six rooms and a van run,
- * the model proposed no `visibility` at all on **20 of 20 records that can carry it, across 10
- * runs** — every booking and every Travel leg. (Each run proposes three records; the third is an
- * `accommodation`, which has no `visibility` column, so the 30 an earlier draft of this sentence
- * quoted was inflated by a third with rows where the answer was structurally impossible. Raised by
- * PR #65's review.) So every sensitive record this app extracts would have been written readable by
- * everyone on the Tour, with no field and no flag on the approver's screen saying a choice had been
- * made. That is the opposite shape from `hotel-word-leak`, whose failure a human reads and rejects.
+ * **The reversal is a product decision and the three facts under it are measured.**
  *
- * **The asymmetry is the whole argument, and it is ADR 0002's.** A record wrongly marked `staff` is
- * a gap: somebody sees nothing where a record should be and says so. A record wrongly left `tour`
- * is a disclosure, and nobody reports a row they can see. So the cost of being wrong runs one way,
- * which is what settles the tie.
+ * - **`tour` does not reach an outsider.** ADR 0002's named failure is "a promoter quietly seeing
+ *   which hotel the band is sleeping in", which reads as an argument for `staff` and is not one:
+ *   `travel` and `accommodation_booking` carry **no `anon` policy at all** — four policies each,
+ *   every one of them `{authenticated}` — and `SHARE_SHEET_COLUMNS` in `src/lib/tour/share-link.ts`
+ *   names neither table. Read out of `pg_policies` on the local stack and on the deployed project,
+ *   which agree. So a Share Link holder cannot read a booking or a leg at any value of this column,
+ *   and what the field actually chooses is Tour admins versus everyone holding an account on this
+ *   Tour. The promoter is excluded by the missing policy, not by this default.
+ * - **A crew member who cannot see their own room cannot get to it.** The seeded tour already shows
+ *   the friction: `supabase/seed.sql` makes the Act an `admin` rather than a `member`, in as many
+ *   words, because `staff` would otherwise leave the artist unable to read his own bookings. That
+ *   is a workaround for this default and it only works for a party small enough to make everybody
+ *   an admin.
+ * - **Both records now have a working STAFF ONLY toggle**, so an over-wide record is one press to
+ *   close. That was not true when M2-17 argued this and the argument leaned on it being false; see
+ *   the correction below.
  *
- * **What the first draft of that argument added, and PR #65's review took away, is "and an admin
- * fixes it in one tap".** That is false for three of the four cases and was written into
- * `INSTRUCTIONS` as well as here. The STAFF ONLY toggle is booking-only and first-booking-only:
- * `src/app/day/[id]/edit/page.tsx:117` sorts a Day's bookings and takes `[0]`, and
- * `setBookingVisibility` in that directory's `actions.ts` is the only `visibility` write in `src/`
- * and takes a `booking_id`. **Nothing in `src/` writes `travel` at all** — M2-22, added by this
- * same task, is the entry that says so. So a Travel leg's visibility cannot be changed from any
- * screen in this app, in either direction.
+ * **The boundary this field moves is admin-versus-Tour-member, and that is wider than "which hotel".**
+ * `visibility` is whole-record and is not consulted per assignment (M2-31), and
+ * `travel_person_select_readable` and `accommodation_booking_person_select_readable` are `EXISTS`
+ * over their parent, so they inherit it. So this also widens every confirmation code, room count,
+ * flight `reference` and `carrier`, and the rooming list itself, from Tour admins to everyone
+ * holding an account on this Tour. `20260820232411_rls_policies_sensitive.sql` argues the other way
+ * in as many words — "a flight number and a confirmation code are enough to move someone's
+ * booking" — and that sentence is not wrong. It is outweighed here rather than answered: the people
+ * gaining the read are the touring party, who are on those flights and in those rooms, and the
+ * alternative on the table was a crew that cannot look up its own hotel. Recorded rather than
+ * smoothed over, because PR #79's review was right that the first draft argued only the `anon`
+ * boundary, which this field does not control at all.
  *
- * **So the clause came out of `INSTRUCTIONS`**, which was the only prompt edit PR #65's triage
- * shipped: "an admin opens it in one tap" is now "somebody sees a gap and asks". Measured
- * afterwards rather than assumed, because triage also established that this section is unusually
- * sensitive to being edited — 10 of 10, `staff` on 20 of 20 records.
+ * **The asymmetry that settled it the other way still exists and is now the weaker half.** A record
+ * wrongly marked `staff` is a gap somebody reports; a record wrongly left `tour` is a disclosure
+ * nobody reports. That is real, and against it: the disclosure is to the touring party rather than
+ * to the world, the gap is to the person who needs the record to do their job, and only one of the
+ * two is discovered at a hotel front desk at midnight. Marking every room staff-only to protect
+ * against a reader who is structurally excluded anyway buys nothing and costs the crew the sheet.
  *
- * **It did not come out of the description below, and two prose accounts said it had** — this
- * comment and M2-17's backlog entry both, for a milestone. PR #66's review found the clause still
- * shipping in `VISIBILITY.describe()`, three paragraphs from the text claiming its deletion, which
- * is the born-false shape landing on the task whose subject is born-false claims. Deleted there
- * too, in the same words `INSTRUCTIONS` already uses. **So the shipped description is no longer
- * byte-identical to the one that measured 10 of 10** — the deletion is unmeasured, exactly as it
- * was in `INSTRUCTIONS`, and for the same reason: a false sentence the model reads is not
- * deferrable. M2-25 re-runs this case and inherits the new baseline.
+ * **A stale claim was load-bearing here and is corrected rather than deleted, because the shape is
+ * the one AGENTS.md keeps warning about.** This comment said, in bold, "**Nothing in `src/` writes
+ * `travel` at all** … So a Travel leg's visibility cannot be changed from any screen in this app,
+ * in either direction", and rebuilt the tie-break on it: "for Travel neither is undoable in-app
+ * today; it is 'one error is worse'". M2-28 item 4 added `setTravelVisibility`
+ * (`src/app/day/[id]/edit/actions.ts`), whose own docstring says it is answering exactly that
+ * sentence. Nobody wrote anything wrong and no care at this keyboard would have caught it, because
+ * the keyboard was in a different file. **One limit survives and is real**: the HOTEL card renders
+ * `[0]` of a Day's bookings (`src/app/day/[id]/edit/page.tsx`), so on a Day with two bookings only
+ * the first can be toggled.
  *
- * **The tie-break survives that and the reasoning for it changes.** It is not "one error is cheaper
- * to undo", because for Travel neither is undoable in-app today; it is "one error is worse". A
- * driver who cannot see their own drive asks somebody, and where the party sleeps read by a room
- * nobody vetted is not noticed at all. **The cost is real and is now stated without the false
- * comfort**: an extracted crew van run lands staff-only and stays there until somebody writes the
- * screen M2-22 needs. `where-the-party-sleeps` asserts `staff` on a booking and on a Travel leg as
- * two separate assertions precisely so the two can be moved apart if that is the wrong trade.
+ * **This field is STILL an exception to "propose only what the Source says", and the first draft of
+ * this comment claimed it had stopped being one.** That claim was false where it stood: `# what to
+ * propose` still says "Never fill a field with a plausible value the Source does not contain", and
+ * answering `tour` on silence is filling one. Only the paragraph naming the exception had been
+ * deleted; the exception itself shipped, three paragraphs from a sentence announcing its removal —
+ * the born-false shape landing on the task whose subject is born-false claims. Caught by PR #79's
+ * review, which is what an adversarial reader is for.
+ *
+ * **Both available fixes are coherent and this is the one chosen.** Deleting the clause and letting
+ * `not null default 'tour'` answer silence would make the prose true and the prompt shorter — and
+ * would put nothing on the approver's screen, because `apply_changeset` writes only proposed keys
+ * and the Changeset review draws only proposed fields. That is the harm M2-24 was built for: a
+ * record whose readership nobody chose and no field says so. So the clause stays, the field keeps
+ * being proposed and keeps being visible as "Everyone on the tour", and the exception is named here
+ * rather than denied.
+ *
+ * **Scoped to creates, which the section never was.** `docs/BACKLOG.md` recorded a deferred PR #65
+ * finding that this section carves no create/update distinction, so a Source about a departure time
+ * could return `visibility` on an `update`. Under the old policy the drift wrote `staff` and
+ * un-published a leg, which is a gap. Under this one it would write `tour` over a `staff` an admin
+ * had deliberately set from the STAFF ONLY toggle — a disclosure, and the same toggle this reversal
+ * cites as its own mitigation. `apply_changeset` writes only the keys proposed, so omission
+ * preserves; the fix is therefore to instruct omission on an update, which `INSTRUCTIONS` now does.
+ *
+ * ---
+ *
+ * **The measurement history, which describes the PREVIOUS policy and is kept for what it shows
+ * about this prompt rather than about this field.**
+ *
+ * M2-17 measured the silent case before anything was written here: given an email booking six rooms
+ * and a van run, the model proposed no `visibility` at all on **20 of 20 records that can carry it,
+ * across 10 runs**. (Each run proposes three records; the third is an `accommodation`, which has no
+ * `visibility` column, so the 30 an earlier draft quoted was inflated by a third with rows where the
+ * answer was structurally impossible. Raised by PR #65's review.)
  *
  * **The reusable half, stated as narrowly as it was measured: a description cannot carve an
  * exception out of an `INSTRUCTIONS` rule that contradicts it.** M2-17 ran this against
- * `where-the-party-sleeps` in three arms of ten calls. Unchanged: **0 of 10**. Plus this
- * description: **0 of 10**, `visibility` still absent on every record that can carry one. Plus the
- * `# who may read a booking or a flight` section: **10 of 10**, plus 4 of 5 on the regression sweep
- * — **14 of 15**. PR #65's triage then deleted one false clause from that section and re-measured:
- * **10 of 10**, `staff` on every booking and every Travel leg. Two prompts one clause apart, so
- * they are two figures and not a pooled 24 of 25; the second is the one that shipped.
+ * `where-the-party-sleeps` in three arms of ten calls. Unchanged: **0 of 10**. Plus the description:
+ * **0 of 10**. Plus the `# who may read a booking or a flight` section: **10 of 10**, plus 4 of 5 on
+ * the regression sweep — **14 of 15**. PR #65's triage then deleted one false clause from that
+ * section and re-measured: **10 of 10**. Two prompts one clause apart, so they are two figures and
+ * not a pooled 24 of 25. **The fourth arm — the section without the description — was run by M2-25:
+ * 10 of 10, identical to the arm that has it.** So the section is what moves this field and the
+ * description was inert both alone and in combination.
  *
- * The rule the description could not except is "Never fill a field with a plausible value the
- * Source does not contain". The section names the weaker sentence beside it instead, which PR #65's
- * review was right to call the wrong citation — **and correcting it is deferred rather than done,
- * because triage measured what editing this section costs.** M2-17's entry has that measurement.
- * `EVENT_KIND` above is not evidence against any of this and is often read as though it were:
- * `kind` was being filled in *too often* and its description tells the model to leave it out, which
- * is suppression and meets no competing rule.
+ * **Both halves of that are scoped on purpose.** One case, ten runs an arm, both arms at the top of
+ * the scale — so the design rules out a large effect and not a small one. At n=10 a true 60% would
+ * show 10/10 about 0.6% of the time and a true 80% about 11%, so the ~40-point swing PR #65's triage
+ * measured elsewhere would have been caught and a 10-to-20-point one would not. This repo's
+ * precedent is 20 runs before calling a difference non-noise (M2-17's `11 of 20`).
  *
- * **The fourth arm — the section WITHOUT this description — was run by M2-25 and the answer is that
- * the description does nothing there either: 10 of 10, `staff` on 20 of 20 records, identical to
- * the arm that has it.** So on `where-the-party-sleeps` it is inert *alone* and inert *in
- * combination*, and the section is what moves this field.
+ * **And it says nothing about the other fifteen `.describe()` calls in this file.** An earlier draft
+ * claimed "nothing in this schema has ever been started by a `.describe()`", which PR #65's review
+ * struck as a universal drawn from one negative; its replacement was the same universal in other
+ * words and PR #67's review caught the restatement. Two of seventeen have arm data — this one and
+ * `EVENT_KIND`, which is suppression rather than starting. So: **on the two enums that have arm
+ * data, no description has started a behaviour.**
  *
- * **Both halves of that are scoped on purpose, because the first draft of this paragraph was not.**
- * It is one case, ten runs an arm, and both arms sit at the top of the scale — so the design rules
- * out a large effect and not a small one. At n=10 a true 60% would show 10/10 about 0.6% of the
- * time and a true 80% about 11%, so the ~40-point swing PR #65's triage measured elsewhere would
- * have been caught here and a 10-to-20-point one would not. This repo's own precedent is 20 runs
- * before calling a difference non-noise (M2-17's `11 of 20`, "twice, 5 of 10 then 6 of 10"), and
- * establishing a null needs more power than establishing a difference, not less.
- *
- * **And it says nothing about the other fifteen `.describe()` calls in this file.** An earlier
- * draft here claimed "nothing in this schema has ever been started by a `.describe()`", which
- * PR #65's review struck out as a universal drawn from one negative; the sentence that replaced it
- * ("this schema still has no instance of…") was the same universal in other words, drawn from two,
- * and PR #67's review caught the restatement. Two of seventeen have arm data — this one, and
- * `EVENT_KIND`, which this file characterises as suppression rather than starting. `TRAVEL_MODE`
- * was never run against the bare enum and `DAY_TYPE` is asserted by nothing at all, and both say so
- * above. So: **on the two enums that have arm data, no description has started a behaviour.**
- *
- * **So the description is carried for its meaning and costs 238 input tokens a call to do it**,
- * measured as the difference between the two arms (9,251 with, 9,013 without) and not the 424
- * M2-25's entry estimated in advance. **Removing it is deliberately not done here.** The saving is
- * 2.6% of a call, and triage of PR #65 measured that editing the prompt around this section moves
- * unrelated cases by forty points — so it is a change that needs the full case set, not a free
- * deletion, and M2-25's entry records it as its own decision rather than making it.
+ * **Editing this section is what costs, which is why M2-46 re-ran the full case set rather than
+ * this case alone.** Triage of PR #65 measured that a one-clause edit here moved unrelated cases by
+ * forty points.
  *
  * `staff` resolves to Tour admins and not to a staff flag, because `tour_person.access` is the only
  * access level the schema has — `20260820232411_rls_policies_sensitive.sql` is the authority and
@@ -288,9 +306,9 @@ const VISIBILITY = z
   .enum(["tour", "staff"])
   .describe(
     "Who on this Tour may read the record. `tour` is everyone on it — the crew, the Act, anybody " +
-      "holding an account on this Tour. `staff` is Tour admins only. Where the Source does not " +
-      "say, answer `staff`: marked staff and wrong, somebody sees a gap and asks; left readable " +
-      "and wrong, it is a disclosure nobody notices.",
+      "holding an account on this Tour. `staff` is Tour admins only. Answer `staff` only where the " +
+      "Source says the record is restricted; where it does not say, answer `tour`, because a " +
+      "person who cannot read their own room or their own flight cannot get to it.",
   );
 
 /** `HH:MM`, a wall time at the place the record happens — never an instant (docs/adr/0001). */
@@ -1168,16 +1186,18 @@ const INSTRUCTIONS = [
   "",
   "# who may read a booking or a flight",
   "",
-  "Travel and an Accommodation booking carry `visibility`, and it is the one field to fill in even",
-  "when the Source says nothing about it. `tour` means everyone on this Tour reads the record;",
-  "`staff` means Tour admins only. Where the Source does not say — which is nearly every Source —",
-  "answer `staff`.",
+  "Travel and an Accommodation booking carry `visibility`. `tour` means everyone on this Tour reads",
+  "the record; `staff` means Tour admins only.",
   "",
-  'This is the exception to "propose only what the Source says" above, and it is an exception',
-  "because leaving the field out is not neutral. A record with no visibility on it is written",
-  "readable by everyone, and nothing on the approver's screen says a choice was made. Marked",
-  "`staff` and wrong, somebody sees a gap and asks; left readable and wrong, where the party sleeps",
-  "and the code that opens the rooms are on a sheet nobody thinks to check.",
+  "On a record you are CREATING, fill this field in. Answer `staff` where the Source says the record",
+  "is restricted — a room held back from the crew, a leg somebody asks you not to circulate. Where",
+  "the Source does not say, which is nearly every Source, answer `tour`: everyone on a tour needs to",
+  "know where they are sleeping and how they are moving, and a person who cannot read their own room",
+  "or their own flight cannot get to it.",
+  "",
+  "On a record you are UPDATING, leave `visibility` out unless the Source itself says who may read",
+  "the record. Somebody has already chosen, on a screen, and an email about a departure time is not",
+  "an email about who may read the leg. Returning the field there overwrites their choice.",
   "",
   "# the set and the van call are marked, and nothing else is",
   "",

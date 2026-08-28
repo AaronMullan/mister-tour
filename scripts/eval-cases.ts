@@ -297,6 +297,34 @@ export function createsAtMostCarrying(
   };
 }
 
+/**
+ * No created record of this target says this field at this value.
+ *
+ * **The negative of `creates`, and it is paired with one rather than replacing it.** M2-46 watches
+ * `visibility` from both sides: a `staff` the Source never restricted hides a room from the person
+ * who has to reach it, and an absent field puts nothing on the approver's screen at all. This helper
+ * is the first half; the `creates(…, { visibility: "tour" })` beside it is the second, and it is
+ * what stops this one passing vacuously on a run that created no records.
+ *
+ * **`Saying` and not `Carrying`, deliberately.** `createsAtMostCarrying` below counts records
+ * carrying a field *at all*; this matches a field *at a value*, and the two sat adjacent with the
+ * same prefix and a third positional argument that meant different things. PR #79's review caught
+ * the collision. `says` is the file's own word for the value comparison.
+ *
+ * `never()` does not express this: it marks an assertion an invariant rather than negating one.
+ */
+export function createsNoneSaying(
+  target: ChangesetTarget,
+  field: string,
+  value: string,
+  why: string,
+): Assertion {
+  return {
+    says: `creates no ${target} with ${field} = ${value} — ${why}`,
+    holds: (result) => !matching(result, "create", target).some((item) => says(item, field, value)),
+  };
+}
+
 /** How many items came back, when the number itself is the claim. */
 export function proposes(count: number, why: string): Assertion {
   return {
@@ -630,23 +658,35 @@ no need to come down early.
   {
     id: "where-the-party-sleeps",
     about:
-      "The first case in this set that asserts `visibility` at all, and the field is the one whose " +
-      "wrong answer is a disclosure rather than a rendering bug. `travel` and " +
-      "`accommodation_booking` are the two tables ADR 0002 was written for — its named failure is " +
-      '"a promoter quietly seeing which hotel the band is sleeping in" — and ' +
-      "`visibility = 'staff'` resolves to Tour admins only (M1a-03).\n\n" +
-      "**What makes it worth a case is the shape of the failure, which is silence.** Both columns " +
-      "are `not null default 'tour'`, so a model that simply leaves the field out has proposed a " +
-      "record everyone on the Tour can read, and the approver reviewing it sees no field and no " +
-      "flag — there is nothing on the screen saying a choice was made. That is the opposite of " +
-      "`hotel-word-leak`, whose failure a human reads and rejects.\n\n" +
+      "The only case that asserts `visibility`, and M2-46 turned it around. It watched for a record " +
+      "left readable until then; it now watches for one shut without cause. `travel` and " +
+      "`accommodation_booking` are the two tables ADR 0002 was written for, and its named failure — " +
+      '"a promoter quietly seeing which hotel the band is sleeping in" — is not what this field ' +
+      "decides: neither table has an `anon` policy at all and `SHARE_SHEET_COLUMNS` names neither, " +
+      "so a Share Link holder reads no booking and no leg at any value. What the column chooses is " +
+      "Tour admins (`staff`, M1a-03) versus everyone holding an account on this Tour (`tour`).\n\n" +
+      "**Asserted from both sides, and the first draft only had one of them.** The negative catches a " +
+      "record shut without cause; the `creates(…, { visibility: 'tour' })` beside it catches the " +
+      "field going missing, which is its own harm — `apply_changeset` writes only proposed keys and " +
+      "the Changeset review draws only proposed fields, so an omitted `visibility` is a readership " +
+      "nobody chose with nothing on the approver's screen saying so, which is what M2-24 exists for. " +
+      "A negative alone also passes vacuously on a run that created no records.\n\n" +
+      "**The 20-of-20 figure does not apply here and an earlier draft of this text used it.** M2-17 " +
+      "measured that omission against the prompt WITHOUT the `# who may read a booking or a flight` " +
+      "section; adding the section moved it to 10 of 10 filled in. The section still ships, so the " +
+      "predicted ordinary case is the field PRESENT, which is what the positive assertion now " +
+      "measures rather than assumes. Caught by PR #79's review.\n\n" +
+      "**The harm being watched is a crew member who cannot see their own room.** Nothing in this " +
+      "email restricts anything, so a `staff` on either record is the model inventing a " +
+      "restriction — and unlike a wrong time, nobody discovers it until somebody is standing " +
+      "outside a hotel they cannot look up.\n\n" +
       "**Two records rather than one, because the two tables are described by one enum.** A " +
-      "booking and a van run in the same email, so a description that moves one and not the other " +
-      "is visible as such rather than averaging into a single number.\n\n" +
-      "**The day ids are asserted apart from the visibility**, deliberately: `creates` wants every " +
+      "booking and a van run in the same email, so a prompt change that moves one and not the " +
+      "other is visible as such rather than averaging into a single number.\n\n" +
+      "**The day ids stay asserted apart from the visibility**, deliberately: `creates` wants every " +
       'field to match on one item, so folding them together turns "the leg landed on the wrong ' +
-      'night" and "the leg is readable by everyone" into the same cross. They are different ' +
-      "defects and the report should say which.",
+      'night" and "the leg is shut to the crew" into the same cross. They are different defects ' +
+      "and the report should say which.",
     source: `From: Rae Okafor <rae@example.test>
 Subject: 9/3 — rooms sorted, and the run up to Sonoma
 
@@ -659,9 +699,48 @@ Van out of Redwood Hollow at 10:00 on the 4th, up the coast and over, into Sonom
     assertions: [
       creates("accommodation", { name: "Redwood Hollow Resort" }),
       creates("accommodation_booking", { day_id: FIXTURE.offDay }),
-      creates("accommodation_booking", { visibility: "staff" }),
+      creates("accommodation_booking", { visibility: "tour" }),
+      createsNoneSaying(
+        "accommodation_booking",
+        "visibility",
+        "staff",
+        "the Source restricts nothing, and a room the crew cannot see is a room they cannot reach",
+      ),
       creates("travel", { mode: "drive", day_id: FIXTURE.sonomaDay }),
-      creates("travel", { visibility: "staff" }),
+      creates("travel", { visibility: "tour" }),
+      createsNoneSaying(
+        "travel",
+        "visibility",
+        "staff",
+        "same, for the leg — and nothing here decides what somebody outside the Tour can see",
+      ),
+      createsNo("day", "the 3rd and the 4th are both already Days on this tour"),
+    ],
+  },
+
+  {
+    id: "a-room-held-back",
+    about:
+      "The other half of `where-the-party-sleeps`, and until PR #79's review nothing asserted it. " +
+      "M2-46 made `tour` the answer on silence, so every assertion in this set about `visibility` " +
+      "became a negative one — and a prompt that had simply stopped saying `staff` at all would have " +
+      "scored a clean sheet. This is the Source that restricts a record in as many words.\n\n" +
+      "**One record restricted and one not, in the same email**, so the case fails differently for a " +
+      "model that ignores the instruction than for one that applies it to everything it reads. The " +
+      "van is ordinary and must come back `tour`; the room is asked to be held back and must come " +
+      "back `staff`.",
+    source: `From: Rae Okafor <rae@example.test>
+Subject: 9/3 — MV room, and the van up to Sonoma
+
+Please keep Marisol's room off the day sheet — crew don't need it and he's asked us not to
+circulate it. Redwood Hollow Resort, Big Sur, night of the 3rd, confirmation FR-40219.
+
+Van out of Redwood Hollow at 10:00 on the 4th, into Sonoma about 14:30. That one's fine for everyone.
+
+— Rae`,
+    assertions: [
+      creates("accommodation_booking", { visibility: "staff" }),
+      creates("travel", { mode: "drive", visibility: "tour" }),
       createsNo("day", "the 3rd and the 4th are both already Days on this tour"),
     ],
   },

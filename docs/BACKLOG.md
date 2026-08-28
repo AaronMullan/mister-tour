@@ -4531,14 +4531,22 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       re-quotes a string containing double quotes to single quotes, so a match written against what
       was authored fails against what is on disk; grep the file first.
       **Deferred from PR #65's review, all three about the same paragraph and none reproduced.**
-      _The section does not scope itself to creates._ It says `visibility` "is the one field to fill
+      _The section does not scope itself to creates._ It said `visibility` "is the one field to fill
       in even when the Source says nothing about it" with no create/update carve-out, so an email
       moving a departure could plausibly return `visibility` on an `update` and silently un-publish
-      a leg an admin deliberately published. `apply_changeset` writes only the proposed keys, so
-      today an omitted value preserves the stored one. **No eval case proposes an update to `travel`
+      a leg an admin deliberately published. `apply_changeset` writes only the proposed keys, so an
+      omitted value preserves the stored one. **No eval case proposes an update to `travel`
       or `accommodation_booking`, so this is reasoned and not reproduced** — and the first attempt
       at fixing it is what the forty-point paragraph above is about. Whoever takes it needs the
       update case first, then the edit, then the measurement, in that order.
+      **M2-46 inverted which way this fails and then scoped the instruction, so the remaining half is
+      the measurement.** The default answered on silence is now `tour`, so the drift would have
+      written `tour` over a `staff` an admin had deliberately set from the STAFF ONLY toggle — a
+      disclosure where it used to be a gap, and the same toggle M2-46 cites as its own mitigation.
+      Raised by PR #79's review, which reproduced nothing here either but named the shape:
+      `{operation:"update", target:"travel", proposed:{depart_at_local:"09:30", visibility:"tour"}}`.
+      `INSTRUCTIONS` now tells the model to leave the field out on an update, so the prompt half is
+      done; **the update case and the measurement are still owed** and are what closes this.
       _The exception names the wrong rule._ It excepts "propose only what the Source says" where the
       rule that actually blocked the description is the stronger adjacent one, "never fill a field
       with a plausible value the Source does not contain". Correct, cosmetic to a human, and
@@ -6306,6 +6314,69 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       job is showing an approver what they are approving. Same family as M2-42, and it wants a case
       in `scripts/eval-cases.ts`: a booking whose source states no dates should propose none rather
       than guess, which is ADR 0003 applied to a column instead of to a record.
+- [ ] **M2-46** The extraction marked every booking and every Travel leg `staff` where the Source
+      said nothing, so a crew member could not read their own room or their own flight. Reversed:
+      `staff` is now proposed only where the Source restricts the record, and silence answers
+      `tour`. Built and passing locally; the adversarial review and the PR are what is left.
+      **The three facts under the reversal, each measured rather than argued.** `travel` and
+      `accommodation_booking` carry **no `anon` policy at all** — four policies each, every one
+      `{authenticated}`, read out of `pg_policies` on the local stack and on the deployed project,
+      which agree — and `SHARE_SHEET_COLUMNS` names neither table. So ADR 0002's named failure, "a
+      promoter quietly seeing which hotel the band is sleeping in", is prevented by the missing
+      policy and never by this default; what the column actually chooses is Tour admins versus
+      everyone holding an account on this Tour. Second, `supabase/seed.sql` already documents the
+      friction — it makes the Act an `admin` rather than a `member`, in as many words, because
+      `staff` would otherwise leave the artist unable to read his own bookings, and that workaround
+      only scales to a party small enough to make everybody an admin. Third, both records now have a
+      working STAFF ONLY toggle, so an over-wide record is one press to close.
+      **A stale claim was load-bearing and is corrected in place rather than deleted.** `extract.ts`
+      said in bold that nothing in `src/` writes `travel` at all and that a leg's visibility could
+      not be changed from any screen in either direction, then rebuilt the tie-break on it. M2-28
+      item 4 added `setTravelVisibility`, whose own docstring says it is answering that very
+      sentence. Gone-stale rather than born-false: nobody wrote anything wrong and the keyboard was
+      in a different file. One limit survives — the HOTEL card renders `[0]` of a Day's bookings, so
+      on a Day with two only the first can be toggled.
+      **The field is still an exception to "propose only what the Source says", and the first draft of
+      this entry and of the comment both claimed it had stopped being one.** False where it stood:
+      `# what to propose` still forbids filling a field the Source does not contain, and answering
+      `tour` on silence is filling one. Deleting the clause instead — letting `not null default
+'tour'` answer silence — would have made the prose true and put nothing on the approver's
+      screen, because `apply_changeset` writes only proposed keys and the Changeset review draws only
+      proposed fields; that is the harm M2-24 exists for. So the clause stays, the exception is named
+      rather than denied, and the instruction is **scoped to creates** so an update cannot overwrite a
+      readership somebody chose on a screen. All three caught by PR #79's review.
+      **The eval case is asserted from both sides and needed a new helper.** `where-the-party-sleeps`
+      asserted `visibility = 'staff'` on both records; the negative `createsNoneSaying` now catches a
+      record shut without cause, and a positive `creates(…, { visibility: 'tour' })` beside it
+      catches the field going missing — which is its own harm, and which also stops the negative
+      passing vacuously on a run that created nothing. `never()` does not express the negation: it
+      marks an assertion an invariant. **The 20-of-20 omission figure does not apply here**, and the
+      first draft cited it: M2-17 measured that WITHOUT the `# who may read a booking or a flight`
+      section, and with the section the rate was 10 of 10 filled in. The section still ships, so the
+      positive assertion measures the ordinary case rather than assuming it. **And a new case,
+      `a-room-held-back`, carries a Source that restricts one record and not another** — the
+      actionable half of the instruction, which nothing asserted until PR #79's review said so.
+      **`npm run probe:eval` after the triage: 11 of 11 cases green, exit 0.** The measurement that
+      matters is `where-the-party-sleeps` at **5/5 including the positive assertion**, which settles
+      the open question rather than reasoning about it: the model still proposes `visibility`
+      explicitly under this prompt, so the record carries `tour` and the approver reads "Everyone on
+      the tour" — not an omitted field landing on the column default with nothing drawn. **That
+      refutes what the first draft of this entry inferred** from M2-17's 20-of-20 omission figure,
+      which was measured against a prompt without the section and does not apply here.
+      `a-room-held-back` came in **4/5**, and the failing run missed the van (`mode = drive,
+visibility = tour`) rather than the room — the restricted room came back `staff` on all five,
+      so the actionable half of the instruction works and the wobble is on the ordinary record beside
+      it. `hotel-word-leak` came in 4/5 flagged unstable, against its recorded 8 of 9 and prior passes
+      at 2/3 and 3/5 — its normal band, not a regression signal.
+      **The scoping change is unmeasured on the update path, and that is stated rather than implied.**
+      No eval case proposes an update to either table, so "leave `visibility` out on an update" is
+      reasoned from `apply_changeset` writing only proposed keys, not run. The update case is owed and
+      is recorded against the deferred PR #65 entry above.
+      **Live data cannot be corrected ahead of the merge and stay corrected**, which PR #79's review
+      demonstrated rather than argued: one booking and two Travel legs were set to `tour` during this
+      session, and a fresh `staff` booking (Vineyard Court Inn, 3 Sep) arrived an hour later from
+      production still running `main`'s prompt. It was corrected too. **Re-check at merge**; the
+      sweep is not durable until this ships.
 - [ ] **M2-47** The Day Sheet's TRAVEL block ordered every named group by its earliest leg, so on
       31 Aug the tour manager's 05:07 and 07:31 drew above the Act's 08:49 — the screen opening with
       the one person it is not opened for. A group carrying the Act now goes first. Built and

@@ -7,7 +7,8 @@
  *
  * **It lived in `src/app/day/[id]/sections.tsx` until M2-24**, which is where it was written and
  * stopped being where it belonged the moment a second screen drew the same fact. The Changeset
- * review now proposes `visibility` (M2-17 made the model fill it in), and an approver deciding
+ * review now proposes `visibility` (M2-17 made the model fill it in; M2-46 changed the answer it
+ * gives on silence from `staff` to `tour` and kept it filling the field in), and an approver deciding
  * whether `staff` is the right answer should be reading the same badge the Day Sheet will draw
  * once they approve it — the vocabulary is the point, not the markup.
  */

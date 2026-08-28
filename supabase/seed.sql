@@ -149,8 +149,12 @@ on conflict (id) do nothing;
 --
 -- `admin`, not `member`, and that is a real choice rather than a default. `visibility = 'staff'`
 -- resolves to Tour admins (M1a-03), so a `member` does not see where the party sleeps or how it
--- flies — and since M2-17 the extraction proposes `staff` on those records by default, which would
--- have left the artist unable to read his own bookings. Role stays free text and carries no access.
+-- flies. From M2-17 until M2-46 the extraction proposed `staff` on those records by default, which
+-- would have left the artist unable to read his own bookings; M2-46 reversed that default to `tour`
+-- exactly because making somebody an admin to let them read their own room does not scale past a
+-- party this size. The elevation is left standing — it also grants Tour-wide write, which is right
+-- for this Person on this Tour — but it is no longer the only thing making his bookings readable.
+-- Role stays free text and carries no access.
 -- Added to the deployed project in the same session, so local and production agree.
 
 insert into public.person (id, organization_id, full_name) values
