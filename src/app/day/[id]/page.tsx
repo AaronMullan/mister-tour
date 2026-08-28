@@ -9,6 +9,7 @@ import { UnresolvedChip } from "@/components/unresolved-chip";
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { canAdminDay } from "@/lib/tour/day-editor";
+import { bookingsForNight } from "@/lib/tour/nights";
 import type { Visibility } from "@/lib/supabase/types";
 import {
   dayAndMonthLabel,
@@ -23,6 +24,7 @@ import { daySheetText } from "@/lib/tour/day-sheet-text";
 import {
   DAY_SHEET_COLUMNS,
   type SheetDay,
+  NIGHT_BOOKING_COLUMNS,
   bookingLines,
   contactsOf,
   venueContactsOf,
@@ -102,7 +104,50 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
     notFound();
   }
 
-  const day: SheetDay = data;
+  const anchored: SheetDay = data;
+
+  /*
+   * THE BOOKINGS COVERING TONIGHT, WHICH IS NOT THE SAME QUESTION AS THE EMBED ABOVE (M2-45).
+   *
+   * `accommodation_booking.day_id` is where a booking is filed; a stay spanning nights is filed once
+   * and covers several Days. On the real tour that was two of three bookings, and the 1st and the 4th
+   * both drew "Nothing booked for this night" while the party was asleep in a booked room.
+   *
+   * **A second round trip and not an embed**, because there is no join from this Day to a booking
+   * anchored on another one — the relationship is an interval over two columns, not a foreign key.
+   * It is scoped to the Tour and filtered by `coversNight`, whose fallback for a booking with no
+   * dates is the anchor, so a Day with an ordinary one-night booking gets exactly what it got before.
+   *
+   * **A failure here is not a failure of the page.** The Day already loaded; losing this query costs
+   * the covering bookings and keeps the anchored ones — a screen that draws the pre-M2-45 answer
+   * rather than a broken one, the same call `travelGroups` makes about a `tour` embed that did not
+   * come back. **It is a DIFFERENT answer and not a narrower one**, which this sentence claimed until
+   * PR #81's review measured it: a booking anchored on the 3rd whose interval covers the 5th and 6th
+   * is in the anchored embed on the 3rd and not in the covering set, so a failure here shows a
+   * booking the happy path deliberately hides.
+   *
+   * **Skipped rather than issued with a sentinel when the `tour` embed did not come back.** It read
+   * `?? ""` until that review, which is a guaranteed-failing round trip: measured against PostgREST,
+   * `day.tour_id=eq.` answers HTTP 400 `22P02 invalid input syntax for type uuid: ""`. Harmless in
+   * the safe direction and unreachable in practice, and still a request sent to learn nothing.
+   *
+   * **Ordered, because a Day can now hold several of these and PostgREST returns heap order** — which
+   * moves when any row is updated (M1c-07, and `day-sheet.ts` records the reproduction). One anchored
+   * booking never made that visible; a covering set will.
+   */
+  const tourId = anchored.tour?.id ?? null;
+
+  const { data: tourBookings } = tourId
+    ? await supabase
+        .from("accommodation_booking")
+        .select(NIGHT_BOOKING_COLUMNS)
+        .eq("day.tour_id", tourId)
+        .order("created_at")
+    : { data: null };
+
+  const day: SheetDay = tourBookings
+    ? { ...anchored, accommodation_booking: bookingsForNight(tourBookings, anchored) }
+    : anchored;
 
   const date = parseCalendarDate(day.date);
   const zone = date ? zoneAbbreviation(day.timezone, date) : null;

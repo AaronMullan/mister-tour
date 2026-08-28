@@ -16,7 +16,12 @@ import {
 } from "@/lib/tour/day-list";
 import { setTimeOf } from "@/lib/tour/day-sheet";
 import type { ReadinessSlot } from "@/lib/tour/readiness";
-import { DAY_READINESS_COLUMNS, dayReadiness } from "@/lib/tour/readiness";
+import { bookingsForNight } from "@/lib/tour/nights";
+import {
+  DAY_READINESS_COLUMNS,
+  READINESS_BOOKING_COLUMNS,
+  dayReadiness,
+} from "@/lib/tour/readiness";
 import { canAdminTour } from "@/lib/tour/source";
 import { type DayViewStamps, changedSince, lastViewedAt } from "@/lib/tour/day-view";
 
@@ -138,7 +143,7 @@ export default async function TourPage() {
    * back and none of them depends on another's answer, so they go together rather than one after
    * the other — the same shape `/chat` uses for its pair.
    */
-  const [viewed, setsResult, readinessResult] = await Promise.all([
+  const [viewed, setsResult, readinessResult, bookingsResult] = await Promise.all([
     lastViewedAt(
       supabase,
       days.map((day) => day.id),
@@ -154,6 +159,22 @@ export default async function TourPage() {
       : null,
     mayEditTour === "yes"
       ? supabase.from("day").select(DAY_READINESS_COLUMNS).eq("tour_id", tour.id)
+      : null,
+    /*
+     * THE TOUR'S BOOKINGS, FOR THE NIGHT QUESTION THE EMBED ABOVE CANNOT ANSWER (M2-45).
+     *
+     * A stay spanning nights is filed on one Day and covers several, so "is a booking filed here" and
+     * "is there a bed here" are different questions and the accommodation slot asks the second one.
+     * Fetched once for the whole routing rather than per Day — it is one small table for one Tour, and
+     * the alternative is a query per row.
+     */
+    mayEditTour === "yes"
+      ? supabase
+          .from("accommodation_booking")
+          .select(READINESS_BOOKING_COLUMNS)
+          .eq("day.tour_id", tour.id)
+          // Heap order moves when a row is updated (M1c-07), and a Day can now hold several of these.
+          .order("created_at")
       : null,
   ]);
 
@@ -215,6 +236,21 @@ export default async function TourPage() {
       );
     } else {
       const rows = new Map(readinessResult.data.map((row) => [row.id, row]));
+
+      /*
+       * Null when the query was skipped or refused. A refusal silently reverts this whole column to
+       * its pre-M2-45 answer, which is exactly the case worth a line in the log — the two siblings
+       * above log theirs and this one said nothing until PR #81's review.
+       */
+      if (bookingsResult?.error) {
+        console.error(
+          "[tour] could not read the tour's bookings",
+          bookingsResult.error.code,
+          bookingsResult.error.message,
+        );
+      }
+
+      const tourBookings = bookingsResult?.error ? null : (bookingsResult?.data ?? null);
       // The last Day of the tour, which is the one Day accommodation is not asked about: the party
       // goes home. `days` is ordered by date, so this is the end of it.
       const lastDayId = days.at(-1)?.id ?? null;
@@ -223,7 +259,22 @@ export default async function TourPage() {
         const row = rows.get(day.id);
 
         if (row) {
-          readiness.set(day.id, dayReadiness(row, day, day.id === lastDayId));
+          /*
+           * The bookings covering this night replace the ones filed on it. `coversNight` falls back
+           * to the anchor for a booking with no dates, so a Day whose booking nobody has dated is
+           * marked exactly as it was before M2-45 — which is every Day on the local fixtures.
+           *
+           * A failed bookings query leaves the row as it came back — the pre-M2-45 answer, and a
+           * column that draws the old marks rather than none. **A different answer and not a
+           * narrower one**: a booking anchored here whose interval covers other nights is in the
+           * embed and not in the covering set, so the fallback can mark a bed the covering answer
+           * does not. Measured by PR #81's review.
+           */
+          const covered = tourBookings
+            ? { ...row, accommodation_booking: bookingsForNight(tourBookings, day) }
+            : row;
+
+          readiness.set(day.id, dayReadiness(covered, day, day.id === lastDayId));
         }
       }
     }

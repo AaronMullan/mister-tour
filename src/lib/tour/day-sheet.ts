@@ -41,7 +41,7 @@ import type { TourDay } from "@/lib/tour/day-list";
 export const DAY_SHEET_COLUMNS = `
   id, date, day_type, leg, city, timezone, notes, updated_at,
   venue(name, city, address, notes, venue_person(id, role, person(id, full_name, phone))),
-  tour(name, tour_person(id, person_id, role, access, person(id, full_name, phone))),
+  tour(id, name, tour_person(id, person_id, role, access, person(id, full_name, phone))),
   event(id, title, starts_at_local, day_offset, timezone, location, notes, sort_order, kind,
         updated_at),
   travel(id, mode, reference, carrier, origin, destination,
@@ -49,9 +49,31 @@ export const DAY_SHEET_COLUMNS = `
          arrive_at_local, arrive_day_offset, arrive_timezone,
          notes, visibility, updated_at,
          travel_person(id, person_id, seat, person(id, full_name))),
-  accommodation_booking(id, confirmation_code, room_count, notes, visibility, updated_at,
+  accommodation_booking(id, day_id, check_in_local, check_out_local,
+                        confirmation_code, room_count, notes, visibility, updated_at,
                         accommodation(name, address),
                         accommodation_booking_person(id, person_id, room, person(id, full_name)))
+`;
+
+/**
+ * The same booking shape, asked for across a Tour rather than embedded under one Day (M2-45).
+ *
+ * **A Day Sheet needs the bookings covering its night, and an embed can only return the ones filed
+ * on it.** `accommodation_booking.day_id` is the anchor; a two-night stay is anchored once and
+ * covers two Days, so the Day Sheet asks a second question over the Tour and filters it with
+ * `coversNight`. RLS answers it the same way it answers the embed — `can_admin_day(day_id)` or
+ * `visibility = 'tour'` and `can_read_day(day_id)`, decided against the ANCHOR Day rather than the
+ * covered one, which is the same row and therefore the same answer either way.
+ *
+ * **`day!inner(tour_id)` is what scopes it**, and the embed is named after the table because M1a-09
+ * made that foreign key composite — `day:day_id(...)` answers PGRST200 (AGENTS.md).
+ */
+export const NIGHT_BOOKING_COLUMNS = `
+  id, day_id, check_in_local, check_out_local,
+  confirmation_code, room_count, notes, visibility, updated_at,
+  accommodation(name, address),
+  accommodation_booking_person(id, person_id, room, person(id, full_name)),
+  day!inner(tour_id)
 `;
 
 export type SheetEvent = {
@@ -93,6 +115,10 @@ export type SheetTravel = {
 
 export type SheetBooking = {
   id: string;
+  /** The Day it is filed on, which is not the same as the nights it covers — see `NightBooking`. */
+  day_id: string;
+  check_in_local: string | null;
+  check_out_local: string | null;
   confirmation_code: string | null;
   room_count: number | null;
   notes: string | null;
@@ -214,6 +240,7 @@ export type SheetDay = TourDay & {
     venue_person: { id: string; role: string | null; person: SheetPerson | null }[];
   } | null;
   tour: {
+    id: string;
     name: string;
     tour_person: {
       id: string;
@@ -226,6 +253,13 @@ export type SheetDay = TourDay & {
   } | null;
   event: SheetEvent[];
   travel: SheetTravel[];
+  /**
+   * **The bookings this Day should SHOW, which since M2-45 is the ones covering its night** and not
+   * the ones filed on it. `DAY_SHEET_COLUMNS` fills this from the embed, which answers the narrower
+   * question; `src/app/day/[id]/page.tsx` replaces it with the covering set before anything reads it,
+   * so `bookingLines` and `day-sheet-text.ts` both got the change without a signature between them.
+   * A `SheetDay` built anywhere else still holds a true, narrower answer rather than a wrong one.
+   */
   accommodation_booking: SheetBooking[];
 };
 

@@ -70,7 +70,7 @@ import { inTravelOrder } from "@/lib/tour/day-sheet";
  */
 // prettier-ignore
 export const DAY_READINESS_COLUMNS =
-  "id, travel(id, mode, origin, destination, depart_at_local, depart_timezone, arrive_at_local, arrive_timezone, arrive_day_offset, travel_person(person_id)), accommodation_booking(confirmation_code, accommodation_booking_person(person_id)), event(kind, starts_at_local), venue(address, venue_person(person_id))";
+  "id, travel(id, mode, origin, destination, depart_at_local, depart_timezone, arrive_at_local, arrive_timezone, arrive_day_offset, travel_person(person_id)), accommodation_booking(day_id, check_in_local, check_out_local, confirmation_code, accommodation_booking_person(person_id)), event(kind, starts_at_local), venue(address, venue_person(person_id))";
 
 export type ReadinessDay = {
   id: string;
@@ -87,6 +87,9 @@ export type ReadinessDay = {
     travel_person: { person_id: string }[];
   }[];
   accommodation_booking: {
+    day_id: string;
+    check_in_local: string | null;
+    check_out_local: string | null;
     confirmation_code: string | null;
     accommodation_booking_person: { person_id: string }[];
   }[];
@@ -101,6 +104,32 @@ export type ReadinessDay = {
  * sorts by instant and a leg's own zone is nullable, so the Day's is the fallback.
  */
 export type ReadinessOf = { day_type: DayType; date: string; timezone: string };
+
+/**
+ * The Tour's bookings, asked for across the routing rather than embedded per Day (M2-45).
+ *
+ * **The accommodation slot asks "is there a bed here", and the embed answers "is a booking filed
+ * here".** Those were the same question until a stay spanned nights. On the real tour they differ on
+ * two Days of eight, and both were drawn as a gap under a party asleep in a booked room — which is
+ * the worst thing this column can do, because the whole point of it is that a mark means somebody
+ * still has work to do.
+ *
+ * Same shape and same reasoning as `NIGHT_BOOKING_COLUMNS` on the Day Sheet, narrower because this
+ * screen counts rather than draws: no `accommodation`, no notes, no `room_count`.
+ */
+/*
+ * **This changes the `assigned` slot as well as the `accommodation` one, and the first draft of this
+ * comment said only the second.** `assignedState` reads the same `accommodation_booking` list, so a
+ * two-night stay with nobody in it now marks assigned on both nights rather than on its anchor
+ * alone. That is intended — the question is "does every booking on this Day carry a Person", and a
+ * booking the party sleeps in on Tuesday is on the Day for Tuesday — but it was a consequence rather
+ * than a decision until PR #81's review named it.
+ */
+export const READINESS_BOOKING_COLUMNS = `
+  day_id, check_in_local, check_out_local, confirmation_code,
+  accommodation_booking_person(person_id),
+  day!inner(tour_id)
+`;
 
 /** The five slots, in the order they are drawn. A slot never moves and never disappears. */
 export const REQUIREMENTS = ["travel", "accommodation", "schedule", "venue", "assigned"] as const;
@@ -166,14 +195,18 @@ function travelState(legs: ReadinessDay["travel"]): ReadinessState {
 }
 
 /**
- * **This slot draws the weaker of two claims, and M2-45 is the stronger one.** What it asks is
- * "does a booking hang off this Day", not "is the party asleep somewhere tonight" —
- * `accommodation_booking.day_id` is singular and `not null`, so a stay spanning two nights sits on
- * one of them and the other draws missing. That is 1 Sep on the real tour: the Hotel Saltgrass in
- * Ventura is one booking from 31 Aug to 2 Sep, anchored at check-in, and the show Day the party
- * sleeps through has no bed on it. M2-45 carries the fix and the two shapes it could take; until
- * then a grey bed here means "no booking is filed against this Day" and not "nobody has booked
- * anywhere", which is the sentence a tour manager will read it as.
+ * **This slot asks "is the party asleep somewhere tonight", which M2-45 made it able to.** It asked
+ * "does a booking hang off this Day" until then — `accommodation_booking.day_id` is singular and
+ * `not null`, so a stay spanning two nights sat on one of them and the other drew missing. That was
+ * 1 Sep on the real tour: the Hotel Saltgrass in Ventura is one booking from 31 Aug to 2 Sep, anchored
+ * at check-in, and the show Day the party sleeps through had no bed on it. **The caller now hands
+ * this the bookings COVERING the Day** rather than the ones filed on it (`bookingsForNight`), so a
+ * grey bed means nobody has booked anywhere.
+ *
+ * **This comment described M2-45 as future work for the length of the PR that did it**, which is the
+ * gone-stale shape and is one AGENTS.md's widening grep structurally cannot catch: the sentence
+ * lives in a file the diff touched, so `grep -vxF "$CHANGED"` filters it out. Caught by PR #81's
+ * review instead, which is what an adversarial reader is for.
  */
 function accommodationState(bookings: ReadinessDay["accommodation_booking"]): ReadinessState {
   return bookings.length === 0

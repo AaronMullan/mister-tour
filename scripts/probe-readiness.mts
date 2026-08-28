@@ -75,6 +75,14 @@ function leg(over: Partial<ReadinessDay["travel"][number]> = {}): ReadinessDay["
 
 function booking(over: Partial<ReadinessDay["accommodation_booking"][number]> = {}) {
   return {
+    /*
+     * Anchored on the Day under test and undated, which is the fixture shape M2-45's `coversNight`
+     * falls back for — so these cases keep asserting what they always asserted. The night question
+     * itself is `npm run probe:nights`; this file is about what the marks mean once it is answered.
+     */
+    day_id: "d1",
+    check_in_local: null,
+    check_out_local: null,
     confirmation_code: "8830-VB",
     accommodation_booking_person: [{ person_id: "p1" }],
     ...over,
@@ -247,6 +255,34 @@ check(
   "a booking with no confirmation code is partial",
   state("accommodation", day({ accommodation_booking: [booking({ confirmation_code: null })] })),
   "partial",
+);
+
+/**
+ * **A booking anchored on ANOTHER Day still marks this one, which is the whole of M2-45.** The
+ * factory above is the fixture shape — anchored here, undated, taking `coversNight`'s fallback — so
+ * every other case in this file exercises the pre-M2-45 path and none of them would notice the
+ * change. This one carries a real interval and an anchor that is not `d1`.
+ *
+ * **What it does NOT assert is the wiring**: `src/app/page.tsx` calls `bookingsForNight` and hands
+ * the result to `dayReadiness`, and nothing here or anywhere else checks that it does. This function
+ * takes whatever list it is given. PR #81's review named that gap and it is recorded against M2-45
+ * rather than closed — the honest check would be an integration test this repo has no shape for yet.
+ */
+check(
+  "a stay anchored elsewhere still marks the night it covers",
+  state(
+    "accommodation",
+    day({
+      accommodation_booking: [
+        booking({
+          day_id: "somewhere-else",
+          check_in_local: "2026-08-31T15:00:00",
+          check_out_local: "2026-09-02T12:00:00",
+        }),
+      ],
+    }),
+  ),
+  "done",
 );
 check("the last day of the tour is not asked", state("accommodation", EMPTY, "show", true), null);
 

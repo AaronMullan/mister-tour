@@ -137,6 +137,7 @@ function dayWith(travel: SheetTravel[], roster: string[] = [], acts: string[] = 
     tour:
       roster.length > 0
         ? {
+            id: "t1",
             name: "Coast Road Solo 2026",
             tour_person: roster.map((full_name) => ({
               id: `tp-${full_name}`,

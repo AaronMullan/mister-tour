@@ -6284,7 +6284,7 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       were read against a local stack carrying earlier probes' leftovers — three legs and a booking on
       31 Aug, ten Events and an addressed Venue on 2 Sep — which is what a tour with something in it
       looks like and is not what `supabase db reset` gives you.
-- [ ] **M2-45** An Accommodation booking that spans nights can only sit on one Day, so the other
+- [x] **M2-45** An Accommodation booking that spans nights can only sit on one Day, so the other
       night's Day Sheet shows no bed. `accommodation_booking.day_id` is `not null` and singular,
       and every read in the app goes through the Day embed — `src/lib/tour/day-editor.ts`, the Day
       Sheet, and `DAY_READINESS_COLUMNS` in `src/lib/tour/readiness.ts`. Nothing anywhere asks
@@ -6298,11 +6298,68 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       `ab.check_in_local::date <= d.date and d.date < ab.check_out_local::date` returned the Saltgrass
       on both 31 Aug and 1 Sep, the Kelp Line Hotel on 6 Sep alone, and nothing on the four uncovered
       nights. So this is about where the question is asked and not about facts nobody has.
-      **Two shapes, and the choice is not obvious.** Read by interval and leave `day_id` as the
-      anchor it already is, which touches every read site and no schema; or add a link table beside
-      `travel_person` and `accommodation_booking_person`, which makes coverage a row and lets the
-      Day embeds keep working. The first is smaller, the second is what the rest of this schema
-      reaches for, and a link table would also carry the per-night detail room assignment wants.
+      **Two shapes were on the table and the first was taken: read by interval, `day_id` stays the
+      anchor, no schema change at all.** The link table would have made coverage a row and kept the
+      Day embeds working, and it was rejected on cost — a new table means a migration, a trigger to
+      keep it true, and four separate lists in `rls.sql` that AGENTS.md warns go on silently not
+      asserting it. What was needed instead was one pure function and two second queries.
+      **`coversNight` is a half-open interval on calendar dates and the ends are not symmetric**:
+      `check_in::date <= date` and `date < check_out::date`, because you sleep on the night you
+      arrive and not on the night you leave. A `<=` at both ends would have claimed 5 Sep —
+      Sacramento, genuinely unbooked — was covered.
+      **A booking with no dates falls back to its anchor, and that is the common shape rather than a
+      defensive branch.** Measured on both databases while this was built: all three bookings on
+      production carry both timestamps and both bookings in `supabase/fixtures/` carry neither.
+      Without the fallback the fixtures would draw no accommodation at all — a screen going blank
+      because a column nobody fills in is null, which is the worse of the two failures and the one
+      nothing would have reported. One end alone is not half an interval and falls back too: reading
+      a check-in with no check-out as "one night" is a guess about where a party sleeps, which is
+      what ADR 0003 refuses.
+      **The dates are compared as `YYYY-MM-DD` text and never through a `Date`.** PostgREST serialises
+      the column as `2026-09-03T15:00:00`, so the first ten characters are the answer, and
+      `new Date(...)` would read it in the server's zone — UTC in a deployment, eight hours off the
+      hotel. `dates.ts` opens with that failure and this is the same one wearing a different hat.
+      **Two surfaces changed and two deliberately did not.** The Day Sheet and the readiness column
+      both ask the night question now; the Day Sheet does it by replacing `SheetDay`'s
+      `accommodation_booking` with the covering set before anything reads it, so `bookingLines` and
+      `day-sheet-text.ts` both got the change with no signature between them. **The editor still keys
+      on `day_id` on purpose** — you edit a record where it is filed, and an editor offering to change
+      a booking anchored on another Day is a worse screen. **`grounding.ts` still keys on `day_id`
+      too, and that one is a gap rather than a decision**: the extraction context for 4 Sep says no
+      accommodation while the party is in a booked room, so a model could propose a duplicate. It
+      wants the same treatment and is the obvious next thing.
+      **PR #81's review found a regression this shipped with, and it is the reason the fallback has a
+      third clause.** A degenerate interval — check-out before check-in, or in and out on the same day
+      — satisfies the half-open test on no date at all, so such a booking covered **no night including
+      its own anchor**: gone from the Day Sheet, `missing` on the readiness column, which is the exact
+      failure this task exists to remove arriving on a different input. Nothing stops the record
+      existing (no CHECK constraint on the pair, no editor writing those columns, a model proposal
+      where both are free strings), so it would also have been unfixable from the app. Reproduced
+      before it was believed and again after the fix.
+      **A second review, a second vacuous case.** The malformed-timestamp case used `"not-a-date"`,
+      which sorts above any real date and therefore returned `false` with or without the regex guard
+      it exists to test — mutation-tested by the reviewer, who found the guard's deletion left 13 of
+      13 green. `"1999"` discriminates. **That is twice in two PRs**, and the lesson is the same one
+      M2-47 recorded: a case has to be shown to fail against the thing it forbids.
+      **The `assigned` slot changed too and only the `accommodation` one was described.** Both read
+      the same list, so a two-night stay with nobody in it now marks assigned on both nights. Intended
+      and now written down.
+      **What is asserted and what is not.** `npm run probe:nights` is 15 cases over the pure function
+      and mutation-tests clean; `probe:readiness` gained a case where a booking anchored on another
+      Day marks this one. **The wiring itself is asserted by nothing** — that the two pages call
+      `bookingsForNight` and hand the result on is checked nowhere, and the honest check is an
+      integration test this repo has no shape for. Recorded rather than closed.
+      **Three smaller things from the same review, all measured.** `?? ""` as a tour id was a
+      guaranteed-failing round trip (`22P02 invalid input syntax for type uuid`), now a ternary that
+      skips the query. Neither fallback set is "the narrower true answer" and both comments said so —
+      a booking anchored here whose interval covers other nights is in the embed and not in the
+      covering set, so the fallback is a _different_ answer. And both tour-wide selects now
+      `.order("created_at")`, because a Day can hold several covering bookings and PostgREST heap
+      order moves when any row is updated (M1c-07).
+      **`npm run probe:nights`, 15 cases, no database and no network.** Every fixture is a shape that
+      exists in one of the two databases rather than an invented one. Both PostgREST embed shapes were
+      also read back off the running stack before being believed — `day!inner(tour_id)` resolves and
+      does not hit the composite-key PGRST200 trap M1a-09 left.
       **It lands on M2-44, whose accommodation slot is specified as a booking on every Day but the
       last.** That rule is unanswerable from `day_id` alone, so until this is done the slot draws
       missing on a Day whose party is asleep in a booked room — which is 1 Sep on the real tour,
@@ -6420,6 +6477,26 @@ visibility = tour`) rather than the room — the restricted room came back `staf
       one.
       **`probe:travel` goes 45 to 52.** Seven checks, not the four an earlier draft of this entry and
       the PR body both claimed.
+- [ ] **M2-48** The grounding context still asks "is a booking filed on this Day", so the extraction
+      is told a Day has no accommodation while the party is asleep in a booked room. M2-45 changed
+      the Day Sheet and the readiness column to ask which bookings COVER a night and deliberately
+      left `src/lib/tour/grounding.ts` on `day_id`; that was honest at the time and is a gap rather
+      than a decision, and PR #81's review was right that a gap admitted inside a ticked entry is
+      owned by nobody. This is the entry that owns it.
+      **The harm is a duplicate booking, which is the failure this whole milestone is built against.**
+      A model handed a context saying 4 Sep has nowhere to sleep, and a Source mentioning the hotel
+      the party is already in, has every reason to propose a second `accommodation_booking` — a
+      plausible-looking record that reads as sourced, which is ADR 0003's named failure and is
+      exactly what the invented Saltgrass dates did to this tour in the first place.
+      **The fix is the one already written**: `bookingsForNight` in `src/lib/tour/nights.ts` is a pure
+      function over the three columns, and `grounding.ts` needs the same tour-wide select the two read
+      surfaces now make. The interval, the anchor fallback for an undated booking and the degenerate
+      case are all settled there and asserted by `npm run probe:nights`, so this is wiring rather than
+      design.
+      **It wants an eval case**, because the point is what the model does with the context and not
+      what the context says: a Source naming a hotel the party is already booked into should propose
+      nothing, and today nothing measures that. `scripts/eval-cases.ts` is where it goes and
+      `npm run probe:eval` costs about fifty cents a pass against a key with a $50 monthly cap.
 
 ---
 
