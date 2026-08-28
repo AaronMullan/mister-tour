@@ -81,10 +81,14 @@ import { IDLE, ONE_AT_A_TIME, uploadMessage } from "./source-state";
  * app is built for, that matters.
  *
  * **The button is disabled while a call is in flight and at no other time**, which is a decision
- * about a state nothing draws. `PanelButton` has no disabled appearance — no artboard has one — so
- * a button greyed out by nothing but `disabled` is a full-strength orange primary action that does
- * nothing when pressed, which is the affordance-that-does-nothing failure wearing the loudest
- * colour in the system. Empty and too long are both refused by the Server Function, which says
+ * about a state nothing draws. `PanelButton` has no disabled appearance *at rest* — no artboard has
+ * one — so a button greyed out by nothing but `disabled` is a full-strength orange primary action
+ * that does nothing when pressed, which is the affordance-that-does-nothing failure wearing the
+ * loudest colour in the system. **At rest is now the qualifier and it was not**: M2-16 gave the
+ * button a hover state and gated it on `:enabled`, so a disabled one no longer lifts under the
+ * pointer and no longer takes the pointer cursor. That is a difference nobody sees until they reach
+ * for it, which is why the sentence above still holds and why this one had to be added to it — a
+ * stale claim in a file the hover diff never touched, found by PR #76's review. Empty and too long are both refused by the Server Function, which says
  * which; the textarea deliberately carries no `required`, for the reason written on it. Pending is
  * the one case where the disabled button is telling the truth, and its label says so.
  */

@@ -4682,13 +4682,13 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       an overlay that does not is another, and the second makes every `dvh` screen correct for free.
       The Changeset screen is the only one sized this way today, so the cost of the wrong choice is
       still small.
-- [ ] **M2-16** The Day Sheet gives no hover feedback on any of its four controls, and deciding
+- [x] **M2-16** The Day Sheet gives no hover feedback on any of its four controls, and deciding
       what should have one is most of the task.
       **The whole of hover in this app is two rules, and one of them does not reach the screen this
       is about.** `src/app/globals.css` gives every `<a>` `blue-bright` on hover — the artboards'
       single hover rule, `#a3c2d9`, and already the `blue-bright` token — and `src/app/day-row.tsx`
       gives Tour view rows `hover:bg-stripe`, the only `hover:` class anywhere in `src/`. **The base
-      rule loses to a utility, and this repo already knew that**: the comment at `day-row.tsx:83`
+      rule loses to a utility, and this repo already knew that**: the comment at `day-row.tsx:88`
       says "a utility beats the base layer whatever the state, so this holds through `a:hover` too"
       — which is why that row paints its own background instead. So `text-blue` on the back chevron
       (`src/app/day/[id]/page.tsx:366`) and on `EditLink` (`edit-link.tsx:54`) pins both at
@@ -4714,6 +4714,75 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       that already shipped as much as to any new one. **There is a precedent for a state no artboard
       draws**: the `:focus-visible` ring in `globals.css` was invented rather than found, borrowing
       the blue that already means selection, and says so in a comment.
+      **Done. The convention is written into `globals.css` beside the rule it generalises**, and it
+      is one idea in three shapes rather than a colour: text lifts its ink (`blue` to `blue-bright`,
+      `dim` to `ink-soft`), a row lifts its surface one step up the `ground`…`selected` ramp, and a
+      bordered control lifts its border to `blue` plus whatever ink step its label has. A **filled**
+      control is the exception and takes `brightness-110`, because `blue`/`blue-bright` is the only
+      two-step role in the palette and the orange primary has nowhere to go — a filter is a
+      mechanical lift rather than a sixth decision about a hex the artboards fix exactly, which is
+      the opposite trade from the `:focus-visible` ring and is stated as such.
+      **The two things this entry asked to settle, settled.** _Nothing hovers where something is
+      already selected_, and that is the convention: the Tour view's today row is `bg-selected`,
+      which is the top of the surface ramp, so its hover step would have to be a colour past the one
+      meaning "this is the one". The day-type picker's chosen chip lands in the same place from the
+      other direction — it is `disabled`, because pressing it posts the value it already holds.
+      **And the mobile-Safari question was moot, which is a measurement and not a decision.**
+      Tailwind 4.3.3 already emits every `hover:` utility inside `@media (hover: hover)` — read out
+      of this repo's own built stylesheet, where `.hover\:bg-stripe:hover` sits inside that query.
+      So a touch-only pointer never matched the rule this entry was worried about, and the sentence
+      above saying there is no `@media (hover: hover)` in this repo was reading the source rather
+      than the output. What was _not_ gated was the one hover rule that is hand-written rather than a
+      utility, `a:hover` in `globals.css`, which is exactly the "accidental exception" above; it is
+      now inside the same query, so the whole app answers one way.
+      **What landed, and what deliberately did not.** `PanelButton` carries the convention for all
+      ten of its callers, so COPY AS TEXT and the print button hover — and so does every other button
+      that goes through it, which is not the same as every button. **Seventeen raw `<button>`
+      elements outside the day editor go through nothing and are untouched**, and eight anchors
+      pinned by a colour utility are still dead for the exact reason this entry diagnoses. M2-40
+      owns them; the sentence here claimed the opposite until PR #76's review counted. `EditLink` and the Day Sheet's wordmark write it out by hand, because `text-blue`
+      is a utility and a utility beats the base layer's `a:hover` — the thing `day-row.tsx:88`
+      already knew and the reason neither responded. The `tel:` anchors are unchanged: they were
+      already the one conforming control. **The day editor's own buttons are not in this PR** — its
+      six Save/Add/Remove buttons repeat one class string and M2-39 rewrites every one of them for
+      the ripe state, so doing hover there separately would be two passes over the same lines.
+      **`enabled:` on every button hover**, because `disabled` is real — the sign-in button and
+      `/chat`'s READ THIS both carry it mid-write, and a button that brightens under the pointer
+      while refusing the press says the opposite of the truth. **A hover class is not the usual `cn`
+      coin toss** and `panel-button.tsx` says why: the pseudo-class rides into the selector, so
+      `.hover\:text-blue-bright:hover` is two components against `.text-blue`'s one and wins on
+      specificity whatever order Tailwind emits them in.
+      **Measured on the running sheet rather than read off the stylesheet**, by moving a real pointer
+      onto each control and reading `getComputedStyle` while `:hover` matched. Blue is
+      `rgb(127,163,192)`, blue-bright `rgb(163,194,217)`, rule `rgb(44,58,69)`. EDIT went colour
+      blue→blue-bright and border rule→blue; the print button the same; the wordmark blue→blue-bright,
+      and its chevron with it, because the icon takes `currentColor`; COPY AS TEXT picked up
+      `filter: brightness(1.1)` with its fill unchanged. The `tel:` number still lifts to blue-bright
+      through the now-gated base rule, which is the half of the gating change worth checking — a
+      hover-capable pointer still matches.
+      **Triage of PR #76's review, which found ten things and was right about nine.** Fixed here: the
+      `hover:bg-stripe` precedent is M1c-04 and not M1c-03 (`git log -S` names one commit, and
+      `day-row.tsx`'s own docstring already said so); the specificity sentence quoted
+      `.hover\:text-blue-bright:hover` while describing a table that emits the three-component
+      `enabled:` form; `disabled:cursor-default` was missing, which is the cursor half of the
+      argument the comment two lines above it makes about brightness; a stale sentence in
+      `src/app/chat/source-box.tsx` said `PanelButton` "has no disabled appearance", which is true at
+      rest and false under the pointer as of this PR; and the sentence about who pays for gating
+      `a:hover` named the wrong population — `(hover: hover)` keys on the PRIMARY pointer, so a
+      touchscreen laptop on a trackpad keeps every hover it had and the reader who loses one is on a
+      plain phone. **The review's own meta-point is the most useful thing in it**: `source-box.tsx`
+      contains no occurrence of "hover", so the widening grep run with `hover` as the term cannot
+      find that stale sentence. What was widened is `PanelButton`'s behaviour, so `PanelButton` is
+      the term that finds it — the grep recipe is only as good as the noun you feed it.
+      **The one it was right about that is not a defect: the hover cue fires outside the drawn
+      control**, because `:hover` matches an element whose pseudo-element box holds the pointer and
+      `touch-target` hangs a 44px `::after` on a 27px chip. Re-measured rather than taken on trust:
+      EDIT's drawn box is `y 14 → 41` and at `y 8` the anchor reads `:hover` with a blue border —
+      and `document.elementFromPoint(875, 8)` returns that same anchor, so a press there lands on it.
+      The cue is telling the truth and the drawing is not, which is what `touch-target` is for; it is
+      written into that utility's comment rather than fixed. **Rejected: `TONE_CLASSES.ink` has no
+      caller passing it.** It is the default value of a public prop, so the table has to be total —
+      an untaken branch of a default is not dead code.
 
 - [x] **M2-22** A Travel record says how the party moves and cannot say who is on it. Neither can an
       Accommodation booking. Raised from use during M2-17: "I tried adding a flight. It wasn't
@@ -5819,6 +5888,78 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       AGENTS.md's widening rule landing two sections down the same screen. It is `placeOf` now, and
       the rail's docstring lost a `placeDetailOf` it never called. The fourth is the stale-seed half of
       M2-30, which the controlled shape buys into deliberately.
+- [ ] **M2-38** Half the day editor's fields explain themselves only to a screen reader, and the
+      `+1` box is the worst of them. Raised from use: "what does this do", about a checkbox whose
+      whole meaning — an Event after midnight belongs to the Day it followed, ADR 0001 — is carried
+      by an `sr-only` span reading "Happens after midnight" and a two-character label a sighted
+      reader has no way to expand.
+      **`DayCity` is the precedent and the shape is settled**: a `text-dim text-13 text-pretty`
+      paragraph under the control, three sentences, each about a different way the field is easy to
+      get wrong. `day-city.tsx:91` is the worked example and its docstring argues the sentences.
+      **One paragraph per section rather than one per field**, because the schedule is a six-track
+      grid and the `+1` column is 52px — a per-column hint means a second grid row that has to agree
+      with `GRID`, which is the arithmetic-in-two-places failure that file already records about its
+      last track. So SCHEDULE gets one paragraph and the travel card gets one.
+      **What has no visible explanation today**, read off the two editors rather than guessed: `+1`
+      on both, in `schedule-editor.tsx:241` and `travel-editor.tsx:396`; the KIND select, where
+      choosing `Set` is what makes the Day Sheet draw that row in orange and nothing says so; the two
+      zone boxes on a Travel leg, where blank means the Day's own zone and the placeholder is the
+      only hint; and the time fields, whose format lives in a `title` attribute, which is a tooltip
+      and therefore invisible on the phone this app is read on.
+      **Not a tooltip and not a `title`**, for that reason. **And not a change to any `sr-only`
+      text** — those are correct, and a visible paragraph is additional to them rather than a
+      replacement, so a reader working by ear does not lose the shorter sentence.
+- [ ] **M2-39** Seven Save buttons on the day editor look identical whether or not there is anything
+      to save. Raised from use alongside M2-38: a button that is always ripe tells a tour manager
+      nothing about whether the thing they typed is in the database, on the one screen where that is
+      the whole question.
+      **The treatment is decided**: clean is `text-faint` on `border-rule-soft` — the token is
+      already documented in `globals.css` as "placeholder and not-yet-actionable text" — and ripe is
+      today's `text-blue` plus a `border-blue`. **Pressable either way, not `disabled`**, because a
+      bug in the dirty check would then lock an admin out of saving at a load-in, and this app's
+      whole posture is that a write fails loudly rather than silently not happening (ADR 0004).
+      **Not orange.** Orange has three uses and one primary action to a screen, so seven orange
+      buttons would spend the colour the set time depends on.
+      **It closes the first half of M2-30 rather than working around it.** Knowing whether a field is
+      dirty means holding what was typed, which is the `useState` draft M2-30 asks for on
+      `day-notes.tsx` and on `schedule-editor.tsx`'s four fields — so the same change answers both,
+      and `travel-editor.tsx` is already the worked example including the thing that example alone
+      carries: a controlled `<select>` is reset where a controlled `<input>` is not, and the fix for
+      it is different. Doing ripeness by reading `value` against `defaultValue` on an input event
+      would leave M2-30 open and give the screen two mechanisms.
+      **M2-16's hover convention lands on these buttons here**, deliberately deferred from that PR:
+      the six Save/Add/Remove buttons repeat one class string that this task rewrites anyway, so
+      hovering them separately would be two passes over the same lines. Bordered control, so it is
+      the border-to-`blue` step, which has to be chosen from the same table as the ripe state rather
+      than layered on it — `cn` joins and does not resolve.
+      **What is NOT a Save button and should not grow one**: the day-type chips and the two STAFF
+      ONLY switches post on press and hold no draft, so there is nothing for them to be ripe about.
+- [ ] **M2-40** M2-16 declared a hover convention app-wide and applied it to two screens, and about
+      twenty-six controls across five screens still do not follow it. Found by PR #76's review, which
+      is the right outcome: the rule is written down in `globals.css` and the sweep that makes it
+      true everywhere is a task rather than a paragraph in somebody else's PR.
+      **Eight anchors pinned by a colour utility**, which is the exact defect M2-16 diagnosed on the
+      Day Sheet and did not sweep: `changeset/[id]/page.tsx:177` and `:322`, `sources/page.tsx:102`
+      and `:149`, `sources/source-row.tsx:72`, `chat/page.tsx:216`,
+      `day/[id]/edit/assignment-list.tsx:121`, and `day/[id]/edit/page.tsx:283` — the day editor's
+      own back chevron. **That last one is outside M2-39's deferral and this entry exists partly to
+      say so**: M2-39 covers the editor's six Save/Add/Remove buttons, and a chevron is an anchor.
+      `day/[id]/edit/page.tsx:168`, PREVIEW SHEET, is the same miss from the other side — a
+      `border-rule text-ink` control, which is precisely the "a bordered control lifts its border to
+      blue" shape the convention describes.
+      **Seventeen raw `<button>` elements that never go through `PanelButton`**: six in
+      `people-list.tsx`, three each in `tour-notes.tsx`, `sources/source-row.tsx` and
+      `changeset/[id]/decision.tsx`, two in `chat/source-box.tsx`. `grep -c hover` is 0 in all of
+      them.
+      **The sharpest one is a second hand-rolled orange primary.** `changeset/[id]/decision.tsx:39`
+      is `bg-orange text-ground` written out rather than a `PanelButton`, so after M2-16 the
+      Changeset review can show two filled primaries side by side that behave differently under the
+      pointer — one lifting, one not. `decision.tsx:35` is a filled **green** control, which is the
+      case `globals.css` names when it says there is no brighter orange or green and which no code
+      handles either way. **Whether these become `PanelButton`s or keep their own classes is the
+      decision this task owns**, and it is a real one: a filled green variant is a fourth entry in a
+      table that has two, and `panel-button.tsx` already argues that its size and variant are not
+      independent.
 
 ---
 

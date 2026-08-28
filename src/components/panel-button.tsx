@@ -20,10 +20,26 @@ type PanelButtonProps = ComponentProps<"button"> & {
   iconOnly?: boolean;
 };
 
+/*
+ * Tone and its hover step, chosen together from one table because they are one decision, the way
+ * every other pair in this repo is. **This is the one place a hover class is NOT the usual `cn`
+ * coin toss**, and it is worth saying so rather than leaving somebody to worry: a hover utility
+ * carries its pseudo-classes into the selector, so what this table emits is
+ * `.enabled\:hover\:text-blue-bright:enabled:hover` — three components against `.text-blue`'s one,
+ * winning on specificity whatever order Tailwind writes them in. Read out of the built stylesheet.
+ * (`edit-link.tsx` uses the ungated two-component form, which beats one just the same; PR #76's
+ * review caught this sentence quoting that selector while describing this table.) `ink` is already
+ * the top of the ink ramp and has nowhere to lift to, so it lifts on the border alone; the border
+ * step is the same for all three and is below.
+ *
+ * `enabled:` on every one of them, because `disabled` is real here — the sign-in button and
+ * `/chat`'s READ THIS both carry it while a write is in flight, and a button that brightens under
+ * the pointer while refusing the press is telling the reader the opposite of the truth.
+ */
 const TONE_CLASSES = {
   ink: "text-ink",
-  blue: "text-blue",
-  dim: "text-dim",
+  blue: "text-blue enabled:hover:text-blue-bright",
+  dim: "text-dim enabled:hover:text-ink-soft",
 } as const;
 
 /**
@@ -78,15 +94,26 @@ export function PanelButton({
     <button
       type={type}
       className={cn(
-        "font-label inline-flex cursor-pointer items-center justify-center gap-2 uppercase",
+        /*
+         * `disabled:cursor-default` is the cursor half of the `enabled:` argument on `TONE_CLASSES`,
+         * and it was missing until PR #76's review pointed out that the comment there refutes this
+         * line: a disabled button that keeps the pointer finger is making the same false promise as
+         * one that brightens. `src/app/tour-notes.tsx` already pairs the two on its own button.
+         */
+        "font-label inline-flex cursor-pointer items-center justify-center gap-2 uppercase disabled:cursor-default",
         SIZE_TYPE[size][variant],
         // An icon is 44px square at every size, so it takes its own height instead of the one the
         // size would have set — rather than pairing `h-13` with a 44px width and rendering an
         // oblong. Exclusive branches, so only one height is ever emitted.
         iconOnly ? "h-touch w-touch" : cn(SIZE_HEIGHTS[size], "px-4"),
+        /*
+         * The hover convention, and `globals.css` has the whole of it. An outlined button lifts its
+         * border to `blue` and its label one ink step; a filled one has no brighter orange in the
+         * palette to go to, so it takes a filter instead. Exclusive branches, so one or the other.
+         */
         variant === "primary"
-          ? "bg-orange text-ground font-bold"
-          : cn("border-rule border font-medium", TONE_CLASSES[tone]),
+          ? "bg-orange text-ground font-bold enabled:hover:brightness-110"
+          : cn("border-rule enabled:hover:border-blue border font-medium", TONE_CLASSES[tone]),
         className,
       )}
       {...props}

@@ -51,7 +51,14 @@ export function EditLink({ href }: { href: string }) {
        * `<button>`: this is a navigation, and giving the top bar a 44px box would push the bar past
        * the 42px the drawing gives it to fix a hit target that was never about the bar's height.
        */
-      className="font-label border-rule text-blue text-11 tracking-16 touch-target ml-auto border px-2 py-1 uppercase print:hidden"
+      /*
+       * The bordered-control hover from `globals.css` (M2-16): border to `blue`, label one ink step
+       * to `blue-bright`. Written out here rather than inherited, because `text-blue` is a utility
+       * and a utility beats the base layer's `a:hover` whatever the state — the same thing
+       * `src/app/day-row.tsx` records about its own row. This chip and the wordmark beside it were
+       * both pinned at `--color-blue` through hover for exactly that reason.
+       */
+      className="font-label border-rule text-blue hover:border-blue hover:text-blue-bright text-11 tracking-16 touch-target ml-auto border px-2 py-1 uppercase print:hidden"
     >
       Edit
     </Link>

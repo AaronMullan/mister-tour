@@ -172,8 +172,49 @@
     text-decoration: none;
   }
 
-  a:hover {
-    color: var(--color-blue-bright);
+  /*
+   * The artboards draw exactly one hover state — a link going `blue` to `blue-bright` — and M2-16
+   * turned that into the rule the rest of the app follows. It is one idea in three shapes, because
+   * a control cannot lift on an axis it is not already using:
+   *
+   * - **Text on the ground lifts its ink.** `blue` to `blue-bright`, which is this rule and the only
+   *   one the design actually specifies. `dim` to `ink-soft` where a label is dim.
+   * - **A row lifts its surface**, one step up the `ground` `stripe` `card` `panel` `selected` ramp.
+   *   `src/app/day-row.tsx` has shipped `hover:bg-stripe` since M1c-04 and is the precedent.
+   * - **A bordered control lifts its border to `blue`**, which is the colour that already means
+   *   structure and selection, plus the ink lift above where its label has one. `PanelButton` and
+   *   `EditLink` are the two places this lands.
+   *
+   * **A filled control is the exception and takes `brightness-110` instead.** `blue`/`blue-bright`
+   * is the only two-step role in the palette — there is no brighter orange or green — so the orange
+   * primary has nowhere to go on any of the three axes. A filter is a mechanical lift rather than a
+   * sixth decision about a colour the artboards define to the hex, which is the trade the
+   * `:focus-visible` ring below makes in the other direction: that one invented a value and said so.
+   *
+   * **Nothing hovers where something is already selected**, and that is the convention rather than
+   * an oversight — the Tour view's today row is `bg-selected`, which is the top of the surface ramp,
+   * so the hover step would have to be a colour past the one that means "this is the one". The day
+   * type picker's chosen chip lands in the same place from the other direction: it is `disabled`,
+   * because pressing it would post the value it already holds.
+   *
+   * THIS RULE IS GATED AND EVERY `hover:` UTILITY ALREADY WAS, which is a measurement rather than a
+   * habit. Tailwind 4.3.3 emits every `hover:` utility inside `@media (hover: hover)` on its own —
+   * read out of this repo's built stylesheet, where `.hover\:bg-stripe:hover` sits inside that
+   * query and this hand-written `a:hover` sat outside it. So the question M2-16 left open, whether a
+   * hover state sticks after a tap on a touch device, could only ever have been about this one rule,
+   * and gating it makes the whole app answer the same way. **Who pays for that is not who the first
+   * draft of this sentence named.** `(hover: hover)` describes the PRIMARY pointer, so a touchscreen
+   * laptop driven by a trackpad still matches and keeps every hover it had; `any-hover` is the
+   * feature that would have meant what that draft said. The reader who loses something is the one on
+   * a plain phone, for whom `a:hover` used to fire on tap — and nothing here replaces it, because
+   * there is no `:active` rule anywhere in `src/`, so what is left is the browser's own tap
+   * highlight. That is the right trade and it is a different trade from the one claimed. Caught by
+   * PR #76's review.
+   */
+  @media (hover: hover) {
+    a:hover {
+      color: var(--color-blue-bright);
+    }
   }
 
   /*
@@ -214,6 +255,20 @@
  * shrinking would be invisible. And because the target overhangs, two of these stacked less than
  * 44px apart would overlap and the upper one would take both taps; today's callers are a top bar
  * and single links in flow, so none do.
+ *
+ * **A third thing since M2-16, and it is the one that looks like a bug: the hover cue fires outside
+ * the drawn control.** `:hover` matches an element whose pseudo-element box the pointer is in, so a
+ * 44px `::after` on a 27px chip lights the chip's border from about 9px above and below it.
+ * Measured on the Day Sheet's EDIT chip: the drawn box is `y 14 → 41`, and with the pointer at
+ * `y 8` — six pixels clear of the visible top border — the anchor reads `:hover`, its border is
+ * `blue` and its label `blue-bright`.
+ *
+ * **It is left alone, because the cue is telling the truth and the drawing is not.** The same
+ * measurement ran `document.elementFromPoint(875, 8)` and got the anchor back, so a press there
+ * lands on EDIT. This utility exists to make the hit area bigger than the letters; a hover state
+ * that followed the letters instead would be advertising a smaller control than the one that
+ * responds. What changed at M2-16 is only that the gap became visible — before it, no caller of
+ * this utility had a hover state for the overhang to reveal.
  */
 @utility touch-target {
   position: relative;

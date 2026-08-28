@@ -373,7 +373,12 @@ function entryBadge(records: { visibility: Visibility }[], visibility: Visibilit
 function TopBar({ tourName, editHref }: { tourName: string | null; editHref: string | null }) {
   return (
     <div className="border-rule bg-panel px-gutter flex items-center justify-between gap-3 border-b pt-3.5 pb-3">
-      <Link href="/" className="text-blue touch-target -ml-1 flex items-center gap-1">
+      {/* `hover:text-blue-bright` for the reason `edit-link.tsx` writes out: the utility pins the
+          colour, so the base layer's `a:hover` never reaches it. */}
+      <Link
+        href="/"
+        className="text-blue hover:text-blue-bright touch-target -ml-1 flex items-center gap-1"
+      >
         <ChevronLeftIcon size={16} className="print:hidden" />
         <span className="font-label text-13 tracking-22 font-bold uppercase">Mister Tour</span>
       </Link>

@@ -27,6 +27,11 @@ import { placeDetailOf, placeOf, titleOf, unresolvedLabel } from "@/lib/tour/day
  * get. The `sr-only` full date inside it does the work `<time datetime>` looks like it should.
  */
 
+/*
+ * `today` has no hover and that is the convention rather than an oversight (M2-16): `bg-selected` is
+ * the top of the surface ramp, so the hover step would have to be a colour past the one that already
+ * means "this is the one". `globals.css` writes out the rule this row is the precedent for.
+ */
 const ROW = {
   today: "bg-selected border-blue border-y py-3.5",
   other: "border-rule-soft hover:bg-stripe border-b py-3",
