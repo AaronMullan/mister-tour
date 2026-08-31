@@ -6371,11 +6371,10 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       job is showing an approver what they are approving. Same family as M2-42, and it wants a case
       in `scripts/eval-cases.ts`: a booking whose source states no dates should propose none rather
       than guess, which is ADR 0003 applied to a column instead of to a record.
-- [ ] **M2-46** The extraction marked every booking and every Travel leg `staff` where the Source
+- [x] **M2-46** The extraction marked every booking and every Travel leg `staff` where the Source
       said nothing, so a crew member could not read their own room or their own flight. Reversed:
       `staff` is now proposed only where the Source restricts the record, and silence answers
-      `tour`. Shipped as `dc1732f` (PR #79); what is left is the production sweep for records
-      written under the old prompt.
+      `tour`. Shipped as `dc1732f` (PR #79); the production sweep it owed was run on 31 Aug.
       **The three facts under the reversal, each measured rather than argued.** `travel` and
       `accommodation_booking` carry **no `anon` policy at all** — four policies each, every one
       `{authenticated}`, read out of `pg_policies` on the local stack and on the deployed project,
@@ -6431,10 +6430,38 @@ visibility = tour`) rather than the room — the restricted room came back `staf
       reasoned from `apply_changeset` writing only proposed keys, not run. The update case is owed and
       is recorded against the deferred PR #65 entry above.
       **Live data cannot be corrected ahead of the merge and stay corrected**, which PR #79's review
-      demonstrated rather than argued: one booking and two Travel legs were set to `tour` during this
+      demonstrated rather than argued: one booking and five Travel legs were set to `tour` during this
       session, and a fresh `staff` booking (Vineyard Court Inn, 3 Sep) arrived an hour later from
       production still running `main`'s prompt. It was corrected too. **Re-check at merge**; the
       sweep is not durable until this ships.
+      **The re-check ran on 31 Aug and found nothing to correct**, reading `changeset_item.proposed`
+      and both tables out of the deployed project. Zero `staff` rows — four `accommodation_booking`,
+      eight `travel`. **Seven records had to hold and all seven did**: the five Travel legs and the
+      Saltgrass corrected on 28 Aug between 16:13Z and 20:15Z, and the Vineyard Court Inn at 21:21Z. Every
+      one still reads `tour` three days on.
+      **The proposals are the durable evidence and the row values are not**, because the row values
+      were set by hand and prove only that nobody undid them. Fourteen proposals have ever been made
+      against these two tables. **Thirteen predate the deploy**, of which ten carried a `visibility`
+      key and all ten said `staff`; the other three omitted the key and landed on the column default,
+      which is `'tour'::visibility` on both tables and always was.
+      **The fourteenth is the one that matters, and the times are deploy times rather than commit
+      times.** `dc1732f` was READY at 21:55:45Z, 31 seconds after the commit at 21:55:14Z, and served
+      production until `c1e6f72` at 22:46:13Z. The Lone Pine Mission Inn was proposed at 22:11:48Z —
+      sixteen minutes into that window — with `visibility` of `tour`, and applied with
+      `updated_at = created_at`. Both tables carry a `BEFORE UPDATE` trigger running
+      `private.set_updated_at()` unconditionally, so equal stamps mean the row was never rewritten.
+      **The Vineyard Court Inn is the control and is 44 minutes the other side of that line**, proposed
+      `staff` at 21:11:54Z. It was the old prompt rather than a survival of the new one. Measure it
+      against the commit instead of the deploy and it reads 43, which is the arithmetic PR #89's
+      review did and the reason these are deploy times.
+      **What is NOT established, stated rather than implied.** One post-deploy extraction is a
+      demonstration and not a measurement, and it is on `accommodation_booking` — production has
+      proposed no Travel leg since, so the half of the change that touches `travel` is unexercised on
+      live data. (One Travel leg has been CREATED since, on 31 Aug, but by hand in the editor with a
+      null `source_id`, so it exercises the column default and not the prompt.) The eval suite is
+      where that belongs rather than the tour, and the update-path case this entry already owes to
+      the deferred PR #65 entry is the same gap seen from the other side. The box is ticked on the
+      sweep being clean and the correction being durable, not on the prompt being proven.
 - [x] **M2-47** The Day Sheet's TRAVEL block ordered every named group by its earliest leg, so on
       31 Aug the tour manager's 05:07 and 07:31 drew above the Act's 08:49 — the screen opening with
       the one person it is not opened for. A group carrying the Act now goes first. Shipped as
