@@ -6374,7 +6374,8 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
 - [ ] **M2-46** The extraction marked every booking and every Travel leg `staff` where the Source
       said nothing, so a crew member could not read their own room or their own flight. Reversed:
       `staff` is now proposed only where the Source restricts the record, and silence answers
-      `tour`. Built and passing locally; the adversarial review and the PR are what is left.
+      `tour`. Shipped as `dc1732f` (PR #79); what is left is the production sweep for records
+      written under the old prompt.
       **The three facts under the reversal, each measured rather than argued.** `travel` and
       `accommodation_booking` carry **no `anon` policy at all** — four policies each, every one
       `{authenticated}`, read out of `pg_policies` on the local stack and on the deployed project,
@@ -6434,10 +6435,10 @@ visibility = tour`) rather than the room — the restricted room came back `staf
       session, and a fresh `staff` booking (Vineyard Court Inn, 3 Sep) arrived an hour later from
       production still running `main`'s prompt. It was corrected too. **Re-check at merge**; the
       sweep is not durable until this ships.
-- [ ] **M2-47** The Day Sheet's TRAVEL block ordered every named group by its earliest leg, so on
+- [x] **M2-47** The Day Sheet's TRAVEL block ordered every named group by its earliest leg, so on
       31 Aug the tour manager's 05:07 and 07:31 drew above the Act's 08:49 — the screen opening with
-      the one person it is not opened for. A group carrying the Act now goes first. Built and
-      passing locally; review and PR are what is left.
+      the one person it is not opened for. A group carrying the Act now goes first. Shipped as
+      `98c3d6e` (PR #80).
       **It is a deliberate break with M2-41's "a Day Sheet is a timeline before it is a directory".**
       Chronology still orders the legs inside a group and still orders the groups within each of the
       two bands, so the only order this changes is between an Act group and a non-Act one. **The
@@ -6446,12 +6447,13 @@ visibility = tour`) rather than the room — the restricted room came back `staf
       intended reading — everything the Act is on, first — and it is the cost of the trade rather
       than a bug in it. Both are pinned in `npm run probe:travel` rather than asserted in prose,
       which is the correction PR #77's fourth review earned.
-      **The probe case guarding the equality match was vacuous when this shipped, and PR #80's review
-      caught it.** The `artist manager` fixture put the lookalike Role on the person whose leg was
-      already first, so floating that group was a no-op and the case held under equality and under
-      containment alike — a case passing against the exact implementation it exists to rule out,
-      under a comment claiming it failed, and repeated as fact in the PR body and in this entry. The
-      manager now holds the later leg, and it is measured both ways: a `.includes("artist")` build
+      **The probe case guarding the equality match was vacuous when this was written, and PR #80's
+      review caught it.** The `artist manager` fixture put the lookalike Role on the person whose
+      leg was already first, so floating that group was a no-op and the case held under equality and
+      under containment alike — a case passing against the exact implementation it exists to rule
+      out, under a comment claiming it failed, and repeated as fact in the PR body and in this
+      entry. The manager now holds the later leg, and it is measured both ways: a
+      `.includes("artist")` build
       reports `["later","early"]` and fails; the shipped build passes. **The lesson is the cheap one
       and worth keeping: a negative case has to be shown to fail against the thing it forbids**, or
       it is decoration.
