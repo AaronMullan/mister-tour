@@ -126,6 +126,41 @@ and that did not stop the day editor nearly shipping `if (error)`, because the a
 where the mistake was being made. A check helps when it fires at the point of writing, and only
 about the thing being written.
 
+**An assertion that cannot fail is a claim wearing an assertion's clothes**, and this repo wrote two
+of them in consecutive PRs. Both were negative cases — a fixture whose whole job is to prove a guard
+is load-bearing — and in both the fixture was chosen so that the implementation the case forbids
+passed it too. M2-47's `artist manager` case put the lookalike Role on the person whose leg was
+already first, so floating that group was a no-op; M2-45's malformed-timestamp case used
+`"not-a-date"`, which sorts above every real date and so answered `false` with the regex guard and
+without it. **Neither reached `main`**: the adversarial review caught both, and a first-parent
+`git log -S` for either fixture finds nothing, so what this cost was two rounds of triage rather than
+a wrong answer on a screen. M2-47's is the sharper instance — it sat under a comment reading "This is
+the case a `.includes("artist")` fails", and that sentence was repeated as fact in the PR body and in
+its backlog entry.
+
+**So make the case fail before you believe it: mutate the implementation to the thing the case
+forbids, run the probe, watch that one case go red, revert.** Measured on `c1e6f72` by swapping the
+fixture value alone in each of today's probes. `probe:travel` with the manager holding the
+already-first leg reports 52 passed under the shipped equality match and 52 under a containment
+build; with the manager holding the later leg, 52 and 51, the single failure being that case.
+`probe:nights` with `"not-a-date"` reports 15 passed with the regex guard and 15 with
+`calendarDateOf` returning the raw slice; with `"1999"`, 15 and 14. Four green runs where two of them
+should have been red. **The shipped probe files themselves answer 13 and 50**, because both have
+grown since — so reproduce this by swapping one value in today's probe, not by checking out the old
+file and wondering why the totals disagree.
+
+**A positive case fails by itself when the code breaks; a negative one has to be aimed**, and that
+asymmetry is why this wants a procedure rather than more care: nothing about writing
+`check("an artist manager does not float", …)` tells you whether the fixture reaches the branch it
+names, and the comment above it is written in the same breath and believes itself — the born-false
+shape from the comment-bug taxonomy below, landing in a probe instead of a comment. **Two limits, and
+the second is the one that bites.** A mutation proves the case discriminates against the alternative
+you thought to write and not against the class the comment claims, so a lazy mutation buys a
+documented false reassurance. And this is a rule about probe cases: `rls.sql`'s way of asserting
+nothing is the opposite shape — a table missing from `_expected` joins to nothing and generates no
+assertion to mutate — which is the "that is a list, not a rule" hazard below, and nothing about
+mutating an implementation finds it.
+
 **The comment bug is two bugs, and only one of them has ever been addressed.** This file and the
 adversarial review have been telling this repo to re-derive its claims since M1a; M1c-08 still
 produced eight of them in one session. Restating the advice is not the fix. Separating them is:

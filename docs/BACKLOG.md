@@ -6497,6 +6497,24 @@ visibility = tour`) rather than the room — the restricted room came back `staf
       what the context says: a Source naming a hotel the party is already booked into should propose
       nothing, and today nothing measures that. `scripts/eval-cases.ts` is where it goes and
       `npm run probe:eval` costs about fifty cents a pass against a key with a $50 monthly cap.
+- [ ] **M2-50** `npm run probe:nights` runs in no gate. `.github/workflows/ci.yml` runs `probe:dates`,
+      `probe:repair`, `probe:travel` and `probe:readiness`; M2-45 added a fifth probe and did not add
+      the line. It needs no database and no network — 15 cases over a pure function — so the fix is
+      one `- run:` and nothing else.
+      **This is the third instance of the same miss, and the comment above that list already records
+      the first two**: `probe:dates` went on it because nothing ran it, and PR #78's review found
+      `probe:readiness` written and not wired up. A probe added in the same PR as the code it
+      asserts is green on the author's laptop at the moment it is written, which is precisely when
+      nobody notices that nothing else will ever run it.
+      **Raised by PR #87's review**, whose subject was the neighbouring failure — a probe case that
+      cannot fail. A case that no gate runs is the same defect one level up, and the two are worth
+      fixing in that order rather than together: #87 is docs-only on purpose.
+      **Whether the four-line list should be a loop is the open question**, not whether to add the
+      line. Every probe that needs neither database nor network could be discovered rather than
+      listed, which would end the recurrence instead of paying it down a fourth time — against which
+      `probe:grounding`, `probe:resolve`, `probe:extract`, `probe:storage` and `probe:eval` all need
+      credentials or a stack and must stay out, so the split is real and a naming convention would
+      have to carry it.
 
 ---
 
