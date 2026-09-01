@@ -76,7 +76,7 @@ function leg(over: Partial<ReadinessDay["travel"][number]> = {}): ReadinessDay["
 function booking(over: Partial<ReadinessDay["accommodation_booking"][number]> = {}) {
   return {
     /*
-     * Anchored on the Day under test and undated, which is the fixture shape M2-45's `coversNight`
+     * Anchored on the Day under test and undated, which is the shape M2-45's `coversNight`
      * falls back for — so these cases keep asserting what they always asserted. The night question
      * itself is `npm run probe:nights`; this file is about what the marks mean once it is answered.
      */
@@ -259,7 +259,7 @@ check(
 
 /**
  * **A booking anchored on ANOTHER Day still marks this one, which is the whole of M2-45.** The
- * factory above is the fixture shape — anchored here, undated, taking `coversNight`'s fallback — so
+ * factory above is the undated shape — anchored here, taking `coversNight`'s fallback — so
  * every other case in this file exercises the pre-M2-45 path and none of them would notice the
  * change. This one carries a real interval and an anchor that is not `d1`.
  *

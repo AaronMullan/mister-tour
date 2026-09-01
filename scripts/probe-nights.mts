@@ -6,13 +6,18 @@
  * inside a page.
  *
  * **Every case here is a shape that exists in one of the two databases**, not an invented one. The
- * dated stays are production's three bookings, read out of it while this was written; the undated
- * pair is `supabase/fixtures/`, where both bookings carry neither timestamp. The fixture shape is
- * the one that would have gone unnoticed — a screen drawing nothing because a column nobody fills in
- * is null.
+ * dated stays are production's three bookings, read out of it while this was written, and the
+ * Ventura booking in `supabase/fixtures/` since M2-48 gave it a spanning interval. The undated one
+ * is the Riverbend Cottage Inn beside it, and that is the shape that would have gone unnoticed — a
+ * screen drawing nothing because a column nobody fills in is null.
  */
 
-import { bookingsForNight, coversNight, type NightBooking } from "@/lib/tour/nights";
+import {
+  bookingsForNight,
+  coversNight,
+  nightsOfBooking,
+  type NightBooking,
+} from "@/lib/tour/nights";
 
 let ran = 0;
 let failed = 0;
@@ -71,7 +76,8 @@ check(
 /* The fixture shape: no dates at all ------------------------------------------------------------ */
 
 /**
- * **Both bookings in `supabase/fixtures/` carry neither timestamp**, so this is not a defensive
+ * **The Riverbend Cottage Inn booking in `supabase/fixtures/` carries neither timestamp**, so this is not
+ * a defensive
  * branch — it is the path the local stack takes on every render. It falls back to the anchor, which
  * is exactly the behaviour the app had before M2-45 and is therefore a change of nothing for a
  * booking nobody has dated.
@@ -206,6 +212,67 @@ check(
   "an uncovered night returns an empty list",
   bookingsForNight(tour, day("d5", "2026-09-05")),
   [],
+);
+
+/* The other direction, which the grounding context asks (M2-48) ---------------------------------
+ *
+ * `nightsOfBooking` is `bookingsForNight` with the arguments swapped, so these cases are about the
+ * two answers a caller cannot get from the other function: how MANY nights a stay covers, and the
+ * empty set.
+ *
+ * **Mutation-tested both ways, because one mutation does not red all four.** Anchor-only —
+ * `days.filter((day) => day.id === booking.day_id)`, which is exactly the pre-M2-48 behaviour —
+ * takes the suite 19 to 17, reddening the spanning case and the outside-the-Tour case. `return
+ * days` takes it 19 to 15 and reds all four. So the two anchor cases discriminate against the
+ * over-broad implementation and not against the under-broad one, which is worth knowing rather
+ * than covering with the word 'each' — a review had to invent the second mutation to find it.
+ */
+
+const tourNights = [
+  ["d31", "2026-08-31"],
+  ["d1", "2026-09-01"],
+  ["d2", "2026-09-02"],
+  ["d3", "2026-09-03"],
+].map(([id, date]) => day(id!, date!));
+
+/**
+ * The fixture's Ventura stay: anchored on the travel-in Day, covering that night and the show
+ * night after it. This is the shape that had no instance in this repo's fixtures until M2-48 put one in
+ * `supabase/fixtures/day-sheet.sql` — which is why the grounding gap went unseen.
+ */
+check(
+  "a spanning stay covers its anchor AND the night after",
+  nightsOfBooking(booking("d31", "2026-08-31T15:00:00", "2026-09-02T11:00:00"), tourNights).map(
+    (night) => night.id,
+  ),
+  ["d31", "d1"],
+);
+
+check(
+  "a one-night stay covers exactly its anchor",
+  nightsOfBooking(booking("d3", "2026-09-03T15:00:00", "2026-09-04T11:00:00"), tourNights).map(
+    (night) => night.id,
+  ),
+  ["d3"],
+);
+
+/**
+ * **A booking whose dates fall outside the Tour covers nothing — including its own anchor** — and
+ * the grounding context prints `covers=none` for it rather than falling silent. Silence is the
+ * exact reading M2-48 exists to remove, so an empty answer here has to be distinguishable from a
+ * stay that simply did not span.
+ */
+check(
+  "dates outside the Tour cover no night at all, not even the anchor",
+  nightsOfBooking(booking("d31", "2026-07-01T15:00:00", "2026-07-03T11:00:00"), tourNights),
+  [],
+);
+
+/** An undated booking falls back to its anchor, which is the shape the Riverbend Cottage Inn booking still has. */
+check(
+  "an undated booking covers its anchor and nothing else",
+  nightsOfBooking(booking("d1", null, null), tourNights).map((night) => night.id),
+  ["d1"],
 );
 
 console.log(`\n${ran - failed} passed, ${failed} failed`);

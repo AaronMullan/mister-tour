@@ -6309,8 +6309,10 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       Sacramento, genuinely unbooked — was covered.
       **A booking with no dates falls back to its anchor, and that is the common shape rather than a
       defensive branch.** Measured on both databases while this was built: all three bookings on
-      production carry both timestamps and both bookings in `supabase/fixtures/` carry neither.
-      Without the fallback the fixtures would draw no accommodation at all — a screen going blank
+      production carry both timestamps and both bookings in `supabase/fixtures/` carried neither —
+      true when this was written; M2-48 later gave the Ventura one a spanning interval, leaving the
+      Riverbend Cottage Inn as the only undated stay.
+      Without the fallback that booking would draw nothing at all — a screen going blank
       because a column nobody fills in is null, which is the worse of the two failures and the one
       nothing would have reported. One end alone is not half an interval and falls back too: reading
       a check-in with no check-out as "one night" is a guess about where a party sleeps, which is
@@ -6511,29 +6513,105 @@ visibility = tour`) rather than the room — the restricted room came back `staf
       one.
       **`probe:travel` goes 45 to 52.** Seven checks, not the four an earlier draft of this entry and
       the PR body both claimed.
-- [ ] **M2-48** The grounding context still asks "is a booking filed on this Day", so the extraction
-      is told a Day has no accommodation while the party is asleep in a booked room. M2-45 changed
-      the Day Sheet and the readiness column to ask which bookings COVER a night and deliberately
-      left `src/lib/tour/grounding.ts` on `day_id`; that was honest at the time and is a gap rather
-      than a decision, and PR #81's review was right that a gap admitted inside a ticked entry is
-      owned by nobody. This is the entry that owns it.
-      **The harm is a duplicate booking, which is the failure this whole milestone is built against.**
-      A model handed a context saying 4 Sep has nowhere to sleep, and a Source mentioning the hotel
-      the party is already in, has every reason to propose a second `accommodation_booking` — a
-      plausible-looking record that reads as sourced, which is ADR 0003's named failure and is
-      exactly what the invented Saltgrass dates did to this tour in the first place.
-      **The fix is the one already written**: `bookingsForNight` in `src/lib/tour/nights.ts` is a pure
-      function over the three columns, and `grounding.ts` needs the same tour-wide select the two read
-      surfaces now make. The interval, the anchor fallback for an undated booking and the degenerate
-      case are all settled there and asserted by `npm run probe:nights`, so this is wiring rather than
-      design.
-      **It wants an eval case**, because the point is what the model does with the context and not
-      what the context says: a Source naming a hotel the party is already booked into should propose
-      nothing, and today nothing measures that. `scripts/eval-cases.ts` is where it goes and
-      `npm run probe:eval` costs about fifty cents a pass against a key with a $50 monthly cap.
+- [x] **M2-48** The grounding context asked "is a booking filed on this Day" and called it "which
+      nights the party sleeps where". Those are the same question only for a one-night stay, so the
+      section blurb was false of every night after the first of a spanning stay. The booking row now
+      carries `covers`, emitted only where it differs from `day_id` — the way `day_offset` and
+      `zoneUnless` already are — so one-night stays stay quiet and a spanning one is visible.
+      **The premise this task opened with is wrong, and that is the result rather than a footnote.**
+      It was written against a duplicate booking: a model told a Day has nowhere to sleep, handed a
+      Source naming the hotel the party is already in, proposing a second room. **That does not
+      reproduce over 18 runs on `opus-4.8`.** `check_in_local` and `check_out_local` were always in
+      the context and the model reads them. A two-by-two of 12 — a leading Source saying "nothing to
+      do" and a neutral one reading as an instruction, each against a build carrying `covers` and a
+      build with it stripped — declined the duplicate in all four cells, 3 of 3 each.
+      **PR #91's review found the confound, and removing it did not change the answer.** The Source
+      quoted `8830-VB`, which is the existing booking's own confirmation code and is printed in the
+      context, so an exact string match explained all twelve runs without any date reasoning.
+      Dropping the code: 3 of 3, field stripped. Then the discriminating arm the confound suggested
+      — asking for the SAME hotel on a night the stay does NOT cover — **produced the booking**, 3
+      of 3, field stripped. So the model is reading the interval per night rather than matching a
+      hotel by name, and the claim survives an experiment that could have killed it.
+      **Both arms are written down rather than only described**, because they are the half that
+      rules out string-matching and nothing checked in would let a later session re-run them. Strip
+      the field by returning null at the top of `nightsCovered`. Arm one is the shipped Source with
+      `six rooms, 8830-VB` deleted from the Ventura line. Arm two replaces that line with `The off
+night, the 3rd: Seaward Beach Hotel.` and swaps the Ventura `createsNoneSaying` for a
+      `creates` on `FIXTURE.offDay`. **The shipped Source is arm one**: a second review pointed out
+      that measuring a confound away argues for removing it rather than keeping it, so `8830-VB` —
+      the existing booking's own confirmation code, printed in the context — is gone, and the case
+      answered 2 of 2 after the cut.
+      **What shipped is therefore the implicit made explicit and a false blurb made true, not a bug
+      fix**, and the comments in `grounding.ts` and `nights.ts` say so rather than repeating the
+      opening claim. The legend gained a paragraph for `covers` in the same review round: without it
+      a one-night stay emits no `covers` at all, and `HOW_TO_READ`'s own "a field that is missing has
+      no value on that record" made that read as covering nothing — the same meaning as the explicit
+      `covers=none`, rendered identically. `covers` also joined the legend's list of derived fields,
+      which had been a closed list of two.
+      **`already-booked-that-night` is therefore a behavioural guard and not evidence for the
+      field**, and its `about` says that in as many words. It guards the regression — a model that
+      starts duplicating a covered night — and it passes identically with the field stripped, so
+      anybody citing it as proof that `covers` works is citing a case that never discriminated. The
+      Source kept is the neutral one; the first draft said "nothing to do", which is answerable from
+      the prose without reading the context at all.
+      **Two hotels in one email is what stops the negative half passing vacuously.** Ventura on the
+      1st is already covered and must not be re-booked; Sacramento on the 5th is genuinely unbooked
+      in the seed and on the real routing, and must be. A model that books everything fails the
+      first, a model that has learnt to propose nothing fails the second.
+      **The fixture had no spanning stay anywhere, which is why this sat unseen.** Both bookings in
+      `supabase/fixtures/day-sheet.sql` carried null timestamps and fell back to their anchors, so
+      nothing in the repo exercised the covering read M2-45 shipped. The Ventura stay now runs
+      31 Aug to 2 Sep, mirroring the real tour's Saltgrass booking that M2-45 was raised from, and
+      covers the travel-in Day and the Ventura show Day. **Deliberately not the 3rd**: two eval cases
+      book Redwood Hollow that night and a covered 3rd would move the ground under both.
+      **The harness asserts the stay still spans before it spends anything, and asserts it as
+      coverage rather than as two timestamps** — a `check_out` moved back a day leaves both columns
+      populated and would make the case silently vacuous. Verified by shrinking it in the database:
+      the harness refuses and names it.
+      **`nightsOfBooking` is the inverse of `bookingsForNight` over the same predicate**, in
+      `nights.ts` rather than in the render, so the substantive half — which nights — can be
+      asserted without a database. `probe:nights` goes 15 to 19, and the spanning case was
+      mutation-tested against the implementation it forbids: anchor-only, which is exactly the
+      pre-M2-48 behaviour,
+      fails 2 of the 4 new cases. `coversNight` is untouched.
+      **The full eval set ran clean once the gateway account was topped up: 12 cases, 2 of 2 each.**
+      An earlier attempt died part way through — the account balance went negative mid-run
+      (`/v1/credits` read `-0.0249704` against `total_used: 25`), which is account-level rather than
+      the key cap and so was refusing production extraction by the same token. On that run ten cases
+      answered 2 of 2, `hotel-word-leak` came in 1 of 2 inside the unstable band its own entry
+      records, one case got no answer and the new case lost a run. After the top-up every case
+      including `hotel-word-leak` answered 2 of 2.
+      **Four fixture values are asserted as COVERAGE before a penny is spent, where the first draft
+      asserted one and asked it the wrong way.** The case leans on the Ventura stay spanning, the 5
+      Sep Day being unbooked and the Capitol Row Hotel being absent — and the positive half requires the
+      model to CREATE the last two, so a tour where somebody has booked the 5th fails the case for a
+      model behaving correctly. Raised by PR #91's first review; a second review then demonstrated
+      that two of the three were fail-open, and that is the more interesting half. They asked
+      `day.accommodation_booking`, which is the embed and answers which bookings are FILED on a Day
+      — the exact question M2-48 exists to stop asking, made in the guard for M2-48's own case.
+      Proved rather than argued: a stay anchored on the Sonoma Day running 4 to 6 Sep genuinely
+      covers the 5th, and the check still reported it unbooked, so the case would have failed a
+      model that correctly declined to book it twice with the harness green. Both now go through
+      `bookingsForNight`. **A fourth check was added for the 3rd, because this entry stated that
+      hazard and asserted nothing.** "Deliberately not the 3rd" was true and unenforced: moving the
+      Ventura `check_out` to 4 Sep covers the off Day and every precondition still held, so
+      `where-the-party-sleeps` and `a-room-held-back` would both have run against an already-booked
+      night. The hazard is new — before M2-48 no fixture booking carried dates, so nothing could
+      span. All four were verified to fire by making each false in the database. **The legend needed
+      a second correction too.** The paragraph added for `covers` said it appears only where a
+      booking covers MORE than one Day; `nightsCovered` writes it wherever the covered set DIFFERS
+      from the anchor, so a stay filed on the wrong Day renders `covers=day/2` — one Day — and the
+      empty case renders `covers=none`, both of which that sentence said could not happen. A legend
+      written to stop the model misreading the format was itself wrong about the format.
+      **Left for later.** The Ventura assertions are all `create`-shaped, so a model proposing an
+      UPDATE to the existing booking — the plausible non-ideal answer to a Source restating that
+      booking's own details — passes every one of them. `leavesAlone` is the file's own helper for
+      that, used twice already; using it here wants the booking id in `FIXTURE`. Recorded rather
+      than changed, because it alters what the case asserts rather than correcting it.
 - [ ] **M2-50** `npm run probe:nights` runs in no gate. `.github/workflows/ci.yml` runs `probe:dates`,
       `probe:repair`, `probe:travel` and `probe:readiness`; M2-45 added a fifth probe and did not add
-      the line. It needs no database and no network — 15 cases over a pure function — so the fix is
+      the line. It needs no database and no network — 19 cases over a pure function, 15 until M2-48
+      added four — so the fix is
       one `- run:` and nothing else.
       **This is the third instance of the same miss, and the comment above that list already records
       the first two**: `probe:dates` went on it because nothing ran it, and PR #78's review found

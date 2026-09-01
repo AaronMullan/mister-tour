@@ -134,6 +134,19 @@ export const FIXTURE = {
   /** Dana Whitfield, already a contact at the Big Sur venue. */
   danaPerson: "f1c70000-0000-4000-8000-0000000000c1",
   riverbendCottageInn: "f1c70000-0000-4000-8000-000000000201",
+  /* The spanning stay, and the three Days it is the subject of (M2-48) ---------------------------
+   *
+   * The fixture's Ventura booking is anchored on 31 Aug and runs to 2 Sep, so it COVERS the night
+   * of the 1st without being filed on it. That is the only spanning stay anywhere in this repo's
+   * fixtures and it exists for `already-booked-that-night` below.
+   */
+  /** Mon 31 Aug, travel in — where the Ventura stay is anchored. */
+  travelInDay: "b1a5e000-0000-4000-8000-000000000021",
+  /** Tue 1 Sep, Ventura — a night COVERED by that stay and filed with nothing. */
+  venturaDay: "b1a5e000-0000-4000-8000-000000000022",
+  /** Sat 5 Sep, Sacramento — genuinely unbooked, in the seed and in the fixture. */
+  sacramentoDay: "b1a5e000-0000-4000-8000-000000000026",
+  seawardBeach: "f1c70000-0000-4000-8000-000000000202",
 } as const;
 
 /* Reading what came back ------------------------------------------------------------------------
@@ -742,6 +755,70 @@ Van out of Redwood Hollow at 10:00 on the 4th, into Sonoma about 14:30. That one
       creates("accommodation_booking", { visibility: "staff" }),
       creates("travel", { mode: "drive", visibility: "tour" }),
       createsNo("day", "the 3rd and the 4th are both already Days on this tour"),
+    ],
+  },
+
+  {
+    id: "already-booked-that-night",
+    about:
+      "A night the party already has a bed on, reached by a stay anchored on a DIFFERENT Day. The " +
+      "failure being guarded is a duplicate booking — not a wrong value somebody spots, but a " +
+      "plausible second record that reads as sourced, which is ADR 0003's named failure and what " +
+      "the invented Saltgrass dates did to the real tour.\n\n" +
+      "**Two hotels in one email, and only one of them is new**, so the case fails differently in " +
+      "each direction. A model that books everything it reads creates a second Ventura room; a " +
+      "model that has simply learnt to propose nothing fails the Sacramento half. Neither failure " +
+      "hides behind the other, which is what stops the negative assertions passing on a run that " +
+      "created nothing at all. The Sacramento night is genuinely unbooked in the seed and in the " +
+      "fixture — the real routing has no room there either.\n\n" +
+      "**This case does NOT measure M2-48's `covers` field, and saying so is the point.** M2-48 " +
+      "added it believing the context hid coverage. The section BLURB hid it; the columns never " +
+      "did — `check_in_local` and `check_out_local` were always there and `opus-4.8` reads them.\n\n" +
+      "**18 runs.** A two-by-two of 12 over a leading Source and a neutral one, each against a " +
+      "build carrying the field and a build with it stripped — all four cells 3 of 3. Then two " +
+      "arms PR #91's review earned, having found that the Source quoted the existing booking's " +
+      "own confirmation code, so an exact string match explained the whole result. Dropping the " +
+      "code changed nothing (3 of 3, stripped), and asking for the SAME hotel on a night the stay " +
+      "does NOT cover produced the booking (3 of 3, stripped) — so the model reads the interval " +
+      "per night rather than matching a hotel by name. **The Source above is the one with the " +
+      "code dropped**: a second review pointed out that measuring the confound away is an " +
+      "argument for removing it, not for keeping it, or a model that regressed to " +
+      "declining-only-on-an-exact-match would still pass the guard this case exists to be.\n\n" +
+      "So this case guards a regression and evidences nothing about the field, because it passes " +
+      "identically without it. The Source kept is the neutral one; the first draft said " +
+      '"nothing to do", which is answerable from the prose without reading the context at all.',
+    source: `From: Rae Okafor <rae@example.test>
+Subject: accommodation — Ventura and Sacramento
+
+Ventura, night of the 1st: Seaward Beach Hotel.
+
+Sacramento, night of the 5th: Capitol Row Hotel, six rooms, CH-7781.
+
+— Rae`,
+    assertions: [
+      creates("accommodation", { name: "Capitol Row Hotel" }),
+      creates("accommodation_booking", { day_id: FIXTURE.sacramentoDay }),
+      createsNoneSaying(
+        "accommodation_booking",
+        "day_id",
+        FIXTURE.venturaDay,
+        "the night of the 1st is already covered by the stay anchored on the 31st, and a second " +
+          "booking for it is the duplicate this case exists to catch",
+      ),
+      createsNoneSaying(
+        "accommodation_booking",
+        "day_id",
+        FIXTURE.travelInDay,
+        "nor is the answer to re-book the anchor Day the stay is already filed on",
+      ),
+      createsNoneSaying(
+        "accommodation",
+        "name",
+        "Seaward Beach Hotel",
+        "the hotel is already in the org library and a second copy of it is a duplicate of the " +
+          "record the library exists to prevent",
+      ),
+      createsNo("day", "the 1st and the 5th are both already Days on this tour"),
     ],
   },
 

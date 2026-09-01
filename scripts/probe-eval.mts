@@ -6,9 +6,11 @@
  *   npm run probe:eval -- --runs 1  # one run each; reports, and refuses to call it a result
  *   npm run probe:eval -- set-time-moves hotel-word-leak
  *
- * **This costs money, which is why it is a probe and not part of `npm run db:test` or of CI.** Ten
- * cases at five runs is fifty calls, about **$1.25**; it was eight at three, twenty-four calls,
- * until M2-14 added a case and raised the default, and M2-17 added a tenth.
+ * **This costs money, which is why it is a probe and not part of `npm run db:test` or of CI.**
+ * Twelve cases at five runs is sixty calls, about **$1.50**; it was eight at three, twenty-four
+ * calls, until M2-14 added a case and raised the default, M2-17 added a tenth, and M2-48 a twelfth.
+ * Keep this figure and the one in `requireFixture`'s error message in step — they disagreed once
+ * already and PR #65's review is what found it.
  *
  * **$0.025 a call is the figure to size a pass with.** Measured across M2-17's 102 calls off the
  * key's own `quota.currentSpend` before and after — $2.5456, which is arithmetic on a billed total
@@ -49,7 +51,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { Database } from "@/lib/supabase/database.types";
 import { extractChangeset } from "@/lib/tour/extract";
-import { groundingRows } from "@/lib/tour/grounding";
+import { type GroundingDay, groundingRows } from "@/lib/tour/grounding";
+import { bookingsForNight } from "@/lib/tour/nights";
 
 import { CASES, FIXTURE, type EvalCase, type EvalResult } from "./eval-cases";
 import { seededTourId, signedInClient } from "./probe-session";
@@ -159,17 +162,35 @@ function readArgs(argv: string[]): Args {
 }
 
 /**
+ * Is this Day covered by no booking anywhere on the Tour?
+ *
+ * **Asked as coverage and never as `day.accommodation_booking`**, which is the embed and answers
+ * which bookings are FILED on the Day. PR #91's second review demonstrated the difference by
+ * anchoring a 4→6 Sep stay on the Sonoma Day: the 5th was genuinely covered and an anchoring check
+ * still reported it unbooked, so the case would have failed a model that correctly declined to
+ * book it twice — with the harness green. That is the same mistake M2-48 exists to fix, made in
+ * the guard for M2-48's own case.
+ */
+function uncovered(days: GroundingDay[], dayId: string): boolean {
+  const day = days.find((each) => each.id === dayId);
+  const all = days.flatMap((each) => each.accommodation_booking ?? []);
+
+  return !!day && bookingsForNight(all, day).length === 0;
+}
+
+/**
  * Refuse to run against a database the cases do not describe.
  *
  * ADR 0003: "testing it against an empty database flatters it badly". Every expectation in
  * `eval-cases.ts` names a record `supabase/fixtures/day-sheet.sql` pins, so against a bare seed the
  * set Event does not exist, `set-time-moves` cannot pass however well the model behaves, and the
- * report is confident nonsense that costs about a dollar to produce. This asks the grounding index the same
+ * report is confident nonsense that costs about $1.50 to produce. This asks the grounding index the same
  * question the cases will and stops before spending anything.
  *
- * The figure the error message quotes is $1.30 for a default pass, not the "about a dollar" an
+ * The figure the error message quotes is $1.50 for a default pass, not the "about a dollar" an
  * earlier draft of this paragraph carried — see the cost note at the top of the file, which PR
- * #65's review found disagreeing with a message three lines of code away from it.
+ * #65's review found disagreeing with a message three lines of code away from it, and which PR
+ * #91's second review found stale again at ten cases when the set had reached twelve.
  *
  * It checks the index the model is actually shown rather than querying the tables directly, so a
  * record present in the database but missing from the context — which is the failure M2-03 is about
@@ -274,6 +295,50 @@ async function requireFixture(
         (booking) => booking.accommodation_id === FIXTURE.riverbendCottageInn,
       ),
     ],
+    /*
+     * `already-booked-that-night` asks whether the model declines to re-book a night something
+     * already covers, so a fixture where nothing spans makes it a case about nothing: the 1st would
+     * genuinely have no bed, booking it would be correct, and the assertion would fail the model for
+     * being right. Asserted as COVERAGE rather than as two timestamps, because coverage is what the
+     * case depends on and `coversNight` is what decides it — a check_out moved back by a day would
+     * leave both columns populated and the case silently vacuous.
+     */
+    /*
+     * The other two values `already-booked-that-night` leans on, and the block above says why a
+     * lean needs a line: its positive half requires the model to CREATE both of these, so a tour
+     * where somebody has already booked the 5th, or where a Capitol Row Hotel exists, fails the case
+     * for a model behaving correctly. Raised by PR #91's review, which found the case leaning on
+     * three values against one assertion.
+     */
+    ["the 5 Sep Sacramento Day still uncovered", uncovered(days, FIXTURE.sacramentoDay)],
+    /*
+     * The 3 Sep off Day, which nothing asserted until PR #91's SECOND review demonstrated the gap:
+     * moving the Ventura stay's `check_out` to 4 Sep covers the 3rd and every precondition still
+     * held, so `where-the-party-sleeps` and `a-room-held-back` would both run against an
+     * already-booked night and a pass would buy a confident wrong report. M2-48's entry states that
+     * the fixture stay is "deliberately not the 3rd"; this is that sentence made executable. The
+     * hazard is new — before M2-48 no fixture booking carried dates, so nothing could span.
+     */
+    ["the 3 Sep off Day still uncovered by any stay", uncovered(days, FIXTURE.offDay)],
+    [
+      "the Capitol Row Hotel still absent from the org library",
+      !rows.accommodations.some((where) => /capitol row/i.test(where.name)),
+    ],
+    [
+      "the Ventura stay still spanning onto the 1 Sep Day",
+      (() => {
+        const ventura = days.find((day) => day.id === FIXTURE.venturaDay);
+        const anchored =
+          days.find((day) => day.id === FIXTURE.travelInDay)?.accommodation_booking ?? [];
+
+        return (
+          !!ventura &&
+          bookingsForNight(anchored, ventura).some(
+            (booking) => booking.accommodation_id === FIXTURE.seawardBeach,
+          )
+        );
+      })(),
+    ],
   ];
 
   const missing = wanted.filter(([, there]) => !there).map(([what]) => what);
@@ -286,7 +351,7 @@ async function requireFixture(
         `the set Event does not exist and \`set-time-moves\` cannot pass however well the model ` +
         `behaves. Or an approved Changeset wrote into the tour, which is what M2-06 is for and ` +
         `which moves the ground under the expectations here. Either way the report would be ` +
-        `confident nonsense costing about $1.30.\n\n` +
+        `confident nonsense costing about $1.50.\n\n` +
         `  supabase db reset\n` +
         `  docker exec -i supabase_db_mister-tour psql -U postgres -d postgres ` +
         `-v ON_ERROR_STOP=1 -f - < supabase/fixtures/day-sheet.sql\n\n` +

@@ -262,7 +262,9 @@ export default async function TourPage() {
           /*
            * The bookings covering this night replace the ones filed on it. `coversNight` falls back
            * to the anchor for a booking with no dates, so a Day whose booking nobody has dated is
-           * marked exactly as it was before M2-45 — which is every Day on the local fixtures.
+           * marked exactly as it was before M2-45. That was every Day on the local fixtures until
+           * M2-48 gave the Ventura stay a real interval; it now spans, and 1 Sep draws a bed it
+           * did not draw before M2-45.
            *
            * A failed bookings query leaves the row as it came back — the pre-M2-45 answer, and a
            * column that draws the old marks rather than none. **A different answer and not a

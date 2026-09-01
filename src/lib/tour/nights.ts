@@ -21,10 +21,11 @@
  *
  * **A booking with no dates falls back to its anchor Day, and that is the common shape rather than
  * an edge case.** Measured on both databases while this was written: all three bookings on
- * production carry both timestamps, and both bookings in `supabase/fixtures/` carry neither. Without
- * the fallback the fixtures would draw no accommodation at all — a screen going blank because a
- * column nobody filled in is null, which is the worse failure of the two and the one nothing would
- * have reported.
+ * production carry both timestamps, and so does the Ventura booking in `supabase/fixtures/` since
+ * M2-48 gave it a spanning interval. The Riverbend Cottage Inn booking beside it carries neither, and
+ * without the fallback that one would draw nothing at all — a screen going blank because a column
+ * nobody filled in is null, which is the worse failure of the two and the one nothing would have
+ * reported.
  */
 
 /** The columns the night question needs, and nothing else — a booking's own shape is its caller's. */
@@ -101,4 +102,20 @@ export function coversNight(booking: NightBooking, day: NightDay): boolean {
  */
 export function bookingsForNight<T extends NightBooking>(bookings: T[], day: NightDay): T[] {
   return bookings.filter((booking) => coversNight(booking, day));
+}
+
+/**
+ * The other direction: which of these Days one booking covers, in the order they were given.
+ *
+ * The inverse of `bookingsForNight` over the same predicate, and it exists because the grounding
+ * context asks the question that way round (M2-48) — a booking row has to say which nights it
+ * covers, where a Day Sheet asks which bookings cover its night.
+ *
+ * **Empty is a real answer and not a failure**: a booking whose interval falls outside the Tour
+ * covers none of its Days, including its own anchor. That is a data error rather than a shape the
+ * app produces, and a caller that renders nothing for it leaves the reader to guess which — so the
+ * grounding context prints `covers=none` rather than falling silent.
+ */
+export function nightsOfBooking<D extends NightDay>(booking: NightBooking, days: D[]): D[] {
+  return days.filter((day) => coversNight(booking, day));
 }

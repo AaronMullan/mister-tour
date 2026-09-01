@@ -162,10 +162,10 @@ on conflict (id) do update
       sort_order = excluded.sort_order, kind = excluded.kind;
 
 -- Where the party sleeps, and who may know -----------------------------------------------------
--- Two bookings on two Days with two visibilities, which is the only way to look at the thing this
--- fixture exists for. Signed in as an admin both Days show a hotel; signed in as Casey the 2nd
--- does not, and there is no gap where it was — a hidden record is absent, not redacted
--- (docs/adr/0002).
+-- Two bookings with two visibilities, which is the only way to look at the thing this fixture
+-- exists for. Signed in as an admin, THREE Days show a hotel from two rows: the Ventura stay
+-- spans and so draws on the 31st and the 1st (M2-48). Signed in as Casey the 2nd does not, and
+-- there is no gap where it was — a hidden record is absent, not redacted (docs/adr/0002).
 
 insert into public.accommodation (id, organization_id, name, address, city, country, timezone) values
   ('f1c70000-0000-4000-8000-000000000201', :org, 'Riverbend Cottage Inn',
@@ -175,17 +175,27 @@ insert into public.accommodation (id, organization_id, name, address, city, coun
 on conflict (id) do update
   set name = excluded.name, address = excluded.address, city = excluded.city;
 
+-- The Ventura stay SPANS two nights, and that is the point of it (M2-48). It is anchored on the
+-- travel-in Day and covers the Ventura show Day as well, so this fixture exercises the covering
+-- read that M2-45 shipped and M2-48 wired into the grounding context. Until this carried dates,
+-- both fixture bookings fell back to their anchor and nothing here exercised a spanning stay at
+-- all -- which is what let the grounding gap sit unnoticed. The shape mirrors the real tour's
+-- Saltgrass booking, 31 Aug to 2 Sep across Ventura, which is the instance M2-45 was raised from.
 insert into public.accommodation_booking
-  (id, organization_id, day_id, accommodation_id, confirmation_code, room_count, notes, visibility)
+  (id, organization_id, day_id, accommodation_id, confirmation_code, room_count, notes, visibility,
+   check_in_local, check_out_local)
 values
   ('f1c70000-0000-4000-8000-000000000211', :org, :day_show,
-   'f1c70000-0000-4000-8000-000000000201', '5512-KR', 6, 'Late arrival flagged', 'staff'),
+   'f1c70000-0000-4000-8000-000000000201', '5512-KR', 6, 'Late arrival flagged', 'staff',
+   null, null),
   ('f1c70000-0000-4000-8000-000000000212', :org, :day_in,
-   'f1c70000-0000-4000-8000-000000000202', '8830-VB', 6, null, 'tour')
+   'f1c70000-0000-4000-8000-000000000202', '8830-VB', 6, null, 'tour',
+   timestamp '2026-08-31 15:00', timestamp '2026-09-02 11:00')
 on conflict (id) do update
   set accommodation_id = excluded.accommodation_id,
       confirmation_code = excluded.confirmation_code, room_count = excluded.room_count,
-      notes = excluded.notes, visibility = excluded.visibility;
+      notes = excluded.notes, visibility = excluded.visibility,
+      check_in_local = excluded.check_in_local, check_out_local = excluded.check_out_local;
 
 -- Travel ----------------------------------------------------------------------------------------
 -- No artboard draws a Travel record, so these are here to exercise the section rather than to

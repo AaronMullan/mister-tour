@@ -17,6 +17,7 @@ import {
 } from "@/lib/tour/dates";
 import { todayDayId } from "@/lib/tour/day-list";
 import { inScheduleOrder } from "@/lib/tour/day-sheet";
+import { nightsOfBooking } from "@/lib/tour/nights";
 
 /**
  * The Tour, written out for the extraction prompt (M2-03, docs/adr/0003).
@@ -120,8 +121,8 @@ export const GROUNDING_TOUR_COLUMNS = `
       travel(id, mode, carrier, reference, origin, destination, depart_at_local, depart_timezone,
              arrive_at_local, arrive_day_offset, arrive_timezone, notes, visibility,
              travel_person(id, seat, notes, person(id, full_name))),
-      accommodation_booking(id, accommodation_id, confirmation_code, room_count, check_in_local,
-                            check_out_local, notes, visibility,
+      accommodation_booking(id, day_id, accommodation_id, confirmation_code, room_count,
+                            check_in_local, check_out_local, notes, visibility,
                             accommodation_booking_person(id, room, notes, person(id, full_name))))
 `;
 
@@ -183,6 +184,12 @@ export type GroundingTravel = {
 
 export type GroundingBooking = {
   id: string;
+  /*
+   * The ANCHOR Day, which is not the same question as which nights the stay covers — see
+   * `nightsCovered` below. Selected rather than taken from the embed's nesting so this type is a
+   * faithful record and `coversNight` can be handed one without fabricating a field.
+   */
+  day_id: string;
   accommodation_id: string;
   confirmation_code: string | null;
   room_count: number | null;
@@ -541,7 +548,9 @@ const SECTIONS: Record<ChangesetTarget, Section> = {
 
   accommodation_booking: {
     blurb:
-      "Which nights the party sleeps where. The booking is the sensitive record, not the hotel.",
+      "Which nights the party sleeps where. The booking is the sensitive record, not the hotel. " +
+      "A stay across several nights is ONE record, anchored on `day_id` and covering every night " +
+      "in `covers` — so a night listed there is already booked and needs no second booking.",
     empty: "No nights are booked on this Tour.",
     rows: ({ tour }) =>
       daysInOrder(tour).flatMap((day) =>
@@ -550,6 +559,7 @@ const SECTIONS: Record<ChangesetTarget, Section> = {
           line: (handles) => [
             field(handles.accommodation_booking.get(booking.id), [
               ["day_id", ref(handles.day, day.id)],
+              ["covers", nightsCovered(booking, tour, handles)],
               ["accommodation_id", ref(handles.accommodation, booking.accommodation_id)],
               ["check_in_local", localDateTime(booking.check_in_local)],
               ["check_out_local", localDateTime(booking.check_out_local)],
@@ -778,10 +788,12 @@ export function groundingContext(rows: GroundingRows, now: Date): GroundingConte
  * first version wrote `type`, `tz`, `time`, `conf`, `rooms`, `ref`, `from`/`to` and `name` — none
  * of which is a column, on a record whose `changeset_item.proposed` is "column values for
  * `target`" (M2-01). A model reuses the vocabulary it was shown, so shortening the names here was
- * quietly asking M2-04 to translate twelve of them back. The two exceptions are named in the text
- * rather than left to be noticed: `weekday` is derived from `date`, and `role_on_tour` is a
- * `tour_person` column deliberately given a name that is not one, because who is on a Tour is not
- * proposable at all.
+ * quietly asking M2-04 to translate twelve of them back. The three exceptions are named in the text
+ * rather than left to be noticed: `weekday` is derived from `date`, `covers` is derived from the
+ * two check timestamps (M2-48), and `role_on_tour` is a `tour_person` column deliberately given a
+ * name that is not one, because who is on a Tour is not proposable at all. **A derived field that
+ * is not named here is one the model may reuse as a column**, which is what this paragraph exists
+ * to prevent — `covers` was added without this line and a review caught it before it shipped.
  *
  * Everything it explains is a shape this file actually emits, so it stays true by being about the
  * format rather than about the domain — what a Day *is* belongs in M2-04's instructions beside
@@ -797,9 +809,15 @@ const HOW_TO_READ = [
   "never write a handle for a record you are proposing to create.",
   "",
   "Fields are `name=value`, separated by two spaces, and every field name is the column name on",
-  "that record — except `weekday` and `role_on_tour`, which are derived and are not columns. A",
-  "field that is missing from a line has no value on that record. A line beginning `note:` is free",
-  "text a human typed about the record above it.",
+  "that record — except `weekday`, `covers` and `role_on_tour`, which are derived and are not",
+  "columns. A field that is missing from a line has no value on that record. A line beginning",
+  "`note:` is free text a human typed about the record above it.",
+  "",
+  "`covers` is the one field whose absence is not emptiness. It is a space-separated list of the",
+  "Day handles a booking covers, and it is written only where those are not exactly the one Day in",
+  "`day_id` — so a booking with no `covers` field covers its `day_id` and nothing else, and one",
+  "that names a single other Day covers that Day instead. `covers=none` covers no Day on this",
+  "Tour at all.",
   "",
   "A field whose value is `unreadable` names a record that exists and did not come back. Do not",
   "propose anything about it.",
@@ -981,6 +999,49 @@ function assignmentLine(
     ]),
     ...note(assignment.notes),
   ];
+}
+
+/**
+ * The nights this booking covers, as Day handles — and null where that is just the anchor.
+ *
+ * **The context answered "which bookings are FILED on this Day" and called it "which nights the
+ * party sleeps where" (M2-48).** Those are the same question only for a one-night stay: a booking
+ * spanning several nights is one row anchored on one `day_id`, so the section's own blurb was false
+ * of every night after the first. This makes it true.
+ *
+ * **It does NOT fix a measured failure, and M2-48 opened claiming it would.** The task was written
+ * against a duplicate booking — the model told a Day has nowhere to sleep, proposing a second room
+ * for a night already covered — and that did not reproduce over 18 runs on `opus-4.8`. A two-by-two
+ * of 12, a leading Source and a neutral one against a build carrying this field and a build with it
+ * stripped, declined the duplicate in all four cells. PR #91's review then found the confound: the
+ * Source quoted the existing booking's own confirmation code, so a string match explained the
+ * result. Removing it changed nothing (3 of 3, field stripped), and asking for the SAME hotel on a
+ * night the stay does NOT cover produced the booking (3 of 3, field stripped) — so the model is
+ * reading the interval per night rather than matching a hotel, using columns that were always here.
+ * So this is the implicit made explicit and the blurb made honest, not a bug fix, and
+ * `already-booked-that-night` in `scripts/eval-cases.ts` guards the behaviour rather than
+ * evidencing this field.
+ *
+ * **Emitted only where it differs from `day_id`**, the way `day_offset` and `zoneUnless` are, so
+ * the one-night stays that are most of any tour stay quiet and a spanning one is visible as such.
+ * A booking covering nothing says so rather than falling silent: dates that land outside the Tour
+ * are a data error, and silence is the very reading this function exists to remove.
+ *
+ * `coversNight` is M2-45's, asserted by `npm run probe:nights` — the half-open interval, the anchor
+ * fallback for an undated booking and the degenerate check-out-before-check-in case are all settled
+ * there, and none of that is re-decided here.
+ */
+function nightsCovered(
+  booking: GroundingBooking,
+  tour: GroundingTour,
+  handles: Handles,
+): string | null {
+  const covered = nightsOfBooking(booking, daysInOrder(tour));
+
+  if (covered.length === 0) return "none";
+  if (covered.length === 1 && covered[0]!.id === booking.day_id) return null;
+
+  return covered.map((day) => ref(handles.day, day.id)).join(" ");
 }
 
 /** A zone worth printing: the record's own, and only where it is not the Day's. */
