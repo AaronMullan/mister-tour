@@ -6441,9 +6441,14 @@ visibility = tour`) rather than the room — the restricted room came back `staf
       one still reads `tour` three days on.
       **The proposals are the durable evidence and the row values are not**, because the row values
       were set by hand and prove only that nobody undid them. Fourteen proposals have ever been made
-      against these two tables. **Thirteen predate the deploy**, of which ten carried a `visibility`
-      key and all ten said `staff`; the other three omitted the key and landed on the column default,
-      which is `'tour'::visibility` on both tables and always was.
+      against these two tables. **Thirteen predate the deploy.** Of those thirteen, ten carried a
+      `visibility` key and all ten said `staff`: the seven that applied and are the seven above,
+      plus three rejected in one changeset on 26 Aug that never reached a row — which is the whole
+      of the distance between ten and seven, and is worth writing down because a reader who
+      subtracts is otherwise left with a gap and no answer. The remaining three omitted the key and
+      landed on the column default, which is `'tour'::visibility` on both tables and always was.
+      Read out of `changeset_item` on the deployed project, which the sweep beside it could not
+      have told you: that looked for `staff` ROWS, and a rejected item never became one.
       **The fourteenth is the one that matters, and the times are deploy times rather than commit
       times.** `dc1732f` was READY at 21:55:45Z, 31 seconds after the commit at 21:55:14Z, and served
       production until `c1e6f72` at 22:46:13Z. The Lone Pine Mission Inn was proposed at 22:11:48Z —
