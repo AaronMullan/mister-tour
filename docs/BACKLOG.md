@@ -6608,25 +6608,55 @@ night, the 3rd: Seaward Beach Hotel.` and swaps the Ventura `createsNoneSaying` 
       booking's own details — passes every one of them. `leavesAlone` is the file's own helper for
       that, used twice already; using it here wants the booking id in `FIXTURE`. Recorded rather
       than changed, because it alters what the case asserts rather than correcting it.
-- [ ] **M2-50** `npm run probe:nights` runs in no gate. `.github/workflows/ci.yml` runs `probe:dates`,
-      `probe:repair`, `probe:travel` and `probe:readiness`; M2-45 added a fifth probe and did not add
-      the line. It needs no database and no network — 19 cases over a pure function, 15 until M2-48
-      added four — so the fix is
-      one `- run:` and nothing else.
-      **This is the third instance of the same miss, and the comment above that list already records
-      the first two**: `probe:dates` went on it because nothing ran it, and PR #78's review found
-      `probe:readiness` written and not wired up. A probe added in the same PR as the code it
-      asserts is green on the author's laptop at the moment it is written, which is precisely when
-      nobody notices that nothing else will ever run it.
-      **Raised by PR #87's review**, whose subject was the neighbouring failure — a probe case that
-      cannot fail. A case that no gate runs is the same defect one level up, and the two are worth
-      fixing in that order rather than together: #87 is docs-only on purpose.
-      **Whether the four-line list should be a loop is the open question**, not whether to add the
-      line. Every probe that needs neither database nor network could be discovered rather than
-      listed, which would end the recurrence instead of paying it down a fourth time — against which
-      `probe:grounding`, `probe:resolve`, `probe:extract`, `probe:storage` and `probe:eval` all need
-      credentials or a stack and must stay out, so the split is real and a naming convention would
-      have to carry it.
+- [x] **M2-50** `npm run probe:nights` ran in no gate. `.github/workflows/ci.yml` listed
+      `probe:dates`, `probe:repair`, `probe:travel` and `probe:readiness`; M2-45 added a fifth probe
+      and never added the line, which PR #87's review found.
+      **The open question was whether to add the line or end the recurrence, and it ended it.** The
+      comment above that list already recorded the same miss twice — `probe:dates` went on because
+      nothing ran it, and PR #78's review found `probe:readiness` written and not wired up — so
+      `probe:nights` was the third, and a fourth `- run:` would have paid it down rather than fixed
+      it. `scripts/probe-pure.mjs` now reads `package.json` and runs every `probe:*` that does not
+      load credentials. CI runs that one script. **A new pure probe is gated by being written.**
+      **The discriminator is a fact rather than a convention, which is why this was cheaper than the
+      entry expected.** This entry assumed a naming convention would have to carry the split; it does
+      not, because a probe that reaches a stack or the gateway already says so — it loads
+      `--env-file-if-exists=.env.local`, and a pure one has nothing to load. Measured across all ten
+      probes: the flag is on exactly `grounding`, `resolve`, `extract`, `storage` and `eval`, and
+      absent on exactly `dates`, `travel`, `readiness`, `nights` and `repair`. No probe had to be
+      renamed and no list was invented.
+      **The one way it can still fail quietly is named and made visible.** A pure probe that carries
+      the env flag out of habit would be skipped forever, so the runner prints both sets every run —
+      what it ran and what it skipped and why — and that line is in the CI log. Silence was the
+      whole bug; this refuses to be silent about the thing it did not do.
+      **Mutation-tested, per AGENTS.md, and the first draft failed two of its own tests.** A fake
+      `probe:fake` in `package.json` alone is discovered and run with no `ci.yml` change; made to
+      exit 1 it takes `probe:pure` to exit 1 and names it in a `::error::` annotation; and a probe
+      given `--env-file-if-exists` moves to the skipped list and is named there. **The two that
+      failed were both regexes and both found by running the test rather than by reading it.** The
+      source lookup matched `scripts/at-register.mjs` — every probe command names that loader
+      FIRST — so `probe:eval` stripped of its flag was classified pure and would have run a
+      $0.50-a-pass model call in CI. And the orphan check flagged `probe-session.ts`, which is a
+      helper the credentialed probes import and nothing runs, so a clean tree exited 1.
+      **`--env-file` detects a CREDENTIAL, which is not the claim "pure", and PR #92's review named
+      both directions.** A credentialed probe written without the flag is classified pure and fails
+      LOUD — `probe-session.ts` calls `.replace()` on an undefined `NEXT_PUBLIC_SUPABASE_URL` and CI
+      goes red on the TypeError. A probe that LOSES its flag is the expensive one, so the import of
+      `probe-session` is read as a second, independent signal and either alone keeps a probe out.
+      **A probe is gated by being REGISTERED, not by being written**, which this entry claimed and
+      the review corrected: discovery reads `package.json`, so a `probe-venue.mts` with no npm entry
+      runs in no gate — the same miss moved one file over. That is now asserted rather than hoped:
+      the runner compares `scripts/probe-*.mts` against the registered commands and fails naming any
+      orphan. It costs nothing today, ten files against ten scripts, and fires the first time the
+      miss recurs. `probe-session.ts` is excluded by asking whether anything imports it, which is a
+      fact about the file, rather than by its extension, which is an accident.
+      **Every probe runs even after one fails**, and the failing names go in a `::error::`
+      annotation so they reach the PR summary. That is what the four separate `ci.yml` steps gave
+      for free and what one step would otherwise have cost — the whole set is under a second, so
+      reporting one failure of three and buying two more rounds was the worse trade.
+      **Left for a later task: `.githooks/pre-push` runs format, lint and typecheck and no probes.**
+      `probe:pure` is 0.89s measured, so the cost is not the objection. M2-50 ends the "forgot the
+      `ci.yml` line" recurrence; a broken probe still travels as far as CI rather than stopping at
+      the push, and moving that is a change to the hook's contract rather than to this one.
 
 ---
 

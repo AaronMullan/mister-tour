@@ -61,10 +61,17 @@ jobs:
       # the screen looks wrong when it is the other way round. PR #78's review found the probe
       # written and not wired up here, which is the same nothing-runs-it that put `probe:dates` on
       # this list.
-      - run: npm run probe:dates
-      - run: npm run probe:repair
-      - run: npm run probe:travel
-      - run: npm run probe:readiness
+      #
+      # THERE IS NO LIST ANY MORE, and that is M2-50. The paragraph above records the same miss
+      # happening three times — `probe:dates`, then `probe:readiness` at PR #78, then `probe:nights`
+      # which M2-45 wrote and never wired up — so a fourth line would have paid it down a fourth
+      # time. `scripts/probe-pure.mjs` reads `package.json` and runs every `probe:*` that neither
+      # loads credentials with `--env-file` nor imports `probe-session` — two independent facts
+      # about what a probe needs, rather than a naming convention somebody has to honour. It also
+      # fails on a `scripts/probe-*.mts` with no entry in `package.json`, because discovery reads
+      # that file and a probe nobody registered would otherwise be the same miss one file over.
+      # Nothing here changes when a probe is added, so nothing here can be forgotten.
+      - run: npm run probe:pure
 
   # The gate that matters. Brings up a throwaway Postgres, replays every migration from zero, and
   # runs the RLS suite against the result — so this checks the migrations as well as the policies.

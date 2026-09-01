@@ -23,13 +23,15 @@
  * **Three more sections were added by M2-28 and none of them is about a date.** They are here rather
  * than in a second probe because they assert the same screen against the same declaration in
  * `extract.ts`, and a `probe:columns` sitting beside `probe:dates` is a file nobody would remember to
- * add a case to. The order section asserts `describeItem`, which is the only caller of the ordering
+ * add a case to. (M2-50 made a probe nobody remembers to RUN impossible; one nobody remembers to
+ * add a case to is still exactly as possible, which is why this reasoning stands.) The order section asserts `describeItem`, which is the only caller of the ordering
  * and is a new import here; the caveat section asserts `describeItem`'s sentences, which is the half
  * M2-24 shipped without and `CASES` below cannot see, because `renderValue` answers `unresolved`
  * either way; the map section asserts the contents of `ENUM_COLUMNS`, a snapshot on purpose — see its
  * docstring.
  *
- * `npm run probe:dates`, gating the App job in CI. Needs no database, no network and no model call.
+ * `npm run probe:dates`, gating the App job in CI through `probe:pure` (M2-50). Needs no database,
+ * no network and no model call.
  */
 import { CHANGESET_TARGETS, type ChangesetTarget } from "@/lib/supabase/types";
 import type { ReviewItem, TargetRows } from "@/lib/tour/changeset-review";

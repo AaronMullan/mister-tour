@@ -25,7 +25,8 @@
  * would assert against the shape this file assumes rather than the shape the model produced —
  * `resolveProposals` and `renderValue` are both tested against real values for the same reason.
  *
- * `npm run probe:repair`, gating the App job in CI beside `probe:dates`. Needs no database, no
+ * `npm run probe:repair`, gating the App job in CI through `probe:pure`, which discovers it (M2-50)
+ * rather than naming it. Needs no database, no
  * network and no model call.
  */
 import { readFileSync } from "node:fs";

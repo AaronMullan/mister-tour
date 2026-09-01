@@ -11,7 +11,9 @@
  * described.
  *
  * **It does not run in CI, which is a decision M2-08 made rather than inherited.** It needs a
- * claimed account and a live stack; `ci.yml` runs `probe:dates` and `probe:repair`, which need
+ * claimed account and a live stack; M2-50 made that exclusion mechanical rather than a matter of
+ * which lines `ci.yml` happens to carry — `scripts/probe-pure.mjs` keeps out any probe that loads
+ * credentials or imports `probe-session`, and this one does both. What CI runs are the probes that
  * neither. What that leaves unguarded is not nothing, so the half that could be moved was:
  * `supabase/tests/rls.sql` asserts the bucket's `allowed_mime_types` and `file_size_limit` against
  * literals and runs on every pull request, which is the direction this file could never assert — a
