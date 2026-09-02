@@ -36,8 +36,8 @@
     "probe:eval": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-eval.mts"
   },
   "dependencies": {
-    "@supabase/ssr": "0.12.4",
-    "@supabase/supabase-js": "2.112.3",
+    "@supabase/ssr": "0.12.5",
+    "@supabase/supabase-js": "2.112.4",
     "ai": "7.0.84",
     "next": "16.3.3",
     "react": "19.2.8",
