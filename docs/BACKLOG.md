@@ -6608,6 +6608,75 @@ night, the 3rd: Seaward Beach Hotel.` and swaps the Ventura `createsNoneSaying` 
       booking's own details — passes every one of them. `leavesAlone` is the file's own helper for
       that, used twice already; using it here wants the booking id in `FIXTURE`. Recorded rather
       than changed, because it alters what the case asserts rather than correcting it.
+- [ ] **M2-49** A Venue cannot be edited directly from anywhere in the app, so an address a human
+      simply knows has to travel through an extraction or through SQL. Raised from use: the Tidewater
+      Music Hall address was in somebody's head, and what put it on the tour was a hand-written
+      `UPDATE` against production — so production's `venue` row now differs from `supabase/seed.sql`,
+      which inserts that Venue with a null `address` on purpose, and nothing in the repo records the
+      divergence. What to do about that is part of this task and not a footnote to it.
+      **The extraction route does work today, and the first draft of this entry denied it.** `venue`
+      is a Changeset target with all seven of its columns extractable (`src/lib/tour/extract.ts`), so
+      pasting the address into `/chat` and approving the proposal does reach the column. **M2-37 is
+      the same shape one table over** and says what is wrong with it: that is a fine way to enter an
+      advance and no way to type in something a human has just decided. M2-37 is also the worked
+      example to copy — `DayCity`, the `write` helper, the bounded field, the stamp — and this entry
+      cited neither until PR #82's review.
+      **Nothing in `src/` writes `venue` DIRECTLY** — `grep -rn 'from("venue")' src/` returns one row
+      and it is a `select` in `grounding.ts`. The one write path is `apply_changeset`, called from
+      `src/app/changeset/[id]/actions.ts` when somebody approves a proposal, and it writes `venue`
+      and `venue_person` alike. `venue_person` has no direct write either, so a venue contact's LINK
+      — the row, its `role`, its `notes` — cannot be added or removed by hand. The contact's own name
+      and phone can: that is `person`, and `savePerson` in `src/app/people/actions.ts` already
+      writes it.
+      **"No policy to write and no schema decision left" was this entry's load-bearing claim and it
+      is false.** `venue_insert_org_admin`, `venue_update_org_admin` and `venue_delete_org_admin` are
+      on the table for `authenticated` and `venue_person` carries the matching four, so the WRITE
+      rule is settled. Deciding what to DRAW is not: all six test `private.is_org_admin`, `private`
+      grants no USAGE to `authenticated` and is not a PostgREST schema, and the only `public`
+      wrappers are `can_admin_day` and `can_admin_tour` — both a strictly narrower question, admin of
+      THIS Day's Tour rather than of any Tour in the organization. So this task either adds a
+      `security definer` wrapper in `public` with its grant and its `rls.sql` assertion, the way
+      `20260825200000_can_admin_tour.sql` did, or decides in writing to accept the narrower question
+      and hide the control from somebody the policy would admit. M1c-07 wrote `can_admin_day` for
+      exactly this reason: a refused write matches zero rows and reports `{ error: null }`, so the
+      guard has to be in front of the control.
+      **Seven columns, not the four an earlier draft listed** — `name`, `city`, `country`, `address`,
+      `capacity`, `notes`, `timezone`. `timezone` is the one with reach: it is in
+      `GROUNDING_VENUE_COLUMNS` and the model may propose it, so an editor scoped to the obvious four
+      leaves a field a model can write and a human cannot correct, which is the failure this entry is
+      raised from. `DAY_EDITOR_COLUMNS` embeds `venue(id, name, city, address, notes)` and would
+      widen. `venue.source_id` wants a decision the day editor's precedent answers by leaving it
+      alone, so a hand-corrected address keeps pointing at the Source that proposed the wrong one.
+      **Attaching a Person to a Venue publishes their whole row to the organization**, which M1c-07
+      recorded and `rls.sql` asserts — a `stranger` sharing no Tour reads the contact. That is the
+      schema as it stands rather than something this task introduces, and it is why the contact half
+      is the larger half. Adding a NEW contact is larger still: a venue contact is deliberately a
+      Person on no Tour, the only creation path is `createPerson`, which writes a `tour_person` row
+      unconditionally, and M2-33 already owns that limit.
+      **`rls.sql` asserts no `venue` WRITE at all** — its venue-side write assertions are on
+      `venue_person`. "The rule is already in the database" leans on a rule the suite never
+      exercises, so this task adds the admin-writes and member-does-not pair.
+      **A Venue outlives the Tour, which is the argument for doing it and the reason to be careful.**
+      `supabase/seed.sql` says so in as many words — the next run inherits whatever is typed here,
+      and so does every advance the extraction matches against it — so a fat-fingered address is a
+      driver's problem next year. That argues for the day editor's shape, inline and one field at a
+      time with a `SaveState`, rather than a form that writes seven columns at once.
+      **The payoff is larger than one address.** `venueState` in `src/lib/tour/readiness.ts` scores a
+      show Day `done` only when the address is present AND the Venue has a contact, so this is the
+      only human route to M2-44's readiness marks going green.
+      **Three things it should not quietly become.** It is not the Venue picker, which is still
+      absent and still wants its own artboard. It is not a Venues index screen; the entry point is
+      the venue card on the Day, which is where somebody is standing when they notice the address is
+      wrong. And it does not get to invent that card's controls either — `design/DayEditor.dc.html`
+      draws the VENUE block with a name, a LINKED badge, an address and notes and no control at all,
+      and M1c-07 declined to invent one. That affordance is an artboard decision, and an earlier
+      draft of this entry read as though it were settled.
+      **Two smaller ones.** `venue_person_unique_per_venue` makes a second role for the same human an
+      edit rather than a row, so the screen has a `23505` to draw. And `anon` reads `name`, `address`
+      and `city` by column grant, so a Venue edit moves the logged-out promoter's Share Link footer
+      through `updatedStampOf`, while `changedSince` reads `day.updated_at`, stamped by a trigger on
+      `event` alone, and does not move for the crew. That is M2-32's defect with its two readers the
+      wrong way round.
 - [x] **M2-50** `npm run probe:nights` ran in no gate. `.github/workflows/ci.yml` listed
       `probe:dates`, `probe:repair`, `probe:travel` and `probe:readiness`; M2-45 added a fifth probe
       and never added the line, which PR #87's review found.
