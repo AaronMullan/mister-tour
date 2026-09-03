@@ -1,5 +1,5 @@
 import type { DayType, EventKind, TravelMode } from "@/lib/supabase/types";
-import { inTravelOrder } from "@/lib/tour/day-sheet";
+import { inTravelOrder, setTimeOf } from "@/lib/tour/day-sheet";
 
 /**
  * Whether a Day is ready — the five questions the Tour view's trailing cluster answers (M2-44).
@@ -44,10 +44,12 @@ import { inTravelOrder } from "@/lib/tour/day-sheet";
  * The columns the readiness query asks for, kept beside the type they produce so the two cannot
  * drift apart without the typecheck saying so — the same shape as `TOUR_DAY_COLUMNS`.
  *
- * One query with nested embeds rather than five, and it resolves: measured against the local stack
- * as the seeded admin, this exact string came back `error: null` with `travel`,
- * `accommodation_booking`, `event` and `venue` populated per Day and `travel_person` inside
- * `travel`. Each embed is named after the *table* rather than the column, which is what M1a-09's
+ * One query with nested embeds rather than five, and it resolves. M2-44 measured that against the
+ * local stack as the seeded admin — `error: null`, with `travel`, `accommodation_booking`, `event`
+ * and `venue` populated per Day and `travel_person` inside `travel` — and M2-51 changed the string,
+ * so that sentence was about a query that no longer existed. Re-measured on the running app against
+ * the day-sheet fixtures: the sheet drew `Riverbend Cottage Inn · 5512-KR` and `Set 21:00` off real rows,
+ * which is `accommodation(name)` and the widened `event` embed both resolving. Each embed is named after the *table* rather than the column, which is what M1a-09's
  * composite foreign keys require — `venue:venue_id(...)` answers PGRST200 (AGENTS.md).
  *
  * `person` is not embedded anywhere below, and it is the one table that would need a constraint
@@ -70,7 +72,7 @@ import { inTravelOrder } from "@/lib/tour/day-sheet";
  */
 // prettier-ignore
 export const DAY_READINESS_COLUMNS =
-  "id, travel(id, mode, origin, destination, depart_at_local, depart_timezone, arrive_at_local, arrive_timezone, arrive_day_offset, travel_person(person_id)), accommodation_booking(day_id, check_in_local, check_out_local, confirmation_code, accommodation_booking_person(person_id)), event(kind, starts_at_local), venue(address, venue_person(person_id))";
+  "id, travel(id, mode, origin, destination, depart_at_local, depart_timezone, arrive_at_local, arrive_timezone, arrive_day_offset, travel_person(person_id)), accommodation_booking(day_id, check_in_local, check_out_local, confirmation_code, accommodation(name), accommodation_booking_person(person_id)), event(kind, starts_at_local, day_offset, timezone), venue(address, venue_person(person_id))";
 
 export type ReadinessDay = {
   id: string;
@@ -91,9 +93,26 @@ export type ReadinessDay = {
     check_in_local: string | null;
     check_out_local: string | null;
     confirmation_code: string | null;
+    /**
+     * Named so the sheet can say *where* rather than only *whether* (M2-51). Nullable because the
+     * embed is: `accommodation_id` is `not null`, so a null here is a row the reader cannot see
+     * rather than a booking with no place — and the reading falls back to the bare word.
+     */
+    accommodation: { name: string } | null;
     accommodation_booking_person: { person_id: string }[];
   }[];
-  event: { kind: EventKind | null; starts_at_local: string | null }[];
+  /**
+   * `day_offset` and `timezone` are here for `setTimeOf`, which resolves "the first set" against
+   * zone rather than against the stored strings (M2-51). Selecting `kind` and the time alone was
+   * enough while this only asked WHETHER a set had a time; naming WHICH one needs the same columns
+   * the Day Sheet uses, or the two screens can disagree.
+   */
+  event: {
+    kind: EventKind | null;
+    starts_at_local: string | null;
+    day_offset: number;
+    timezone: string | null;
+  }[];
   venue: { address: string | null; venue_person: { person_id: string }[] } | null;
 };
 
@@ -114,8 +133,10 @@ export type ReadinessOf = { day_type: DayType; date: string; timezone: string };
  * the worst thing this column can do, because the whole point of it is that a mark means somebody
  * still has work to do.
  *
- * Same shape and same reasoning as `NIGHT_BOOKING_COLUMNS` on the Day Sheet, narrower because this
- * screen counts rather than draws: no `accommodation`, no notes, no `room_count`.
+ * Same shape and same reasoning as `NIGHT_BOOKING_COLUMNS` on the Day Sheet, and narrower: no
+ * notes and no `room_count`, because this screen counts rather than draws. It carried no
+ * `accommodation` either until M2-51, which needs the name so the sheet can say *where* the party
+ * is sleeping and not only *that* they are.
  */
 /*
  * **This changes the `assigned` slot as well as the `accommodation` one, and the first draft of this
@@ -127,9 +148,25 @@ export type ReadinessOf = { day_type: DayType; date: string; timezone: string };
  */
 export const READINESS_BOOKING_COLUMNS = `
   day_id, check_in_local, check_out_local, confirmation_code,
+  accommodation(name),
   accommodation_booking_person(person_id),
   day!inner(tour_id)
 `;
+
+/**
+ * Why a slot draws nothing, said out loud (M2-51).
+ *
+ * The cluster's answer to "does this apply" is an empty 14px box, which is the right answer there
+ * and no answer at all. Each of these is one of M2-44's three open questions wearing a sentence, so
+ * a reader who disagrees with the rule can now see the rule rather than infer it from a blank.
+ */
+const NOT_ASKED: Record<Requirement, string> = {
+  travel: "Not asked · travel days",
+  accommodation: "Not asked · last day",
+  schedule: "Not asked · show days",
+  venue: "Not asked · show days",
+  assigned: "Not asked · nothing to assign",
+};
 
 /** The five slots, in the order they are drawn. A slot never moves and never disappears. */
 export const REQUIREMENTS = ["travel", "accommodation", "schedule", "venue", "assigned"] as const;
@@ -143,9 +180,22 @@ export type Requirement = (typeof REQUIREMENTS)[number];
  */
 export type ReadinessState = "missing" | "partial" | "done";
 
+/**
+ * A state and the sentence the sheet reads out for it (M2-51). The two are computed together and
+ * returned together on purpose: they are one answer to one question, and the failure worth
+ * designing out is a mark saying amber beside a line saying everything is fine.
+ */
+type Scored = { state: ReadinessState | null; detail: string };
+
 export type ReadinessSlot = {
   requirement: Requirement;
   state: ReadinessState | null;
+  /**
+   * What the sheet says about this slot — `Missing: Contact`, `Set 21:00`, `Not asked · show days`
+   * (M2-51). Always a string, including for a slot that draws nothing: "not asked" is the reading
+   * a reader most needs, because it is the one the cluster cannot show them at all.
+   */
+  detail: string;
   /**
    * The travel slot draws the Travel record's own mode, and only the travel slot carries one.
    * `travel.mode` is `not null default 'flight'`, so a plane is the schema's own default rather
@@ -190,8 +240,64 @@ function legState(leg: ReadinessDay["travel"][number]): ReadinessState {
     : "partial";
 }
 
-function travelState(legs: ReadinessDay["travel"]): ReadinessState {
-  return legs.length === 0 ? "missing" : worst(legs.map(legState));
+/**
+ * `Missing: Address, Contact` — the sheet's entire vocabulary for a gap.
+ *
+ * **These are NOT the words `readinessSentence` speaks, and M2-51 claimed they were.** That helper
+ * names REQUIREMENTS, lowercase, split across `Missing:` and `Half done:` — "Half done: venue".
+ * This names FIELDS, capitalised, always under `Missing:` — "Missing: Contact". PR #93's review
+ * caught the claim by reading the probe's own checked-in expectations, which assert both strings.
+ *
+ * They are different on purpose and the difference is the granularity: a summary of five slots can
+ * only say which slot, and the sheet exists precisely to say which field inside it. What that costs
+ * is real and worth knowing — a screen reader hears "Half done: venue" on the button and "Missing:
+ * Contact" in the row it opens, so the same Venue is half done and missing something in one breath.
+ * Both are true of different objects. Reconciling them means changing what `readinessSentence`
+ * says, which is a different task from this one.
+ */
+function missing(...fields: string[]): string {
+  return `Missing: ${fields.join(", ")}`;
+}
+
+/**
+ * The four fields `legState` tests, in the order the sheet names them when they are absent.
+ *
+ * Read across every leg rather than per leg, which matches the state: `worst` already says a Day
+ * with one complete flight and one untimed drive is partial, so the reading has to be about the
+ * Day and not about a leg the reader cannot see from here.
+ */
+const LEG_FIELDS: { name: string; of: (leg: ReadinessDay["travel"][number]) => string | null }[] = [
+  { name: "Origin", of: (leg) => leg.origin },
+  { name: "Destination", of: (leg) => leg.destination },
+  { name: "Departure time", of: (leg) => leg.depart_at_local },
+  { name: "Arrival time", of: (leg) => leg.arrive_at_local },
+];
+
+function travelState(legs: ReadinessDay["travel"]): Scored {
+  if (legs.length === 0) {
+    return { state: "missing", detail: missing("Legs") };
+  }
+
+  const state = worst(legs.map(legState));
+
+  if (state === "done") {
+    const first = legs[0];
+
+    return {
+      state,
+      detail:
+        legs.length === 1
+          ? `${first.origin?.trim()} → ${first.destination?.trim()}`
+          : `${legs.length} legs, complete`,
+    };
+  }
+
+  return {
+    state,
+    detail: missing(
+      ...LEG_FIELDS.filter((f) => legs.some((leg) => !present(f.of(leg)))).map((f) => f.name),
+    ),
+  };
 }
 
 /**
@@ -208,10 +314,39 @@ function travelState(legs: ReadinessDay["travel"]): ReadinessState {
  * lives in a file the diff touched, so `grep -vxF "$CHANGED"` filters it out. Caught by PR #81's
  * review instead, which is what an adversarial reader is for.
  */
-function accommodationState(bookings: ReadinessDay["accommodation_booking"]): ReadinessState {
-  return bookings.length === 0
-    ? "missing"
-    : worst(bookings.map((booking) => (present(booking.confirmation_code) ? "done" : "partial")));
+/**
+ * `Hotel Saltgrass` — or the bare word, when the embed came back null.
+ *
+ * `accommodation_id` is `not null`, so a null embed is a row this reader may not see rather than a
+ * booking with nowhere to sleep. Saying "Booked" is the honest answer to that: something is booked
+ * and this reader is not being told where.
+ */
+function placeOfBooking(booking: ReadinessDay["accommodation_booking"][number]): string {
+  return booking.accommodation?.name?.trim() || "Booked";
+}
+
+function accommodationState(bookings: ReadinessDay["accommodation_booking"]): Scored {
+  if (bookings.length === 0) {
+    return { state: "missing", detail: missing("Booking") };
+  }
+
+  const state = worst(
+    bookings.map((booking) => (present(booking.confirmation_code) ? "done" : "partial")),
+  );
+
+  if (state !== "done") {
+    return { state, detail: missing("Confirmation code") };
+  }
+
+  const first = bookings[0];
+
+  return {
+    state,
+    detail:
+      bookings.length === 1
+        ? `${placeOfBooking(first)} · ${first.confirmation_code?.trim()}`
+        : `${bookings.length} bookings, confirmed`,
+  };
 }
 
 /**
@@ -222,14 +357,31 @@ function accommodationState(bookings: ReadinessDay["accommodation_booking"]): Re
  * A `set` carrying no `starts_at_local` is partial rather than done for the same reason. The row is
  * the tour manager saying there is a set; the time is the answer the screen was opened for.
  */
-function scheduleState(events: ReadinessDay["event"]): ReadinessState {
+/**
+ * **`setTimeOf` rather than a `find`, which is the whole of this function and is a correction.**
+ *
+ * The state this returns never cared WHICH set it found — `some` is order-independent — so a `find`
+ * over the embed was right for as long as the answer was a boolean. Naming the time is a different
+ * question with a different failure: the embed carries no `.order()`, so PostgREST hands back heap
+ * order, and this screen's own `set 21:00` on today's row comes from `setTimeOf`, which sorts by
+ * INSTANT. Two sets on one Day and the row and the sheet could name different ones, with which is
+ * which moving when an unrelated column updates.
+ *
+ * Two implementations of "which set is first" is one more than this app should have — the same
+ * conclusion PR #78 reached about `firstMode` and `inTravelOrder`, one requirement over. So this
+ * calls the Day Sheet's helper, which is also why `wallTimeLabel` is no longer called here: that
+ * helper already applies it.
+ */
+function scheduleState(events: ReadinessDay["event"], dated: ReadinessOf): Scored {
   if (events.length === 0) {
-    return "missing";
+    return { state: "missing", detail: missing("Schedule") };
   }
 
-  return events.some((event) => event.kind === "set" && present(event.starts_at_local))
-    ? "done"
-    : "partial";
+  const at = setTimeOf(events, dated);
+
+  return at === null
+    ? { state: "partial", detail: missing("Set time") }
+    : { state: "done", detail: `Set ${at}` };
 }
 
 /**
@@ -237,12 +389,25 @@ function scheduleState(events: ReadinessDay["event"]): ReadinessState {
  * failures with one mark between them, so the amber says "look here" rather than which of them —
  * which is what a 14px glyph can honestly carry, and the Day Sheet one tap away says the rest.
  */
-function venueState(venue: ReadinessDay["venue"]): ReadinessState {
+function venueState(venue: ReadinessDay["venue"]): Scored {
   if (venue === null) {
-    return "missing";
+    return { state: "missing", detail: missing("Venue") };
   }
 
-  return present(venue.address) && venue.venue_person.length > 0 ? "done" : "partial";
+  /*
+   * The one place the sheet says more than the mark could. M2-44 wrote that the amber says "look
+   * here" rather than which of three failures it is, because that is what a 14px glyph can honestly
+   * carry — the sheet is not a 14px glyph, so it names them. The Venue's own identity is already
+   * the row's title, so this says which FIELD is missing rather than which venue.
+   */
+  const gaps = [
+    !present(venue.address) && "Address",
+    venue.venue_person.length === 0 && "Contact",
+  ].filter((name): name is string => name !== false);
+
+  return gaps.length === 0
+    ? { state: "done", detail: "Addressed, with a contact" }
+    : { state: "partial", detail: missing(...gaps) };
 }
 
 /**
@@ -253,14 +418,14 @@ function venueState(venue: ReadinessDay["venue"]): ReadinessState {
  * a Day with no Travel and no booking has no question here, and drawing missing on one would put a
  * permanent grey mark on every off Day of every tour.
  */
-function assignedState(day: ReadinessDay): ReadinessState | null {
+function assignedState(day: ReadinessDay): Scored {
   const parties = [
     ...day.travel.map((leg) => leg.travel_person.length),
     ...day.accommodation_booking.map((booking) => booking.accommodation_booking_person.length),
   ];
 
   if (parties.length === 0) {
-    return null;
+    return { state: null, detail: NOT_ASKED.assigned };
   }
 
   /*
@@ -272,10 +437,12 @@ function assignedState(day: ReadinessDay): ReadinessState | null {
   const filled = parties.filter((count) => count > 0).length;
 
   if (filled === 0) {
-    return "missing";
+    return { state: "missing", detail: missing("Assignments") };
   }
 
-  return filled === parties.length ? "done" : "partial";
+  return filled === parties.length
+    ? { state: "done", detail: "Everyone placed" }
+    : { state: "partial", detail: `${filled} of ${parties.length} records have somebody` };
 }
 
 /**
@@ -329,17 +496,26 @@ export function dayReadiness(
 ): ReadinessSlot[] {
   const dayType = dated.day_type;
 
-  const applies: Record<Requirement, ReadinessState | null> = {
-    travel: dayType === "travel" ? travelState(day.travel) : null,
-    accommodation: isLastDay ? null : accommodationState(day.accommodation_booking),
-    schedule: dayType === "show" ? scheduleState(day.event) : null,
-    venue: dayType === "show" ? venueState(day.venue) : null,
+  /** A requirement this Day is not asked: no state, and the reason in place of a reading. */
+  const notAsked = (requirement: Requirement): Scored => ({
+    state: null,
+    detail: NOT_ASKED[requirement],
+  });
+
+  const applies: Record<Requirement, Scored> = {
+    travel: dayType === "travel" ? travelState(day.travel) : notAsked("travel"),
+    accommodation: isLastDay
+      ? notAsked("accommodation")
+      : accommodationState(day.accommodation_booking),
+    schedule: dayType === "show" ? scheduleState(day.event, dated) : notAsked("schedule"),
+    venue: dayType === "show" ? venueState(day.venue) : notAsked("venue"),
     assigned: assignedState(day),
   };
 
   return REQUIREMENTS.map((requirement) => ({
     requirement,
-    state: applies[requirement],
+    state: applies[requirement].state,
+    detail: applies[requirement].detail,
     mode: requirement === "travel" ? firstMode(day, dated) : null,
   }));
 }

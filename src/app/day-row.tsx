@@ -9,6 +9,7 @@ import { placeDetailOf, placeOf, titleOf, unresolvedLabel } from "@/lib/tour/day
 import type { ReadinessSlot } from "@/lib/tour/readiness";
 
 import { ReadinessCluster } from "./readiness-marks";
+import { ReadinessTrigger } from "./readiness-sheet";
 
 /**
  * One Day in the Tour view (M1c-03), from `design/TourView.dc.html`.
@@ -20,10 +21,13 @@ import { ReadinessCluster } from "./readiness-marks";
  * whichever Tailwind happened to write later in the stylesheet. Same reason `PanelButton` keeps its
  * heights out of its type ramp.
  *
- * The row is a link to the Day Sheet as of M1c-04, which is what the whole row has been shaped
- * like since M1b — 44px tall, the touch target the design is built to. The anchor wraps the row's
- * contents rather than the `<li>`, so the list stays a list of items and each item holds exactly
- * one thing to press.
+ * The row is a link to the Day Sheet as of M1c-04, and is 44px tall — the touch target the design
+ * is built to.
+ *
+ * **The item holds TWO things to press as of M2-51, and this said one until then.** The readiness
+ * cluster is a button now, a button inside an `<a>` is invalid, so the trailing column is a sibling
+ * of the link rather than inside it. They go different places on purpose: the link opens the Day,
+ * the cluster says what is missing from it.
  *
  * Its accessible name is the day, the place and the day type in that order — which is what the row
  * already says visually, so nothing is added for a screen reader that a sighted reader does not
@@ -35,10 +39,50 @@ import { ReadinessCluster } from "./readiness-marks";
  * the top of the surface ramp, so the hover step would have to be a colour past the one that already
  * means "this is the one". `globals.css` writes out the rule this row is the precedent for.
  */
+/*
+ * **The surface and the border are on the `<li>` as of M2-51; the PADDING stays on the children.**
+ * The trailing column had to come out of the anchor — it holds a button now, and a button inside an
+ * `<a>` is invalid — and a sibling of the link cannot inherit the link's background, so today's tint
+ * would have stopped short of the cluster.
+ *
+ * **The padding is split rather than lifted, and the first version of this lifted it.** Moving
+ * `px-gutter`/`py-3` to the `<li>` takes it out of the anchor's own box, and `items-stretch`
+ * stretches a flex child to the container's CONTENT box — exactly the box the padding just left. So
+ * the anchor became 248×37 inside a 390×61 row: the 18px gutters and the 12px bands above and below
+ * every row stopped navigating, and 37px is under the 44px this app is built to. Measured in a 390px
+ * repro, `document.elementFromPoint(9, y)` returning the `<li>` where it used to return the `<a>`.
+ * PR #93's review found it, under a comment of mine claiming the touch target had followed.
+ *
+ * So each child carries its own half: the link takes the left gutter and the vertical padding, the
+ * trailing column takes the right gutter, and the 12px between them is the link's `pr-3`.
+ * Re-measured on today's row at 390: the `<li>` is 390×69 and the anchor 278×68 from x=0, so
+ * `elementFromPoint` returns the `<a>` at the left gutter and in both padding bands. The cluster is
+ * still 94px with its right edge at 372 and the title column still 180px, which is the half that was
+ * right the first time.
+ *
+ * `has-[a:hover]` rather than `hover:`: on the `<li>` a plain `hover:` would tint the row when the
+ * pointer is over the cluster, which is a different control going somewhere else. The tint means
+ * "this link is under you" and has to keep meaning that.
+ */
 const ROW = {
-  today: "bg-selected border-blue border-y py-3.5",
-  other: "border-rule-soft hover:bg-stripe border-b py-3",
+  today: "bg-selected border-blue border-y",
+  other: "border-rule-soft has-[a:hover]:bg-stripe border-b",
 } as const;
+
+/**
+ * The vertical padding, on both children rather than on the row, for the reason above. Chosen from
+ * a table per branch like everything else here — `cn` joins and does not resolve, so `py-3` and
+ * `py-3.5` reaching the same element is a coin toss decided by stylesheet order.
+ */
+const PAD = { today: "py-3.5", other: "py-3" } as const;
+
+/**
+ * The link's right edge: the 12px gap when something follows it, the gutter when nothing does.
+ *
+ * A row with no TODAY badge and no readiness — every row a crew reader sees — has no trailing column
+ * at all, and the link is `grow`, so without this its contents would run to the frame edge.
+ */
+const LINK_END = { withTrailing: "pr-3", alone: "pr-gutter" } as const;
 
 const WEEKDAY = { today: "text-blue", other: "text-dim" } as const;
 const DAY_NUMBER = { today: "text-26", other: "text-22" } as const;
@@ -77,6 +121,8 @@ export function DayRow({
   readiness: ReadinessSlot[] | null;
 }) {
   const state = isToday ? "today" : "other";
+  /* The TODAY badge, the readiness cluster, or both — and nothing at all for a crew reader. */
+  const hasTrailing = isToday || readiness !== null;
 
   const date = parseCalendarDate(day.date);
   const place = placeOf(day);
@@ -84,7 +130,11 @@ export function DayRow({
   const unresolved = unresolvedLabel(day);
 
   return (
-    <li>
+    /*
+     * `items-stretch`, so the trailing column is as tall as the link rather than as tall as its own
+     * contents — the two are the row, and a short one would leave a dead band beside a live one.
+     */
+    <li className={cn("min-h-touch flex items-stretch", ROW[state])}>
       <Link
         href={`/day/${day.id}`}
         // On the link rather than on the `<li>`, because the link is the thing a reader lands on:
@@ -100,7 +150,11 @@ export function DayRow({
          * the hover cue is a background rather than a colour. Chosen once per state in the table
          * above for the usual reason: `cn` joins and does not resolve.
          */
-        className={cn("px-gutter min-h-touch text-ink flex items-center gap-3", ROW[state])}
+        className={cn(
+          "pl-gutter text-ink flex min-w-0 grow items-center gap-3",
+          PAD[state],
+          hasTrailing ? LINK_END.withTrailing : LINK_END.alone,
+        )}
       >
         {/*
          * The column shows two lines, "MON" and "31", which is all anyone needs beside seven other
@@ -194,17 +248,41 @@ export function DayRow({
          * where that child was: today's badge alone is unmoved from where M1c-03 put it, and this
          * is the whole of the layout change on a row with no readiness to draw.
          */}
-        {(isToday || readiness) && (
-          <span className="flex shrink-0 flex-col items-end gap-1.5">
-            {isToday && (
-              <span className="font-label text-ground bg-blue text-11 tracking-16 shrink-0 px-1.75 py-0.75 font-bold uppercase">
-                Today
-              </span>
-            )}
-            {readiness && <ReadinessCluster slots={readiness} dayId={day.id} />}
-          </span>
-        )}
       </Link>
+
+      {/*
+       * OUTSIDE the link, which is M2-51's structural cost and the reason the row's surface moved
+       * up to the `<li>`. The cluster is a button now, a button inside an anchor is invalid, and
+       * the two go different places besides: the link opens the Day, the cluster says what is
+       * missing from it. The column is `justify-center` because the link is what sets the row's
+       * height and this has to sit against it.
+       */}
+      {hasTrailing && (
+        <span
+          className={cn(
+            "pr-gutter flex shrink-0 flex-col items-end justify-center gap-1.5",
+            PAD[state],
+          )}
+        >
+          {isToday && (
+            <span className="font-label text-ground bg-blue text-11 tracking-16 shrink-0 px-1.75 py-0.75 font-bold uppercase">
+              Today
+            </span>
+          )}
+          {readiness && (
+            <ReadinessTrigger
+              subject={{
+                dayId: day.id,
+                when: date ? fullDateLabel(date) : day.date,
+                title: titleOf(day),
+                slots: readiness,
+              }}
+            >
+              <ReadinessCluster slots={readiness} dayId={day.id} />
+            </ReadinessTrigger>
+          )}
+        </span>
+      )}
     </li>
   );
 }

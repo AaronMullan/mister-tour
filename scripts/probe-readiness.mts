@@ -73,6 +73,21 @@ function leg(over: Partial<ReadinessDay["travel"][number]> = {}): ReadinessDay["
   };
 }
 
+function event(over: Partial<ReadinessDay["event"][number]> = {}): ReadinessDay["event"][number] {
+  return {
+    kind: "set",
+    starts_at_local: "21:00:00",
+    /*
+     * `setTimeOf` resolves the first set against zone (M2-51), so these two are what make a case
+     * about WHICH set is named rather than about whether one exists. Null zone falls back to the
+     * Day's, which is what the column does.
+     */
+    day_offset: 0,
+    timezone: null,
+    ...over,
+  };
+}
+
 function booking(over: Partial<ReadinessDay["accommodation_booking"][number]> = {}) {
   return {
     /*
@@ -84,6 +99,10 @@ function booking(over: Partial<ReadinessDay["accommodation_booking"][number]> = 
     check_in_local: null,
     check_out_local: null,
     confirmation_code: "8830-VB",
+    // Named, because M2-51's reading says *where* the party is sleeping. The null case — a booking
+    // whose place this reader cannot see — is a case of its own further down rather than the
+    // default here, since a booking with a readable Accommodation is the ordinary shape.
+    accommodation: { name: "Hotel Saltgrass" },
     accommodation_booking_person: [{ person_id: "p1" }],
     ...over,
   };
@@ -291,12 +310,12 @@ check("the last day of the tour is not asked", state("accommodation", EMPTY, "sh
 check("no events at all is missing", state("schedule", EMPTY), "missing");
 check(
   "events without a set are partial",
-  state("schedule", day({ event: [{ kind: null, starts_at_local: "18:00:00" }] })),
+  state("schedule", day({ event: [event({ kind: null, starts_at_local: "18:00:00" })] })),
   "partial",
 );
 check(
   "a set with no time is partial",
-  state("schedule", day({ event: [{ kind: "set", starts_at_local: null }] })),
+  state("schedule", day({ event: [event({ kind: "set", starts_at_local: null })] })),
   "partial",
 );
 check(
@@ -305,8 +324,8 @@ check(
     "schedule",
     day({
       event: [
-        { kind: "set", starts_at_local: "21:00:00" },
-        { kind: "van_call", starts_at_local: "23:30:00" },
+        event({ kind: "set", starts_at_local: "21:00:00" }),
+        event({ kind: "van_call", starts_at_local: "23:30:00" }),
       ],
     }),
   ),
@@ -319,7 +338,7 @@ check(
  */
 check(
   "a set with no van call is done as well",
-  state("schedule", day({ event: [{ kind: "set", starts_at_local: "21:00:00" }] })),
+  state("schedule", day({ event: [event({ kind: "set", starts_at_local: "21:00:00" })] })),
   "done",
 );
 check(
@@ -385,7 +404,7 @@ check(
   readinessSentence(
     slotsOf(
       day({
-        event: [{ kind: "set", starts_at_local: "21:00:00" }],
+        event: [event({ kind: "set", starts_at_local: "21:00:00" })],
         venue: venue(),
         accommodation_booking: [booking()],
       }),
@@ -401,7 +420,7 @@ check(
     slotsOf(
       day({
         accommodation_booking: [booking({ confirmation_code: null })],
-        event: [{ kind: "set", starts_at_local: "21:00:00" }],
+        event: [event({ kind: "set", starts_at_local: "21:00:00" })],
         venue: venue({ address: null }),
       }),
       "show",
@@ -414,6 +433,195 @@ check(
   "two clauses when there is one of each",
   readinessSentence(slotsOf(day({ venue: venue({ address: null }) }), "show")),
   "Missing: accommodation and schedule. Half done: venue.",
+);
+
+/* What the sheet reads out (M2-51) ---------------------------------------------------------------- */
+
+/*
+ * The reading is the half a reader actually acts on, and it is the half that can be wrong while
+ * every mark on the screen is right — a slot saying amber beside a line naming the wrong field is
+ * not a state bug and no state case would catch it. So each reading is asserted against the state
+ * beside it, as one pair.
+ */
+function readingOf(slots: ReadinessSlot[], requirement: Requirement) {
+  const slot = slots.find((candidate) => candidate.requirement === requirement);
+
+  return [slot?.state ?? null, slot?.detail ?? null];
+}
+
+check(
+  "a venue short of its address names the address",
+  readingOf(slotsOf(day({ venue: venue({ address: null }) }), "show"), "venue"),
+  ["partial", "Missing: Address"],
+);
+
+check(
+  "a venue short of both names both, address first",
+  readingOf(slotsOf(day({ venue: venue({ address: null, venue_person: [] }) }), "show"), "venue"),
+  ["partial", "Missing: Address, Contact"],
+);
+
+/*
+ * The case the pair exists for. `venueState` returns partial for a missing address AND for a
+ * missing contact, so a reading built off the state alone can only say "look here" — which is
+ * exactly what M2-44 settled the 14px mark would say and exactly what the sheet is for.
+ * Mutation-tested, and the count is the correction the run earned: hard-coding the detail to
+ * `Missing: Address` passes the address-only case and fails BOTH of the others — 53 passed, 2
+ * failed, not the one this comment first claimed. The shipped build is 55 and 0.
+ */
+check(
+  "a venue short of only its contact names the contact, not the address",
+  readingOf(slotsOf(day({ venue: venue({ venue_person: [] }) }), "show"), "venue"),
+  ["partial", "Missing: Contact"],
+);
+
+check(
+  "a booked night says where and on whose confirmation",
+  readingOf(slotsOf(day({ accommodation_booking: [booking()] }), "show"), "accommodation"),
+  ["done", "Hotel Saltgrass · 8830-VB"],
+);
+
+/*
+ * `accommodation_id` is `not null`, so a null embed is a row whose place this reader may not see
+ * rather than a booking with nowhere to sleep. The reading says something is booked and declines to
+ * say where, which is the true statement; naming it "Missing" would be the false one.
+ */
+check(
+  "a booking whose place the reader cannot see still reads as booked",
+  readingOf(
+    slotsOf(day({ accommodation_booking: [booking({ accommodation: null })] }), "show"),
+    "accommodation",
+  ),
+  ["done", "Booked · 8830-VB"],
+);
+
+check(
+  "a held room with no code names the code",
+  readingOf(
+    slotsOf(day({ accommodation_booking: [booking({ confirmation_code: null })] }), "show"),
+    "accommodation",
+  ),
+  ["partial", "Missing: Confirmation code"],
+);
+
+check(
+  "a set with a time reads as the time, seconds trimmed",
+  readingOf(
+    slotsOf(day({ event: [event({ kind: "set", starts_at_local: "21:00:00" })] }), "show"),
+    "schedule",
+  ),
+  ["done", "Set 21:00"],
+);
+
+/*
+ * The reading names WHICH set, so it inherits the whole of docs/adr/0001: two sets on one Day in
+ * different zones have a string order and a real order, and they disagree. The Day is in Los
+ * Angeles; `21:00` in Tokyo is 05:00 there and the earlier of the two, so sorting the strings names
+ * `18:30` and sorting the instants names `21:00`. The Tour view's own today row resolves this
+ * through `setTimeOf`, so a sheet that answered differently would contradict the row it opened
+ * from.
+ *
+ * Mutation-tested: `events.find((e) => e.kind === "set" && present(e.starts_at_local))` — the
+ * implementation this replaced — reports 55 passed, 2 failed, and the two are this case and the one
+ * below it.
+ */
+check(
+  "the first set is the earliest instant, not the smallest string",
+  readingOf(
+    slotsOf(
+      day({
+        event: [
+          event({ starts_at_local: "18:30:00", timezone: "America/Los_Angeles" }),
+          event({ starts_at_local: "21:00:00", timezone: "Asia/Tokyo" }),
+        ],
+      }),
+      "show",
+    ),
+    "schedule",
+  ),
+  ["done", "Set 21:00"],
+);
+
+/* The same defect without any zones in it: the embed carries no `.order()`, so this is the order
+   PostgREST felt like returning, and it moves when an unrelated column updates. */
+check(
+  "two sets in one zone name the earlier one whatever order they arrive in",
+  readingOf(
+    slotsOf(
+      day({
+        event: [event({ starts_at_local: "22:00:00" }), event({ starts_at_local: "19:00:00" })],
+      }),
+      "show",
+    ),
+    "schedule",
+  ),
+  ["done", "Set 19:00"],
+);
+
+check(
+  "doors without a set names the set time",
+  readingOf(
+    slotsOf(day({ event: [event({ kind: null, starts_at_local: "19:00:00" })] }), "show"),
+    "schedule",
+  ),
+  ["partial", "Missing: Set time"],
+);
+
+/*
+ * Travel reads across every leg because `worst` scores across every leg. A complete flight beside a
+ * drive missing its arrival is partial — the case directly above this block asserts that — and the
+ * reading has to name the drive's field, not the flight's completeness.
+ * Mutation-tested: reading only `legs[0]` reports 54 passed, 1 failed, and the one is this case —
+ * which comes out `Missing: ` with nothing after it, because the first leg is the complete one and
+ * has no absent field to name. An empty list is what a first-leg reading degenerates to.
+ */
+check(
+  "a complete leg beside an incomplete one names the incomplete one's field",
+  readingOf(slotsOf(day({ travel: [leg(), leg({ arrive_at_local: null })] }), "travel"), "travel"),
+  ["partial", "Missing: Arrival time"],
+);
+
+check(
+  "one complete leg reads as its route",
+  readingOf(slotsOf(day({ travel: [leg()] }), "travel"), "travel"),
+  ["done", "PDX → LAX"],
+);
+
+/*
+ * The reading a slot that draws NOTHING carries, which is the whole argument for the sheet: the
+ * cluster answers "does this apply" with an empty box, and an empty box is not an answer. Each of
+ * these is one of M2-44's three open questions said out loud.
+ */
+check("a show day says why travel is not asked", readingOf(slotsOf(day({}), "show"), "travel"), [
+  null,
+  "Not asked · travel days",
+]);
+
+check(
+  "the last day says why nobody is asked for a bed",
+  readingOf(slotsOf(day({}), "travel", true), "accommodation"),
+  [null, "Not asked · last day"],
+);
+
+check(
+  "a day with nothing to be assigned to says so rather than saying nobody is",
+  readingOf(slotsOf(EMPTY, "off"), "assigned"),
+  [null, "Not asked · nothing to assign"],
+);
+
+check(
+  "a half-assigned day counts the records rather than the people",
+  readingOf(
+    slotsOf(
+      day({
+        travel: [leg(), leg({ travel_person: [] })],
+        accommodation_booking: [],
+      }),
+      "travel",
+    ),
+    "assigned",
+  ),
+  ["partial", "1 of 2 records have somebody"],
 );
 
 console.log(`\n${ran - failed} passed, ${failed} failed`);

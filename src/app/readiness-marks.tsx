@@ -1,6 +1,5 @@
 import type { TravelMode } from "@/lib/supabase/types";
 import type { ReadinessSlot, ReadinessState, Requirement } from "@/lib/tour/readiness";
-import { readinessSentence } from "@/lib/tour/readiness";
 
 /**
  * The five marks on the end of a Tour view row (M2-44) — is this Day ready, and if not, where.
@@ -279,7 +278,8 @@ const GLYPH: Record<Exclude<Requirement, "travel">, Glyph> = {
   assigned: PEOPLE,
 };
 
-const TONE: Record<ReadinessState, string> = {
+/** Exported so the sheet's rows are tinted by the same table the marks are (M2-51). */
+export const TONE: Record<ReadinessState, string> = {
   missing: "text-faint",
   partial: "text-unresolved",
   done: "text-green",
@@ -288,15 +288,56 @@ const TONE: Record<ReadinessState, string> = {
 /** 14px, which is what the artboard ships. The slot is 14px whether or not anything is in it. */
 const SIZE = 14;
 
-function Mark({ glyph, state, id }: { glyph: Glyph; state: ReadinessState; id: string }) {
+/**
+ * One mark, named by its requirement (M2-51).
+ *
+ * The cluster drew these inline until the sheet needed the same five glyphs a size up, and two
+ * copies of "which glyph is a travel slot" is one more than this app should have — the travel
+ * slot's fallback to `flight` is a claim about `travel.mode`'s own default and belongs in exactly
+ * one place.
+ */
+export function ReadinessMark({
+  requirement,
+  state,
+  mode,
+  size = SIZE,
+  id,
+}: {
+  requirement: Requirement;
+  state: ReadinessState;
+  mode: TravelMode | null;
+  size?: number;
+  id: string;
+}) {
+  return (
+    <Mark
+      glyph={requirement === "travel" ? MODE[mode ?? "flight"] : GLYPH[requirement]}
+      state={state}
+      size={size}
+      id={id}
+    />
+  );
+}
+
+function Mark({
+  glyph,
+  state,
+  size = SIZE,
+  id,
+}: {
+  glyph: Glyph;
+  state: ReadinessState;
+  size?: number;
+  id: string;
+}) {
   const masked = state === "done" && glyph.knockout !== undefined;
 
   return (
     <svg
       aria-hidden
       focusable="false"
-      width={SIZE}
-      height={SIZE}
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -343,38 +384,30 @@ function Mark({ glyph, state, id }: { glyph: Glyph; state: ReadinessState; id: s
  * than a missing element, and that is the whole of what keeps the column straight.
  *
  * `print:hidden`, on the changed dot's argument: a printed tour list has no reader who can act on
- * a gap. The sentence goes with the glyphs rather than being left behind in the accessible name of
- * a printed page.
+ * a gap.
+ *
+ * **It says nothing out loud, which is a change M2-51 made and not the state M2-44 shipped.** The
+ * sr-only sentence used to live here, because the cluster was the only thing there was; it is now
+ * inside a button, and a button's own contents ARE its accessible name. Left here it would be that
+ * name, and then a Day with no gaps would have a nameless button on it — `readinessSentence`
+ * returns null for exactly that Day. So the sentence moved to `ReadinessTrigger`, which can say
+ * both halves and always has something to say.
  */
 export function ReadinessCluster({ slots, dayId }: { slots: ReadinessSlot[]; dayId: string }) {
-  const sentence = readinessSentence(slots);
-
   return (
-    <span className="shrink-0 print:hidden">
-      {/* Only what is not done, and nothing at all on a Day with no gaps — the row's accessible
-          name is already the day, the place and the day type, and five more nouns on every row of
-          a ready tour is noise rather than information. */}
-      {sentence && <span className="sr-only">{sentence}</span>}
-      <span aria-hidden className="flex items-center gap-1.5">
-        {slots.map((slot) => (
-          <span
-            key={slot.requirement}
-            className="flex size-3.5 shrink-0 items-center justify-center"
-          >
-            {slot.state !== null && (
-              <Mark
-                glyph={
-                  slot.requirement === "travel"
-                    ? MODE[slot.mode ?? "flight"]
-                    : GLYPH[slot.requirement]
-                }
-                state={slot.state}
-                id={`ko-${dayId}-${slot.requirement}`}
-              />
-            )}
-          </span>
-        ))}
-      </span>
+    <span aria-hidden className="flex shrink-0 items-center gap-1.5 print:hidden">
+      {slots.map((slot) => (
+        <span key={slot.requirement} className="flex size-3.5 shrink-0 items-center justify-center">
+          {slot.state !== null && (
+            <ReadinessMark
+              requirement={slot.requirement}
+              state={slot.state}
+              mode={slot.mode}
+              id={`ko-${dayId}-${slot.requirement}`}
+            />
+          )}
+        </span>
+      ))}
     </span>
   );
 }

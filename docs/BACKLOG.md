@@ -6727,6 +6727,68 @@ night, the 3rd: Seaward Beach Hotel.` and swaps the Ventura `createsNoneSaying` 
       `ci.yml` line" recurrence; a broken probe still travels as far as CI rather than stopping at
       the push, and moving that is a change to the hook's contract rather than to this one.
 
+- [x] **M2-51** The readiness cluster says a Day is not ready and never what is wrong with it, so
+      the screen that finally answers "what is still missing" answers it five glyphs at a time and
+      no further. Designed on the canvas at
+      (private design canvas, not published), which carries six
+      artboards: the phone Tour view with the sheet open, the wide-screen placement, the day
+      editor's banner and field marks, the Venue picker, the booking editor, and the grammar sheet
+      the other five are drawn against. This entry owns the first artboard only; the editor half is
+      M2-49 and the two pickers are not yet raised.
+      **Tapping the cluster opens a sheet naming all five requirements, the done ones included.**
+      Not a tooltip per glyph, which was the shape asked for and is the wrong one twice over: a
+      14px mark is well under the 44px this app is built to, and five of them would put five hit
+      areas inside a row that is already one link. One target, one sheet, five rows.
+      **A reading is a label rather than a sentence** — `Missing: Contact`, `Set 21:00`,
+      `Not asked · show days`. **They are NOT `readinessSentence`'s words and this entry claimed they
+      were**, which PR #93's review caught against the probe's own checked-in expectations: that
+      helper names REQUIREMENTS, lowercase, across `Missing:` and `Half done:`, and these name FIELDS
+      under `Missing:` alone. The difference is granularity and is the point of the sheet — but it
+      costs something real and unresolved: a screen reader hears "Half done: venue" on the button and
+      "Missing: Contact" in the row it opens. Reconciling them means changing what
+      `readinessSentence` says, which is a task of its own.
+      **The sheet exists because grey is ambiguous and cannot stop being.** `missing` is `faint` and
+      `partial` is `unresolved`, which M2-44 settled; at 14px that grey cannot say whether it is a
+      gap or a requirement that does not apply, and the cluster deliberately draws nothing for the
+      second. So the sheet draws no glyph either where nothing was asked, and the grey glyph means
+      exactly one thing on both surfaces.
+      **The cluster has to leave the anchor, and that is the structural cost.** A button inside an
+      `<a>` is invalid and browsers disagree about it, so the trailing column becomes a sibling of
+      the link and the row's surface, border and padding move up to the `<li>`. `day-row.tsx` says
+      the anchor wraps the row's contents so "each item holds exactly one thing to press"; that
+      sentence stops being true here and is corrected rather than left. Hover moves with it —
+      `has-[a:hover]` on the row, so the tint still means the link and not the cluster.
+      **One column widens: `accommodation(name)`.** The hotel reading names the place, which is the
+      one detail on the sheet that is not already in the two readiness selects. Nothing else does —
+      the venue reading says which field is missing rather than who to ring, so `person` stays
+      unembedded and the constraint-name problem `source` and `person` share (M2-01) stays out.
+      **The wide screen gets a bottom sheet with a max width, not the row-anchored popover the
+      artboard draws.** Anchoring wants a measured position per row and is a second layout; the
+      artboard keeps it and this does not build it. Recorded rather than quietly dropped.
+      **PR #93's review found the touch target and it was the expensive one.** Lifting `px-gutter`
+      and `py-3` from the link to the `<li>` takes the padding out of the ANCHOR's box, and
+      `items-stretch` stretches a flex child to the container's CONTENT box — the box the padding
+      just left. The anchor became 248×37 inside a 390×61 row: the gutters and the bands above and
+      below every row stopped navigating, and 37px is under the 44px floor. It shipped under a
+      comment of mine saying the touch target had followed, and my own measurement missed it because
+      every figure I took was a WIDTH. The padding is now split across the two children instead.
+      **Four other corrections.** `wallTimeLabel` no longer matches `HH:MM` as a prefix — PR #47
+      anchored the regex at both ends — so a comment warning about truncation described a hazard the
+      repo had retired. The schedule reading called `events.find` over an embed with no `.order()`,
+      which is heap order, while the same screen's today row resolves the first set by INSTANT
+      through `setTimeOf`; two implementations of "which set is first" is one more than this app
+      should have, so it calls that helper, which is PR #78's conclusion about `firstMode` one
+      requirement over. The backdrop test closed the dialog on a keyboard-activated click, which
+      reports `clientX/clientY` of 0,0. And the trigger was 26px in a file whose own argument is that
+      14px is too small; it takes `globals.css`'s `touch-target`, which overhangs rather than
+      occupying layout.
+      **`probe:readiness` goes 55 to 57**, and the two new cases are the ordering ones. Mutation
+      tested: restoring the `find` reports 55 passed, 2 failed, and the two are exactly those.
+      **The three questions M2-44 left open are untouched** — accommodation not asked on the last
+      Day, travel asked on travel Days only, venue and schedule on show Days only. The sheet now
+      states each of them out loud where the cluster only implied them, which makes them easier to
+      argue with and is not an argument.
+
 ---
 
 ## Deliberately not doing

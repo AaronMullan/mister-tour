@@ -25,6 +25,7 @@ import {
 import { canAdminTour } from "@/lib/tour/source";
 import { type DayViewStamps, changedSince, lastViewedAt } from "@/lib/tour/day-view";
 
+import { ReadinessSheetProvider } from "./readiness-sheet";
 import { signOut } from "./auth/actions";
 import { DayRow } from "./day-row";
 import { TourNotes } from "./tour-notes";
@@ -389,41 +390,52 @@ function DayList({
   const groups = groupByLeg(days);
   const hasLegs = groups.some((group) => group.leg !== null);
 
+  /*
+   * One sheet for the whole list rather than one per row (M2-51). Eight dialogs in the document to
+   * show at most one of them is eight sets of glyphs and eight `showModal` effects; the provider
+   * holds the open Day and the rows hand it what to draw, so nothing here has to look anything up.
+   *
+   * It wraps the list even for a reader with no readiness at all — the provider renders a closed
+   * dialog and no trigger ever calls it, which costs an empty element and keeps this function from
+   * growing a branch that exists only to save one.
+   */
   return (
-    <div className="flex flex-col">
-      {groups.map((group, index) => {
-        const headingId = `leg-${group.days[0].id}`;
-        const breaksFromALeg = group.leg === null && hasLegs && index > 0;
+    <ReadinessSheetProvider>
+      <div className="flex flex-col">
+        {groups.map((group, index) => {
+          const headingId = `leg-${group.days[0].id}`;
+          const breaksFromALeg = group.leg === null && hasLegs && index > 0;
 
-        return (
-          <section key={group.days[0].id} aria-labelledby={group.leg ? headingId : undefined}>
-            {group.leg ? (
-              <div id={headingId} role="heading" aria-level={2} className="px-gutter pt-5 pb-2">
-                <SectionRule label={group.leg} />
-              </div>
-            ) : (
-              breaksFromALeg && (
-                <div className="px-gutter pt-5 pb-2">
-                  <span aria-hidden className="bg-rule block h-px" />
+          return (
+            <section key={group.days[0].id} aria-labelledby={group.leg ? headingId : undefined}>
+              {group.leg ? (
+                <div id={headingId} role="heading" aria-level={2} className="px-gutter pt-5 pb-2">
+                  <SectionRule label={group.leg} />
                 </div>
-              )
-            )}
-            <ol aria-label={breaksFromALeg ? "Days not in a leg" : undefined}>
-              {group.days.map((day) => (
-                <DayRow
-                  key={day.id}
-                  day={day}
-                  isToday={day.id === todayId}
-                  setTime={day.id === todayId ? setTime : null}
-                  changed={changedSince(day.updated_at, viewed.get(day.id))}
-                  readiness={readiness.get(day.id) ?? null}
-                />
-              ))}
-            </ol>
-          </section>
-        );
-      })}
-    </div>
+              ) : (
+                breaksFromALeg && (
+                  <div className="px-gutter pt-5 pb-2">
+                    <span aria-hidden className="bg-rule block h-px" />
+                  </div>
+                )
+              )}
+              <ol aria-label={breaksFromALeg ? "Days not in a leg" : undefined}>
+                {group.days.map((day) => (
+                  <DayRow
+                    key={day.id}
+                    day={day}
+                    isToday={day.id === todayId}
+                    setTime={day.id === todayId ? setTime : null}
+                    changed={changedSince(day.updated_at, viewed.get(day.id))}
+                    readiness={readiness.get(day.id) ?? null}
+                  />
+                ))}
+              </ol>
+            </section>
+          );
+        })}
+      </div>
+    </ReadinessSheetProvider>
   );
 }
 
