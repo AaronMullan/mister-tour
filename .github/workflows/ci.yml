@@ -82,9 +82,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Pinned, and to the version `database.types.ts` was generated with. This said `latest` until
+      # "Generated types are current" below went red on PR #103, which touches no migration and no
+      # type. Read out of that job's log: the newer generator's output is unformatted — each
+      # `Row`/`Insert`/`Update` field list on one line, ragged indentation, mixed quoting — so it
+      # reads as a formatting pass gone missing rather than a new style. Run on 2.115.0 against the
+      # local stack: the generator's output is byte-identical to the checked-in file. Moving this
+      # means regenerating that file with the same version in the same PR; the file is in
+      # `.prettierignore`, so nothing will tidy what a newer generator prints. Nothing proposes
+      # moving it either — Dependabot bumps `uses:` refs and not a `with: version:` — so M1d-08
+      # owns the re-test. `npm run db:types` uses whatever CLI is on the PATH, not this pin.
       - uses: supabase/setup-cli@v3
         with:
-          version: latest
+          version: 2.115.0
 
       - name: Start Postgres and apply migrations
         run: supabase db start
@@ -139,7 +149,7 @@ jobs:
           supabase gen types --lang=typescript --local --schema public \
             > /tmp/database.types.ts
           if ! diff -u src/lib/supabase/database.types.ts /tmp/database.types.ts; then
-            echo "::error::src/lib/supabase/database.types.ts is stale. Run: npm run db:types"
+            echo "::error::src/lib/supabase/database.types.ts is stale. Run: npm run db:types (Supabase CLI 2.115.0, the version CI pins)"
             exit 1
           fi
           echo "Generated types match the schema."

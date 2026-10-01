@@ -2081,6 +2081,40 @@ travel`; `tour(tour_person(…))` alone → `42501 … tour_person`; the five gr
       believes is latest, which is the fact every theory above was trying to infer. Check the
       publish date and the run history too — but after, not instead, and check whether this entry
       already answered it.
+      **A fourth hold since M1d-09, and not one Dependabot can see:** the Supabase CLI is pinned to
+      2.115.0 in `ci.yml` because a newer `gen types` prints the checked-in types file unformatted.
+      Re-test it with the three above.
+- [x] **M1d-09** Two CI gates went red on `main`'s own state with no change on our side, so every
+      PR failed them. Found on PR #103, which touches neither a dependency nor a migration.
+      **Audit.** `npm audit --audit-level=high` reported five advisories on 2026-09-30: `next`
+      16.2.0–16.3.5 critical (GHSA-vcvr-r3jv-pc5j, remote code execution in `next/og`
+      `ImageResponse`), and `undici`, `sharp`, `brace-expansion` and `js-yaml` high. `next` and
+      `eslint-config-next` go from 16.3.3 to 16.3.8 and `npm audit fix` moved the other four in the
+      lockfile; the audit then reports 0. Nothing under `src/` imports `next/og`, by grep, so the
+      critical one was probably not reachable here — a grep and not an analysis. Dependabot's open
+      Next PR (#101) targets 16.3.4, which is inside the vulnerable range, so it would not have
+      cleared this.
+      **Generated types.** The Database job installed the Supabase CLI at `latest`, and the newer
+      generator prints `database.types.ts` unformatted — read out of PR #103's job log: each
+      `Row`/`Insert`/`Update` field list on one line, ragged indentation, mixed quoting. So the
+      byte-for-byte diff failed while migrations, both SQL suites and the drift check passed. CI
+      is pinned to 2.115.0, the version whose output was run against the local stack and matches
+      the checked-in file exactly. The job log does not print what `latest` resolved to;
+      `npm view supabase dist-tags` gives 2.119.0, published 2026-09-30T21:36Z, nine hours before
+      that job ran. Which of 2.116–2.119 introduced it is not established.
+      **The pin is CI's alone and nothing will propose moving it.** `npm run db:types` uses
+      whatever CLI is on the PATH, so a local upgrade followed by a migration regenerates the file
+      unformatted and CI refuses it; the error line names the pinned version now. Dependabot bumps
+      `uses:` refs and not a `with: version:`, so M1d-08 owns re-testing this hold with the others.
+      UNVERIFIED: whether the pin also holds back the Postgres image `supabase db start` pulls.
+      **Reviewed adversarially (PR #104): no blocking defect, five findings.** Three fixed — the
+      ci.yml comment and this entry described the format change wrongly, and the `UNVERIFIED` on
+      the version was answerable. One deferred to M1d-08, above. One rejected: sixteen new `libc`
+      fields on `@img/sharp-*` lockfile entries are metadata written by a newer npm, and CI's
+      `npm ci` on Node 24 passed with them.
+      **Run on the bumped tree:** format, lint, typecheck from a clean `.next`, `next build`,
+      `probe:pure`, and a `next start` answering `/`, `/auth/sign-in` and `/s/bogus`. No screen was
+      driven in a browser on 16.3.8.
 
 ---
 
