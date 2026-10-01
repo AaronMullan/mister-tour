@@ -917,3 +917,324 @@ export async function unassignFromBooking(
     { revalidate: `/day/${dayId}`, stampDay: dayId },
   );
 }
+
+/* The Venue (M2-49) --------------------------------------------------------------------------- */
+
+/**
+ * The Venue this Day is at, and who to ring there.
+ *
+ * **Nothing under `src/` wrote `venue` or `venue_person` before this.** Grepped rather than
+ * recalled: `from("venue")` was one `select` in `grounding.ts`, and the only write path was
+ * `public.apply_changeset` approving an extracted proposal. So an address somebody simply knows had
+ * to travel through `/chat` or through a hand-written `UPDATE`, and on this tour it went through
+ * the second — production's `venue` rows and `supabase/seed.sql` have disagreed ever since.
+ *
+ * **The write rule is `venue`'s own and it is organization-wide**, where every other action in this
+ * file is Day-scoped: `venue_update_org_admin` tests `private.is_org_admin`, meaning admin of at
+ * least one Tour in the organization, and a Venue outlives any one of them.
+ *
+ * **That is a wider rule than this route's gate, and the gate is still the right guard — which is a
+ * correction to M2-49's entry rather than a concession to it.** The entry expected this task to
+ * need a `public.is_org_admin` wrapper, the way M1c-07 needed `public.can_admin_day`, or else to
+ * accept a narrower question and hide a control the policy would admit. Neither is so, because the
+ * narrower question *implies* the wider one here. `can_admin_day` resolves to
+ * `is_tour_admin(day.tour_id)`; `is_org_admin(O)` is "admin of at least one Tour in O"; and
+ * `day_venue_id_fkey` has been the composite `(venue_id, organization_id)` since M1a-09, so the
+ * linked Venue is necessarily in the same organization as the Day. Administering this Day's Tour is
+ * therefore sufficient for the venue policies, and the editor page already refuses anybody else at
+ * the door. Nothing is drawn that RLS would refuse, and no new function was written to establish it.
+ *
+ * **That gate is the page's and not these actions'.** None of the three calls `can_admin_day`; what
+ * guards a POST is the venue policy alone, as for every Server Function here (AGENTS.md). So an
+ * admin of one Tour who is a plain member of another can POST one of these with the second Tour's
+ * Day and it writes — which is the policy's own answer, since that Venue is in their organization,
+ * and not something the page gate was ever stopping. Read off the code by PR #103's review, not run.
+ *
+ * **`rls.sql` asserts the `venue` write pair for the first time here.** Its venue-side write
+ * assertions were all on `venue_person`, so "the rule is already in the database" leaned on a rule
+ * the suite never ran. A crew member's UPDATE matching zero rows and an admin's matching one are
+ * both asserted now, which is what makes the paragraph above checkable rather than argued.
+ */
+
+/**
+ * The Venue on this Day, read under RLS — never the id the form sent.
+ *
+ * Every other action here pairs two ids in one predicate (`.eq("id", …).eq("day_id", …)`) and
+ * `venue` cannot: it carries no `day_id`, because a Venue belongs to the organization and is linked
+ * from as many Days as play there. So the Day is the authority and the Venue is derived from it,
+ * which is stronger than a pairing check — there is no venue id on these forms at all.
+ *
+ * What that closes is the same thing `unassignFromTravel` closes and it is not nothing. An org
+ * admin may write every Venue in the organization, so a POST naming another Venue would not be
+ * refused by RLS; it would be written, and then this Day's sheet revalidated for an edit made
+ * somewhere else entirely.
+ */
+async function venueOfDay(
+  supabase: SignedInPerson["supabase"],
+  dayId: string,
+): Promise<
+  | { ok: true; venueId: string; organizationId: string }
+  | { ok: false; error: PostgrestError | null }
+> {
+  const { data, error } = await supabase
+    .from("day")
+    .select("venue_id, organization_id")
+    .eq("id", dayId)
+    .maybeSingle();
+
+  if (error) {
+    return { ok: false, error };
+  }
+
+  // Unreadable, gone, or a Day with no Venue linked: all three are "there is no Venue to write",
+  // which is the same collapse the rest of this file makes and the same answer the reader gets.
+  if (!data?.venue_id) {
+    return { ok: false, error: null };
+  }
+
+  return { ok: true, venueId: data.venue_id, organizationId: data.organization_id };
+}
+
+/**
+ * A whole number out of a caller-supplied form — the first this file has read.
+ *
+ * **Bounded by what the column can hold and not by what a room can hold.** `venue.capacity` is
+ * `integer` with no CHECK, so 2,147,483,648 is `22003 value out of range` from Postgres — an error
+ * naming a type rather than a mistake — and a fraction is `22P02`. Both are refusals a reader can
+ * act on, so they are made here where the number is known. Plausibility is deliberately not
+ * policed: a venue on this app runs from a forty-seat back room to a festival field, and a guess at
+ * where a typed figure stops being a room would refuse a real one.
+ *
+ * **The column has no CHECK and this guard is therefore the app's and not the database's**, which
+ * matters because the app is not the only writer: `public.apply_changeset` writes `capacity` from
+ * an extracted proposal, and `extract.ts` types it as `z.number().int()` with no lower bound. So a
+ * model may still propose `0`. Recorded against M2-49 rather than fixed here — a CHECK belongs with
+ * one pass over every numeric column extraction can write (`capacity`, `room_count`, `sort_order`,
+ * `day_offset`, `arrive_day_offset`), not with one screen.
+ */
+type Counted = { ok: true; value: number | null } | { ok: false; message: string };
+
+const INT4_MAX = 2_147_483_647;
+
+function counted(formData: FormData, name: string, label: string): Counted {
+  const raw = formData.get(name);
+
+  if (typeof raw !== "string" || raw.trim().length === 0) {
+    return { ok: true, value: null };
+  }
+
+  const trimmed = raw.trim();
+  // Digits only before `Number` sees it, because `Number` reads far more than a count of people.
+  // Run against this predicate by PR #103's review: `1e3`, `0x10`, `0b101`, `.5e1` and `+5` were
+  // all accepted and stored as 1000, 16, 5, 5 and 5 under a box still showing what was typed.
+  const value = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+
+  if (!Number.isInteger(value) || value < 1 || value > INT4_MAX) {
+    return {
+      ok: false,
+      message: `“${trimmed}” isn't a ${label}. Give a whole number of people, or leave it blank.`,
+    };
+  }
+
+  return { ok: true, value };
+}
+
+/**
+ * The Venue's own fields — address, capacity, time zone and notes.
+ *
+ * **One form and one Save, where M2-49's entry argued for one field at a time.** The entry's
+ * reasoning is sound and lands somewhere else: a Venue outlives the Tour, so a fat-fingered address
+ * is a driver's problem next year, and that argues for care rather than for four Save buttons. Four
+ * columns describing one record is what `saveTravel` above already is — eleven of them — and M2-39
+ * exists precisely because this screen has too many identical Save buttons already. Care is bought
+ * instead by the thing that makes a partial write impossible: every field is validated before
+ * anything is written, and a refusal writes none of them.
+ *
+ * **Four columns and not the seven, and the three left out are the Venue's identity.** `name`,
+ * `city` and `country` are what a Venue *is*, and the place to type them is where a Venue is named
+ * — the picker's NEW VENUE, on the Venue picker artboard of M2-51's canvas, and is not this task.
+ * Renaming an organization-wide record from one Day's editor is a heavier act than the card it
+ * sits on implies. The four that are here are every column extraction can propose that is not
+ * identity, which is the test M2-49's entry set: `timezone` and `capacity` are in
+ * `GROUNDING_VENUE_COLUMNS`, so a model may write both, and until now no human could correct
+ * either.
+ *
+ * **No `stampDay`, and this is the one write on this screen without one.** `stampDay` stops the
+ * editor marking its own work as news, and there is no news to suppress: `private.touch_day_updated_at`
+ * hangs on `event` alone, so nothing here moves `day.updated_at` and no "changed since you last
+ * read this" marker appears for the crew. Passing it anyway would suppress a marker somebody
+ * else's edit had earned. That the crew see nothing at all is M2-32's defect — the promoter's
+ * Share Link footer *does* move, because `updatedStampOf` reads `venue.updated_at` and `anon` is
+ * granted `address` — and it is recorded there rather than answered here, because the answer is a
+ * second stamp `anon` cannot read.
+ */
+export async function saveVenue(_previous: WriteState, formData: FormData): Promise<WriteState> {
+  const dayId = text(formData, "day_id");
+  const read = boundedFields(formData, ["address", "timezone", "notes"] as const);
+
+  if (!read.ok) {
+    return read.refusal;
+  }
+
+  if (!dayId) {
+    return { status: "failed", message: FAILED };
+  }
+
+  const capacity = counted(formData, "capacity", "capacity");
+
+  if (!capacity.ok) {
+    return { status: "refused", message: capacity.message };
+  }
+
+  // Checked against `Intl` and written back in `Intl`'s spelling, exactly as `saveTravel` does with
+  // a leg's two ends. Blank clears it, which is a real value: nobody has recorded the Venue's zone.
+  const timezone = read.values.timezone === null ? null : resolveTimeZone(read.values.timezone);
+
+  if (read.values.timezone !== null && timezone === null) {
+    return {
+      status: "refused",
+      message: `“${read.values.timezone}” isn't a time zone. Use an IANA name like America/Los_Angeles, or leave it blank.`,
+    };
+  }
+
+  return write(
+    async ({ supabase }) => {
+      const venue = await venueOfDay(supabase, dayId);
+
+      if (!venue.ok) {
+        return { data: venue.error ? null : [], error: venue.error };
+      }
+
+      return supabase
+        .from("venue")
+        .update({
+          address: read.values.address,
+          capacity: capacity.value,
+          timezone,
+          notes: read.values.notes,
+        })
+        .eq("id", venue.venueId)
+        .select("id");
+    },
+    { revalidate: `/day/${dayId}` },
+  );
+}
+
+/**
+ * Attach a Person to this Venue as a contact.
+ *
+ * **The pool is every Person this reader can read, which is wider than the assignment picker's on
+ * purpose.** That one offers the Tour's own People and `page.tsx` argues why; a venue contact is
+ * deliberately *not* on the Tour — that is what distinguishes them (M1c-07) — so offering only the
+ * crew would offer exactly the wrong list. `visibleDirectory` is `person` under RLS, which is
+ * `person_select_colleague` plus `person_select_venue_contact`: the reader's colleagues, and the
+ * contacts at every Venue they can see. The second half is the useful one and is not hypothetical —
+ * on the deployed tour one promoter's rep is already the contact at two different Venues.
+ *
+ * **Creating a new Person is not here and cannot be**, which is M2-33's limit rather than this
+ * task's omission. The only creation path is `createPerson`, which writes a `tour_person` row
+ * unconditionally, so it would put the promoter's box office on the tour. The card says so under
+ * the picker rather than leaving somebody hunting for a name.
+ *
+ * **`organization_id` off the Day and never off the Person**, for `assignToTravel`'s reason:
+ * `venue_person` carries composite keys to both `venue` and `person`, so Postgres checks the other
+ * against whichever this reads and a cross-tenant pairing is refused rather than written.
+ *
+ * `venue_person_unique_per_venue` is `(venue_id, person_id)`, so the same human twice is a `23505`
+ * and comes back as `ALREADY_THERE`. The card drops anybody already attached from the picker, which
+ * is about the control rather than about correctness — the constraint is what makes it safe.
+ */
+export async function addVenueContact(
+  _previous: WriteState,
+  formData: FormData,
+): Promise<WriteState> {
+  const dayId = text(formData, "day_id");
+  const personId = text(formData, "person_id");
+  const role = bounded(formData, "role");
+
+  if (!role.ok) {
+    return overLength("role", role);
+  }
+
+  if (!dayId || !personId) {
+    return { status: "failed", message: "Pick who to add." };
+  }
+
+  return write(
+    async ({ supabase }) => {
+      const venue = await venueOfDay(supabase, dayId);
+
+      if (!venue.ok) {
+        return { data: venue.error ? null : [], error: venue.error };
+      }
+
+      return supabase
+        .from("venue_person")
+        .insert({
+          venue_id: venue.venueId,
+          person_id: personId,
+          role: role.value,
+          organization_id: venue.organizationId,
+        })
+        .select("id");
+    },
+    { revalidate: `/day/${dayId}` },
+  );
+}
+
+/**
+ * Take a contact off this Venue.
+ *
+ * **The Venue is verified rather than the Day**, which is the difference from `unassignFromTravel`
+ * and follows from the paragraph on `venueOfDay`: a `venue_person` row has no Day, so the check
+ * that means something is that the row belongs to the Venue this Day is at.
+ *
+ * **Removing the link does not remove the Person**, and that is the whole of the correction path
+ * for a wrong role: take the contact off and add them again with the right one. There is no role
+ * editor here for `assignment-list.tsx`'s reason — it has no seat editor either — and the row a
+ * mistake leaves behind is a link rather than a human.
+ */
+export async function removeVenueContact(
+  _previous: WriteState,
+  formData: FormData,
+): Promise<WriteState> {
+  const dayId = text(formData, "day_id");
+  const contactId = text(formData, "contact_id");
+
+  if (!dayId || !contactId) {
+    return { status: "failed", message: FAILED };
+  }
+
+  return write(
+    async ({ supabase }) => {
+      const venue = await venueOfDay(supabase, dayId);
+
+      if (!venue.ok) {
+        return { data: venue.error ? null : [], error: venue.error };
+      }
+
+      const { data: row, error: readError } = await supabase
+        .from("venue_person")
+        .select("id, venue_id")
+        .eq("id", contactId)
+        .maybeSingle();
+
+      if (readError) {
+        return { data: null, error: readError };
+      }
+
+      // Unreadable, gone, or attached to another Venue: all three are "no row to remove".
+      if (!row || row.venue_id !== venue.venueId) {
+        return { data: [], error: null };
+      }
+
+      return supabase
+        .from("venue_person")
+        .delete()
+        .eq("id", contactId)
+        .eq("venue_id", venue.venueId)
+        .select("id");
+    },
+    { revalidate: `/day/${dayId}` },
+  );
+}

@@ -6642,7 +6642,7 @@ night, the 3rd: Seaward Beach Hotel.` and swaps the Ventura `createsNoneSaying` 
       booking's own details — passes every one of them. `leavesAlone` is the file's own helper for
       that, used twice already; using it here wants the booking id in `FIXTURE`. Recorded rather
       than changed, because it alters what the case asserts rather than correcting it.
-- [ ] **M2-49** A Venue cannot be edited directly from anywhere in the app, so an address a human
+- [x] **M2-49** A Venue cannot be edited directly from anywhere in the app, so an address a human
       simply knows has to travel through an extraction or through SQL. Raised from use: the Tidewater
       Music Hall address was in somebody's head, and what put it on the tour was a hand-written
       `UPDATE` against production — so production's `venue` row now differs from `supabase/seed.sql`,
@@ -6711,6 +6711,70 @@ night, the 3rd: Seaward Beach Hotel.` and swaps the Ventura `createsNoneSaying` 
       through `updatedStampOf`, while `changedSince` reads `day.updated_at`, stamped by a trigger on
       `event` alone, and does not move for the crew. That is M2-32's defect with its two readers the
       wrong way round.
+      **What shipped.** The VENUE card on the day editor is typeable: `saveVenue` writes `address`,
+      `capacity`, `timezone` and `notes`, and `addVenueContact` and `removeVenueContact` write the
+      `venue_person` link. The affordance is M2-51's DAY EDITOR GAPS artboard, which draws this card
+      with an ADDRESS field and a CONTACT row carrying ADD; CHANGE beside the LINKED badge is the
+      Venue picker and is still not built or raised.
+      **Four columns and not the seven this entry argued for.** `name`, `city` and `country` say
+      which Venue this is, and renaming an organization-wide record from one Day's editor is a
+      heavier act than the card implies; they belong to the picker's NEW VENUE branch. The four that
+      shipped are every column extraction can propose that is not identity, which is the test this
+      entry set, so `timezone` and `capacity` are no longer writable by a model and uncorrectable by
+      a human.
+      **One form and one Save, where this entry argued for a field at a time.** Care is bought by
+      validating every field before anything is written, so a refusal writes none of them. Driven in
+      a browser against `next dev` as the seeded Tour admin: a capacity of `about 600` and a zone of
+      `Pacific Time` were each refused with the row's `updated_at` unmoved and all four boxes still
+      holding what was typed, and a valid save wrote all four.
+      **No wrapper function was needed, which corrects this entry.** `can_admin_day` is admin of
+      this Day's Tour, `is_org_admin` is admin of at least one Tour in the organization, and
+      `day_venue_id_fkey` is composite on `organization_id`, so the narrower question implies the
+      wider one and the editor's existing gate is sufficient. `rls.sql` asserts the `venue` write
+      pair for the first time — a crew UPDATE and DELETE matching zero rows, a crew INSERT refused,
+      an admin UPDATE reaching both fixture Venues — and goes to 189 write assertions.
+      **`rls.sql` had an assertion that could not fail, and this task found it by mutating it.**
+      `crew adds a Venue contact` read a temp table inside its own `set local role authenticated`,
+      which raises the same `42501` its handler catches, so it reported `refused` with the JWT
+      pointed at the admin the policy admits. The ids are read into variables first now.
+      **The forms carry no venue id.** `venueOfDay` derives the Venue from the Day under RLS,
+      because an org admin may write every Venue in the organization and a POST naming another one
+      would be written rather than refused.
+      **One cosmetic divergence, the same one `day-city.tsx` records.** The boxes are controlled, so
+      after a save they hold what was typed and not what was stored: `america/los_angeles` was
+      written as `America/Los_Angeles` and the box kept the lower-case spelling until the next load.
+      **The seed divergence is left standing, on purpose.** Read from production on 2026-09-30: it
+      is not one address. Three Venues carry an address, Alder Creek carries notes, four carry
+      contacts and a sixth Venue, Folktale Winery, exists with a `source_id` — most of it from
+      approved extractions, which is the route `supabase/seed.sql` says these columns fill in by.
+      So the seed is the routing as it stood before any advance and production is the living
+      record; back-filling the seed would put recalled addresses into the grounding context ADR
+      0003 keeps clean. What this task changes is that the next hand-known address is typed into
+      the card rather than written as SQL.
+      **Deferred.** A CHECK on `capacity` is M2-52. A role cannot be edited in place — remove the
+      contact and add them again — and creating a contact who is on no Tour is still M2-33.
+      **Reviewed adversarially by a fresh-context agent (PR #103): ten findings, seven fixed, two
+      deferred, one recorded.** No RLS hole. It mutated each venue policy to `true` and watched the
+      matching crew assertion go red, so the new `rls.sql` cases discriminate.
+      Fixed: `counted` handed the raw text to `Number`, so `1e3`, `0x10` and `+5` were stored as
+      1000, 16 and 5 — digits only now. `removeVenueContact` deleted by `id` alone after a separate
+      compare; the delete carries `venue_id` too. Two `rls.sql` comments were false or overclaimed
+      and say what was run now: the fixed contact assertion aborts on a `23505` for an admitted
+      INSERT rather than reporting `inserted`, and both fixture Venues sit on the admin's own Tour,
+      so the 2-row case cannot tell an org-wide rule from a Tour-wide one. A comment cited a
+      `VenueEditor.dc.html` that is not in `design/`. And the header comment in `actions.ts` read
+      as though the page gate guarded a POST; it says now that the venue policy alone does.
+      `page.tsx` called a venue contact somebody on no Tour "by construction"; it is a convention.
+      Deferred to M2-53: a stale editor reverts columns nobody touched. Reproduced by the review —
+      page loaded, `notes` and `capacity` written in SQL, an address typed and saved, and both came
+      back NULL under `saved`. `saveTravel` has the same shape with eleven columns, so the fix is a
+      decision about every whole-record form here and not a line in this one.
+      Deferred to M2-54: `resolveTimeZone` accepts `EST` and stores `America/Panama`.
+      Recorded: adding a crew colleague as a contact makes their `person` row readable across the
+      organization, which the top of this entry already says of any contact and the picker now
+      makes one click. The picker offers colleagues deliberately; a warning under it is M2-33's to
+      weigh with the rest of the contact-creation limit. And the artboard names cited in comments
+      live on M2-51's canvas, which the review could not read from the repo.
 - [x] **M2-50** `npm run probe:nights` ran in no gate. `.github/workflows/ci.yml` listed
       `probe:dates`, `probe:repair`, `probe:travel` and `probe:readiness`; M2-45 added a fifth probe
       and never added the line, which PR #87's review found.
@@ -6822,6 +6886,32 @@ night, the 3rd: Seaward Beach Hotel.` and swaps the Ventura `createsNoneSaying` 
       Day, travel asked on travel Days only, venue and schedule on show Days only. The sheet now
       states each of them out loud where the cluster only implied them, which makes them easier to
       argue with and is not an argument.
+- [ ] **M2-52** No numeric column extraction can write carries a lower bound, so a model may
+      propose a `capacity` of `0` or a negative `room_count` and `apply_changeset` will write it.
+      Raised by M2-49, whose day-editor guard (`counted` in `src/app/day/[id]/edit/actions.ts`)
+      refuses anything under 1 for `venue.capacity` and is the app's rule rather than the
+      database's: `extract.ts` types the field as `z.number().int()` with no minimum and the column
+      has no CHECK. The fix is one pass over every such column — `venue.capacity`,
+      `accommodation_booking.room_count`, `sort_order`, `day_offset`, `arrive_day_offset` — and not
+      one screen's worth, which is why M2-49 did not take it. `day_offset` and `arrive_day_offset`
+      already carry a CHECK, so read those two before writing a third.
+- [ ] **M2-53** A whole-record form on the day editor writes every column it holds, from state
+      seeded when the page loaded, so saving one field reverts the others to what the page last
+      saw. Reproduced on `saveVenue` by PR #103's review: with the editor open, `notes` and
+      `capacity` were written in SQL — standing in for an approved Changeset or a second tab — then
+      an address was typed and saved, and the row came back with both NULL under `saved`.
+      Extraction writing a Venue while a human has its Day open is the ordinary case and not a race
+      to shrug at. `saveTravel` is the same shape with eleven columns. Two fixes and they are
+      different decisions: write only the fields that changed, or carry `updated_at` and refuse a
+      save over a row that has moved. Read by the same review and not run: `bounded` maps a field
+      missing from the POST to `null`, so a request that omits `notes` clears it.
+- [ ] **M2-54** `resolveTimeZone` accepts anything `Intl` accepts and that includes abbreviations.
+      Run on Node 26.7 by PR #103's review: `EST` resolves to `America/Panama`, which has no
+      daylight saving, `PST` to `America/Los_Angeles`, and `Europe/Kyiv` to `Europe/Kiev`. The
+      function's own comment in `src/lib/tour/dates.ts` says it is a typo check and not a claim
+      that the value names a region, so this is a known limit with a sharper example. It matters
+      more since M2-49, because a Venue's zone is organization-wide and outlives the Tour, and the
+      box keeps showing what was typed. UNVERIFIED: what the deployed runtime resolves.
 
 ---
 

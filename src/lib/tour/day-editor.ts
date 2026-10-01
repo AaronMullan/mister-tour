@@ -24,7 +24,7 @@ import { TOUR_DAY_COLUMNS } from "@/lib/tour/day-list";
 export const DAY_EDITOR_COLUMNS = `
   id, date, day_type, leg, city, timezone, notes, venue_id,
   tour(id, name),
-  venue(id, name, city, address, notes,
+  venue(id, name, city, address, capacity, notes, timezone,
         venue_person(id, role, person(id, full_name, phone))),
   event(id, title, starts_at_local, ends_at_local, day_offset, timezone,
         location, notes, sort_order, kind),
@@ -127,6 +127,16 @@ export type EditorDay = {
     name: string;
     city: string | null;
     address: string | null;
+    /*
+     * `capacity` and `timezone` are read because M2-49 writes them, and they are the two that
+     * nothing on this screen prints. Every other venue column here was already drawn by the
+     * read-only card. The pair is the answer to the failure that raised M2-49 from the other side:
+     * both are in `GROUNDING_VENUE_COLUMNS`, so extraction may propose them, and an editor scoped
+     * to the fields a card happens to print would leave two columns a model can write and a human
+     * cannot correct.
+     */
+    capacity: number | null;
+    timezone: string | null;
     notes: string | null;
     venue_person: EditorVenueContact[];
   } | null;

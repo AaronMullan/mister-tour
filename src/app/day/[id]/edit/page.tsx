@@ -5,7 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { DAY_EDITOR_COLUMNS, type EditorDay, canAdminDay, tourDays } from "@/lib/tour/day-editor";
-import { tourMembers } from "@/lib/tour/people";
+import { tourMembers, visibleDirectory } from "@/lib/tour/people";
 import { shareLinksFor } from "@/lib/tour/share-admin";
 import { dayAndMonthLabel, fullDateLabel, parseCalendarDate, weekdayLabel } from "@/lib/tour/dates";
 import { placeOf, titleOf } from "@/lib/tour/day-list";
@@ -20,6 +20,7 @@ import { DayNotes } from "./day-notes";
 import { ScheduleEditor } from "./schedule-editor";
 import { ShareLinks } from "./share-links";
 import { TravelEditor } from "./travel-editor";
+import { VenueCard, type DirectoryOption } from "./venue-card";
 import { VisibilityToggle } from "./visibility-toggle";
 
 /**
@@ -101,7 +102,7 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
     redirect(`/day/${id}`);
   }
 
-  const [days, shareLinks, members] = await Promise.all([
+  const [days, shareLinks, members, directory] = await Promise.all([
     tourDays(supabase, day.tour?.id ?? ""),
     /*
      * `new Date()` is read here, once, and passed down — rather than inside `shareLinksFor`, so the
@@ -121,6 +122,19 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
      * a row this screen cannot label the moment the page reloads.
      */
     tourMembers(supabase, day.tour?.id ?? ""),
+    /*
+     * Who may be a venue contact (M2-49): every Person this reader can read, which is deliberately
+     * the list the assignment picker above refuses. The two questions are different. Being on a
+     * flight is a fact about the touring party, so that picker offers the Tour and nobody else; a
+     * venue contact is by convention somebody on no Tour (M1c-07), so the roster is exactly the
+     * wrong list. `visibleDirectory` writes no filter and needs none — it is `person` under RLS,
+     * which is `person_select_colleague` plus `person_select_venue_contact` (docs/adr/0002).
+     *
+     * Read on every load of this route rather than only for a Day that has a Venue, because the
+     * three reads above are already one round trip and a fourth in the same `Promise.all` costs
+     * less than a second one conditioned on the first. The card drops it when there is no Venue.
+     */
+    visibleDirectory(supabase),
   ]);
 
   const candidates: Candidate[] = members
@@ -130,6 +144,17 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
       full_name: member.person!.full_name,
       role: member.role,
     }));
+  /*
+   * The venue-contact picker's own pool, narrowed to the three fields it draws. `DirectoryPerson`
+   * also carries an email, a note and whether an account was claimed, none of which belong on an
+   * option in a select — and passing the whole row would send a colleague's note to the browser on
+   * a card that never shows it.
+   */
+  const contacts: DirectoryOption[] = directory.map((person) => ({
+    id: person.id,
+    full_name: person.full_name,
+    phone: person.phone,
+  }));
   const date = parseCalendarDate(day.date);
   /*
    * Oldest first, then id — not "whatever the embed returned". The card writes the STAFF ONLY
@@ -230,7 +255,7 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
         </section>
 
         <div className="grid gap-6 px-7 pt-4 pb-8 md:grid-cols-2">
-          <VenueCard day={day} />
+          <VenueCard dayId={id} venue={day.venue} place={placeOf(day)} directory={contacts} />
           <HotelCard dayId={id} booking={booking} candidates={candidates} />
         </div>
 
@@ -339,72 +364,6 @@ const DAY_BAR = {
   press: "bg-day-press",
   rehearsal: "bg-day-rehearsal",
 } as const;
-
-/**
- * The VENUE card.
- *
- * Read-only, and that is stated rather than hidden. The artboard draws a LINKED badge and no
- * control, and choosing a Venue means searching every Venue the organization holds — a picker with
- * no artboard, writing `day.venue_id`. It is the same shape as ADD DAY above: inventing the screen
- * is a bigger decision than this task, and an input that does not work is worse than a card that
- * says what it is.
- *
- * The contact is the reason this task carried a migration at all — `venue_person`, so
- * `design/Main.dc.html`'s `PRODUCTION  Dana Whitfield · +1 831 555 0147` finally has somewhere to
- * live. See the migration for why it is a join table and not three columns on `venue`.
- */
-function VenueCard({ day }: { day: EditorDay }) {
-  const contacts = day.venue?.venue_person ?? [];
-  const place = placeOf(day);
-
-  return (
-    <section className="flex flex-col gap-2.5">
-      <div className="flex items-center gap-2.5">
-        <h2 className="font-label text-dim text-12 tracking-20 font-semibold uppercase">Venue</h2>
-        <span className="bg-rule h-px flex-1" />
-      </div>
-
-      <div className="bg-card border-rule-soft flex flex-col gap-1.5 border px-4 py-3.5">
-        {day.venue ? (
-          <>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-15 font-semibold">{day.venue.name}</span>
-              <span className="font-label text-blue border-blue text-11 tracking-14 border px-1.5 py-px uppercase">
-                Linked
-              </span>
-            </div>
-            {day.venue.address && <p className="text-dim text-14">{day.venue.address}</p>}
-            {day.venue.notes && (
-              <p className="text-ink-soft text-13 text-pretty">{day.venue.notes}</p>
-            )}
-            {contacts.map((contact) => (
-              <p key={contact.id} className="text-ink-soft text-13">
-                <span className="font-label text-dim text-13 tracking-14 mr-2.5 uppercase">
-                  {contact.role ?? "Contact"}
-                </span>
-                {contact.person?.full_name ?? "—"}
-                {contact.person?.phone ? ` · ${contact.person.phone}` : ""}
-              </p>
-            ))}
-          </>
-        ) : (
-          <p className="text-dim text-14 text-pretty">
-            {/*
-              `placeOf` and not `placeDetailOf`, which is what this said until M2-37's review and
-              which could never render anything. `placeDetailOf` returns null the moment `venueOf`
-              is null (`day-list.ts`), and this branch is *only* reached when the Day has no Venue —
-              so the left side of the `??` was unreachable and the card always read "Nowhere named
-              yet." Latent while nothing could write `day.city`; live the moment the CITY box above
-              could, which is AGENTS.md's widening rule landing two sections down the same screen.
-              Anybody tempted to put the "detail" helper back: the two differ exactly here.
-            */}
-            No venue linked. {place ? `The day is in ${place}.` : "Nowhere named yet."}
-          </p>
-        )}
-      </div>
-    </section>
-  );
-}
 
 /**
  * The HOTEL card and the STAFF ONLY switch beside its heading.

@@ -249,7 +249,7 @@ begin
     ('au_stranger', au_stranger), ('au_outsider', au_outsider),
     ('p_admin', p_admin), ('p_crew', p_crew),
     ('act', v_act), ('tour', v_tour), ('day1', v_day1), ('day2', v_day2),
-    ('venue1', v_venue1), ('accom', v_accom);
+    ('venue1', v_venue1), ('venue2', v_venue2), ('accom', v_accom);
 
   insert into _tok values
     ('valid', tok_valid), ('expired', tok_expired), ('revoked', tok_revoked),
@@ -469,6 +469,20 @@ declare
   -- Read out of the temp tables here, before any `set local role`: a restricted role has no grant
   -- on a temporary table, so a subquery against _tok inside the claim would fail on the grant
   -- rather than on the policy under test.
+  --
+  -- **That rule was written here and broken two hundred lines below it, and M2-49 measured the
+  -- cost.** `crew adds a Venue contact` read `(select v from _fx where k = 'venue1')` inside its
+  -- own `set local role authenticated`, and a temp-table denial raises `42501
+  -- insufficient_privilege` — the very condition its exception handler catches. So the INSERT was
+  -- never attempted and the assertion reported `refused` whatever `venue_person_insert_org_admin`
+  -- said. Mutated to prove it rather than reasoned about: re-pointing that one statement's JWT at
+  -- the **admin**, who the policy admits, still reported `refused`. With the id read into a
+  -- variable here the INSERT is attempted, so the crew are refused by the policy rather than by the
+  -- temp table. It does not report `inserted` for the admin, which this comment claimed until PR
+  -- #103's review ran it: the fixture already links that Person to venue1, so an admitted INSERT
+  -- raises `23505` on `venue_person_unique_per_venue`, uncaught, and the suite aborts. Red either
+  -- way, by abort rather than as a named row. The two Venue ids are therefore declared alongside
+  -- the tokens above, for exactly the same reason they are.
   inv_live text := (select v from _tok where k = 'invite_live');
   inv_expired text := (select v from _tok where k = 'invite_expired');
   inv_revoked text := (select v from _tok where k = 'invite_revoked');
@@ -476,6 +490,8 @@ declare
   -- for the hash mid-statement would fail on the schema rather than on the policy.
   inv_revoked_hash text := private.hash_invite_token((select v from _tok where k = 'invite_revoked'));
   crew_hash text := private.hash_invite_token('crew tried this');
+  v_venue1 uuid := (select v from _fx where k = 'venue1');
+  v_venue2 uuid := (select v from _fx where k = 'venue2');
   p_contact_id uuid := (select id from public.person
                          where organization_id = (select v from _fx where k = 'org_a')
                            and full_name = 'Fixture Production');
@@ -532,6 +548,42 @@ begin
   execute 'set local role none';
   insert into _writes values ('crew unhides a staff Travel', '0 rows', affected || ' rows');
 
+  /*
+   * THE VENUE ITSELF, WHICH NOTHING HERE ASSERTED UNTIL M2-49.
+   *
+   * `venue_insert_org_admin`, `_update_org_admin` and `_delete_org_admin` have been on the table
+   * since M1a-02, and every venue-side write assertion below was on `venue_person` — so "the rule is
+   * already in the database" leaned on a rule this suite never ran. M2-49 is the first screen that
+   * writes the table, and the guard it draws the control behind (`public.can_admin_day`) is a
+   * strictly narrower question than the policy's `private.is_org_admin`, so what makes that safe is
+   * the pair here rather than the argument in the comment.
+   *
+   * Both shapes, as with the contact below: an INSERT raises and an UPDATE quietly matches nothing.
+   * The DELETE is asserted too, because a Venue outlives the Tour and the interesting refusal is a
+   * member removing a record the whole organization depends on.
+   */
+  set local role authenticated;
+  update public.venue set address = 'crew tried this' where id = v_venue1;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew edits a Venue', '0 rows', affected || ' rows');
+
+  set local role authenticated;
+  begin
+    insert into public.venue (organization_id, name, city)
+      values (org_a, 'Crew tried this', 'Nowhere');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew adds a Venue', 'refused', outcome);
+
+  set local role authenticated;
+  delete from public.venue where id = v_venue2;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew deletes a Venue', '0 rows', affected || ' rows');
+
   -- Venue contacts are venue-level knowledge, so they take `venue`'s write rule — organization
   -- admin — rather than the Tour-admin rule the Day-scoped tables take (M1c-07). A member is
   -- neither, and both shapes of refusal are asserted because they are not the same: an INSERT
@@ -539,7 +591,7 @@ begin
   set local role authenticated;
   begin
     insert into public.venue_person (organization_id, venue_id, person_id, role)
-      values (org_a, (select v from _fx where k = 'venue1'), p_contact_id, 'Crew tried this');
+      values (org_a, v_venue1, p_contact_id, 'Crew tried this');
     outcome := 'inserted';
   exception when insufficient_privilege then outcome := 'refused';
   end;
@@ -827,6 +879,18 @@ begin
   insert into _writes values ('admin deletes another Tour''s Source', '0 rows', affected || ' rows');
   -- And the admin can, which is what makes the two refusals above mean something rather than
   -- describing a table nobody may write at all.
+  --
+  -- The Venue first (M2-49), which is the record the contact hangs off and the one the day editor
+  -- writes four columns of. `is_org_admin` is organization-wide, so this reaches both fixture
+  -- Venues. What the two rows do NOT show is that the rule is wider than "Venues my Tour plays":
+  -- both fixture Venues are on Days of this admin's own Tour, so that narrower rule would also
+  -- answer 2. Telling them apart needs a Venue on no Day of the Tour, which the fixture lacks.
+  set local role authenticated;
+  update public.venue set address = 'Admin wrote this' where organization_id = org_a;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('admin edits every Venue in the org', '2 rows', affected || ' rows');
+
   set local role authenticated;
   update public.venue_person set role = 'Production manager' where person_id = p_contact_id;
   get diagnostics affected = row_count;
