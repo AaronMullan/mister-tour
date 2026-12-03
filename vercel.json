@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "src/app/api/cron/keepalive/route.ts": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    }
+  },
+  "schedules": {
+    "keepalive": {
+      "schedule": "0 12 * * *",
+      "function": "api/cron/keepalive"
+    }
+  }
+}

@@ -742,7 +742,9 @@ because the invite token rides as a path segment) and `supabase/migrations/*_per
   later calls the same function. Put the next one in the same place for the same reason.
 
 **Every Server Function in the app is invocable, signed out, through any public route** — `/auth/*`,
-and `/s/*` since M1c-08 added the Share Link view to `PUBLIC_PREFIXES`. Next
+and `/s/*` since M1c-08 added the Share Link view to `PUBLIC_PREFIXES`. M1d-11 added
+`/api/cron/keepalive` for the scheduler, but on Vercel that path is not routable at all (measured on
+its preview: GET `404`, POST answered by the not-found page), so it adds nothing there. Next
 resolves an action id from a global map and forwards the POST to a worker that owns it, so the route
 it is posted to is not a constraint — and `/auth/*` is public by construction, so `src/proxy.ts`
 never sees those calls and no matcher change would let it. Authorization goes inside the function

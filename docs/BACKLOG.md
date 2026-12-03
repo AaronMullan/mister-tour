@@ -2128,6 +2128,30 @@ travel`; `tour(tour_person(…))` alone → `42501 … tour_person`; the five gr
       management is not an alternative, because consent does not cover the tour manager's own
       booking, which needs the same rewrite. Open questions for Aaron are at the end of the doc,
       and the doc itself is removed from the public history, since it names everything it removes.
+- [ ] **M1d-11** A daily keep-alive so the Supabase project is not paused. The project is on the
+      Free plan, which pauses after about seven days without database activity, and the tour ended
+      in September, so traffic no longer guarantees a query a week; a paused project takes
+      mistertour.app down until somebody resumes it by hand. `src/app/api/cron/keepalive/route.ts`
+      runs `tour?select=id&limit=1` as `anon`, on a client with no session, once a day from the
+      `keepalive` schedule in `vercel.json` at 12:00 UTC (Vercel's Schedules documentation says
+      Hobby always applies 15 minutes of jitter). **A private function target, not a public route
+      with a `CRON_SECRET`**: the `schedule/v1beta` trigger makes the function unroutable, measured
+      on the PR's preview — GET `404`, and a POST, bare or with a complete set of schedule headers,
+      answered by the not-found page. **`handleSchedule` is not authentication**: it checks that the
+      CloudEvent headers are well-formed and nothing more, so where the route is reachable
+      (`next start`) eleven headers typed into curl run it. The trigger is the gate. **`tour.id`,
+      not `organization.id`** as first planned: measured against production with the publishable
+      key, `tour` answers `200 []` because `anon` holds that column for Share Links (M1c-08) and RLS
+      gives it no rows, while `organization` answers `401` with `42501`. **`/api/cron/keepalive` is
+      a public prefix in `src/proxy.ts`**, one path rather than `/api/cron`, because against
+      `next start` the signed-out gate answered the dispatch with a `307`; whether the proxy runs
+      for a scheduler invocation on Vercel was not measured, and the entry makes that not matter.
+      Measured on a production build at port 3197: a bare POST `400`, a GET `405`, a well-formed
+      dispatch `200`, and the same dispatch with the query mutated to `organization` a `500` logging
+      `42501`, so a failed run is recorded as failed. Vercel's documentation says function targets
+      are not retried; the next day's run is the retry. After it ships, read the run history in
+      Vercel → mister-tour → Schedules (the `vercel schedules` command is not in CLI 59.6.2, the
+      version installed here) and check the project is still `ACTIVE_HEALTHY` a week later.
 
 ---
 

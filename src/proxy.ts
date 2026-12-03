@@ -28,7 +28,7 @@ import { AUTH_COOKIE_OPTIONS, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/l
  */
 
 /**
- * The two public surfaces, and everything under them is reachable signed out.
+ * The public prefixes, and everything under them is reachable signed out.
  *
  * `/auth` is the sign-in page, the callback the emailed link lands on, and the page an account that
  * is not yet on a Tour is sent to. A prefix rather than a list, so a new auth screen does not have
@@ -44,8 +44,18 @@ import { AUTH_COOKIE_OPTIONS, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/l
  * responses carry `Set-Cookie`; for `/s` it is because expiry and revocation are checked on every
  * request, which is the whole of M1a-04's argument for a row in a table over a signed JWT — a stored
  * copy is a link that cannot be withdrawn.
+ *
+ * `/api/cron/keepalive` is not a surface anybody reads; it is the daily Supabase keep-alive
+ * (M1d-11), which Vercel's scheduler invokes with no session. One path, not `/api/cron`, so a later
+ * route under it is not signed-out by accident. Against `next start` the gate answered it with a
+ * `307` to the sign-in form, so without this entry it cannot run there; whether this proxy runs at
+ * all for a scheduler invocation on Vercel was not measured, and this entry makes that not matter.
+ * It does not make the route public on Vercel: measured on the PR's preview, its `schedule/v1beta`
+ * trigger leaves it unroutable — GET `404`, POST answered by the not-found page. Where it is
+ * reachable, `handleSchedule` checks only that the request is shaped like a schedule dispatch, which
+ * is not authentication; the route's own comment has the measurement.
  */
-const PUBLIC_PREFIXES = ["/auth", "/s"] as const;
+const PUBLIC_PREFIXES = ["/auth", "/s", "/api/cron/keepalive"] as const;
 
 const SIGN_IN_PATH = "/auth/sign-in";
 
