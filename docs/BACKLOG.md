@@ -2152,6 +2152,64 @@ travel`; `tour(tour_person(…))` alone → `42501 … tour_person`; the five gr
       are not retried; the next day's run is the retry. After it ships, read the run history in
       Vercel → mister-tour → Schedules (the `vercel schedules` command is not in CLI 59.6.2, the
       version installed here) and check the project is still `ACTIVE_HEALTHY` a week later.
+- [x] **M1d-12** The CI Audit gate went red on `main` again, for the same reason as M1d-09: new
+      advisories against versions in use, with no change on our side. On 2026-12-02
+      `npm audit --audit-level=high` reported 12 — a count of packages, not advisories: critical
+      `next` and `cross-spawn`, high `zod`, `undici` and `source-map-js`, and seven moderate
+      `typescript-eslint` packages plus `minimatch` (`npm audit --package-lock-only --json` on
+      `main`'s lockfile, read in review after the first draft named two `next` advisories as "the
+      two critical ones"). The two critical `next` advisories are GHSA-2464-fhr4-w9xw (RCE in the
+      Image Optimization API through `sharp`) and GHSA-673q-mjm6-r5xr (RCE in `use cache`
+      functions returning typed arrays), both fixed in
+      16.4.1; GHSA-p3m5-59mp-jv5r (high, CPU exhaustion through Server Actions) is fixed there too,
+      and six moderates up to 16.4.4 are fixed in 16.4.5. The ranges were read from the GitHub
+      advisory database (`gh api /advisories -f affects=next@16.3.8`), not from audit's summary.
+      **`next` and `eslint-config-next` go from 16.3.8 to 16.4.6, not 16.5.0**: 16.4.6 clears every
+      advisory listed and had been published three weeks, and 16.5.0 was published the same day
+      as this run. Dependabot's open Next PR (#110) targets 16.4.0, which is inside both critical
+      ranges, so it would not have cleared this — the M1d-09 shape exactly. **`zod` 4.4.3 to
+      4.6.7** for GHSA-mrhx-c7xc-m3w5 (high, memory exhaustion on oversized constrained
+      collections, fixed in 4.6.6); Dependabot's #97 targets 4.5.4, also inside the range. `ai`
+      peers `zod` at `^3.25.76 || ^4.1.8`, so 4.6.7 is inside it, and `src/lib/tour/extract.ts` is
+      the one importer. **The `zod` bump changes the JSON Schema the model is sent**: converting
+      the extraction schema under both versions, every nullable field went from
+      `anyOf: [{type: "string"}, {type: "null"}]` to `type: ["string", "null"]`, ten places, and
+      nothing else differed (measured in review). The two mean the same thing in JSON Schema, and
+      the provider took the new form: `probe:extract` on the bumped tree, against the local stack
+      on 2026-12-03, returned a Changeset of 7 items with 0 refused from one
+      `anthropic/claude-opus-4.8` call, 9,185 input tokens. One run, so it shows the schema is
+      accepted and not that extraction quality is unchanged; the cached-prefix token count in
+      `extract.ts` was measured on the old form and was not re-measured. `npm audit fix` moved the
+      rest within existing ranges: `undici` 7.30.0 to 7.30.3, `source-map-js` 1.2.1 to 1.3.0,
+      `cross-spawn` 7.0.6 to 7.1.2 (GHSA-ghv9-86vm-4v8m, Windows-only), and `typescript-eslint`
+      8.67.0 to 8.74.0, which brought `minimatch` 10 to 11 under its own `typescript-estree`. The
+      audit then reports 0 at every severity. **For M1d-08:**
+      `typescript-eslint@8.74.0` still peers `typescript` at `>=4.8.4 <6.1.0`, by
+      `npm view typescript-eslint@8.74.0 peerDependencies`, so the `typescript >= 7` hold stands.
+      **But the signal to watch has moved:** `@typescript-eslint/typescript-estree@8.74.0` now also
+      peers `@typescript/native` at `npm:typescript@>=7.1.0-beta`, so TypeScript 7 support is
+      arriving under that name, and a re-test that reads only the `typescript` peer will miss it.
+      **How exposed production was, read from the code and not tested against it.** `use cache`
+      and `unstable_cache` appear nowhere under `src/`, and `next.config.ts` turns on no cache
+      components, by grep, so GHSA-673q was probably not reachable. GHSA-2464's advisory names
+      `sharp` below 0.35.5 as the cause, and `main`'s lockfile already resolved `sharp` 0.35.5,
+      so that one was closed on our side before this task.
+      UNVERIFIED: whether Vercel's hosted image optimizer runs this app's `sharp` at all. The
+      Server Actions DoS was reachable: ten files open with `"use server"` (seven more only mention
+      it in comments), and every Server Function is invocable signed out (see "Signing in" in
+      AGENTS.md). **`undici` is a production dependency**, of `@ai-sdk/provider-utils`, and its
+      high advisories include a TLS certificate validation bypass. That package loads it in one
+      place, `getDefaultDownloadFetch`, the SDK's fetch for downloading a URL; model calls use the
+      global `fetch`, read from `dist/index.js`. UNVERIFIED: whether anything here reaches that
+      download path. `cross-spawn` and `source-map-js` are build and dev tooling.
+      **Run on the bumped tree:** format, lint, typecheck from a clean `.next`, `next build`, and
+      `probe:pure`, `probe:dates`, `probe:travel`, `probe:readiness`, `probe:nights` and
+      `probe:repair`, all passing. Against `next start` on port 3198: `/` answered `307` to
+      `/auth/sign-in`, `/auth/sign-in` and `/s/bogus` answered `200`, and
+      `/api/cron/keepalive` answered GET `405` and a bare POST `400`, the same as M1d-11 measured
+      on 16.3.8. No screen was driven in a browser on 16.4.6. `probe:extract` ran once, above;
+      it needs `PROBE_EMAIL` set to whichever local account is claimed, because its default
+      `m1c09@example.test` was not, and then fails with "no readable tour".
 
 ---
 

@@ -30,10 +30,10 @@ updates:
     #   the hold lifts. TypeScript has left automated maintenance; M1d-08 is where it is watched.
     #
     # Both blockers reach us through `eslint-config-next`, which depends on them by **caret**
-    # (`^7.37.0`, `^8.46.0`) and does not pin them — so the unblock is a lockfile refresh in this
-    # repo, not a Next release. Nothing will announce that it arrived: Dependabot's version updates
-    # only touch direct dependencies and neither of these is one. That is why the re-test is a task
-    # with an owner (M1d-08) rather than a condition written here and waited on.
+    # (`^7.37.0`, `^8.56.0` as of 16.4.6) and does not pin them — so the unblock is a lockfile
+    # refresh in this repo, not a Next release. Nothing will announce that it arrived: Dependabot's
+    # version updates only touch direct dependencies and neither of these is one. That is why the
+    # re-test is a task with an owner (M1d-08) rather than a condition written here and waited on.
     #
     # These entries also suppress Dependabot *security* updates whose only fix is inside a held
     # range, and for `eslint` that is not the mild trade it looks like. **The whole v9 line reached
