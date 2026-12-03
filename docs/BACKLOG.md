@@ -2115,6 +2115,19 @@ travel`; `tour(tour_person(…))` alone → `42501 … tour_person`; the five gr
       **Run on the bumped tree:** format, lint, typecheck from a clean `.next`, `next build`,
       `probe:pure`, and a `next start` answering `/`, `/auth/sign-in` and `/s/bogus`. No screen was
       driven in a browser on 16.3.8.
+- [ ] **M1d-10** Make the repo public as a portfolio piece without publishing the real tour. The
+      plan and the audit are in [GOING_PUBLIC.md](./GOING_PUBLIC.md); this entry is the pointer.
+      **Private because the real client tour is written through it** — the seed, 67 backlog lines,
+      code comments, probes, design artboards, 16 commit messages and about twenty PR threads —
+      and the audit found worse than the tour itself: a real airline reservation code and seat for
+      the tour manager in M2-42, and where the party slept on which nights, read out of production,
+      in M2-24, M2-45 and M2-46. gitleaks over the full history found no secrets.
+      **Recommended: replace the real tour with a fictional one, rewrite all 98 commits with
+      `git filter-repo`, publish as a new repo, and export the PR threads into it.** Keeps every
+      commit message and the review record; this private repo stays as it is. Asking the artist's
+      management is not an alternative, because consent does not cover the tour manager's own
+      booking, which needs the same rewrite. Open questions for Aaron are at the end of the doc,
+      and the doc itself is removed from the public history, since it names everything it removes.
 
 ---
 
