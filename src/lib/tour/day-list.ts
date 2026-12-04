@@ -232,6 +232,21 @@ export function unresolvedLabel(day: NamedDay): string | null {
  */
 type Dated = { starts_on: string | null; ends_on: string | null };
 
+/**
+ * The Tour a screen opens on: the one this browser chose, if it is still among the Tours the
+ * reader can see, and `chooseCurrentTour`'s answer otherwise (M2-55).
+ *
+ * `chosenId` comes out of a cookie (`chosen-tour.ts`), so it is checked against `tours` and never
+ * trusted: the list is RLS's answer, and an id that is not in it opens nothing.
+ */
+export function tourToOpen<T extends Dated & { id: string }>(
+  tours: T[],
+  chosenId: string | null,
+  today: { earliest: string; latest: string },
+): T | null {
+  return tours.find((tour) => tour.id === chosenId) ?? chooseCurrentTour(tours, today);
+}
+
 export function chooseCurrentTour<T extends Dated>(
   tours: T[],
   today: { earliest: string; latest: string },

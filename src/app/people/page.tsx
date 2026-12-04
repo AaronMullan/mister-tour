@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { dateRangeLabel, todayEverywhere } from "@/lib/tour/dates";
-import { chooseCurrentTour } from "@/lib/tour/day-list";
+import { chosenTourId } from "@/lib/tour/chosen-tour";
+import { tourToOpen } from "@/lib/tour/day-list";
 import { tourMembers, visibleDirectory } from "@/lib/tour/people";
 import { canAdminTour } from "@/lib/tour/source";
 
@@ -68,7 +69,7 @@ export default async function PeoplePage() {
     );
   }
 
-  const tour = chooseCurrentTour(tours, todayEverywhere(new Date()));
+  const tour = tourToOpen(tours, await chosenTourId(), todayEverywhere(new Date()));
 
   if (!tour) {
     return (

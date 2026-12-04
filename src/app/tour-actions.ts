@@ -1,8 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 
 import { requireSignedInPerson } from "@/lib/auth/person";
+import { TOUR_COOKIE } from "@/lib/tour/chosen-tour";
 
 import type { WriteState } from "./write-state";
 
@@ -135,4 +137,42 @@ export async function setTourNotes(_previous: WriteState, formData: FormData): P
   revalidatePath("/");
 
   return { status: "saved", at: new Date().toISOString() };
+}
+
+/**
+ * Open a different Tour (M2-55): remember the choice in a cookie and draw the Tour view again.
+ *
+ * Nothing is written to the database and nothing here decides what the reader may see. The cookie
+ * is only ever looked up among the Tours RLS returns (`tourToOpen`), so the id is checked for shape
+ * and not for access — a uuid for a Tour this reader is not on is stored and then matches nothing.
+ *
+ * **Twelve hours and not a year, which is what this was until PR #108's review.** The cookie beats
+ * `chooseCurrentTour` for as long as it lives, and `/chat` files a pasted Source against whichever
+ * Tour these screens open on — so somebody who looked up a finished run once would still be on it,
+ * and pasting into it, when the next one started. A working day is long enough to look something
+ * up and short enough that the app opens on the run that is happening. `signOut` clears it too.
+ */
+export async function chooseTour(formData: FormData): Promise<void> {
+  const who = await requireSignedInPerson();
+  const tourId = formData.get("tour_id");
+
+  if (
+    !who ||
+    typeof tourId !== "string" ||
+    // Lower case only: ids are compared with `===` against Postgres's spelling in `tourToOpen`.
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(tourId)
+  ) {
+    return;
+  }
+
+  (await cookies()).set(TOUR_COOKIE, tourId, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    maxAge: 60 * 60 * 12,
+  });
+
+  // Every screen that opens on a Tour, not only this one: `/chat`, `/people` and `/sources` read
+  // the same cookie.
+  revalidatePath("/", "layout");
 }

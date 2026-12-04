@@ -9,11 +9,12 @@ import { dateRangeLabel, todayEverywhere } from "@/lib/tour/dates";
 import type { TourDay } from "@/lib/tour/day-list";
 import {
   TOUR_DAY_COLUMNS,
-  chooseCurrentTour,
   groupByLeg,
   todayDayId,
+  tourToOpen,
   tourCountsLabel,
 } from "@/lib/tour/day-list";
+import { chosenTourId } from "@/lib/tour/chosen-tour";
 import { setTimeOf } from "@/lib/tour/day-sheet";
 import type { ReadinessSlot } from "@/lib/tour/readiness";
 import { bookingsForNight } from "@/lib/tour/nights";
@@ -28,6 +29,7 @@ import { type DayViewStamps, changedSince, lastViewedAt } from "@/lib/tour/day-v
 import { ReadinessSheetProvider } from "./readiness-sheet";
 import { signOut } from "./auth/actions";
 import { DayRow } from "./day-row";
+import { chooseTour } from "./tour-actions";
 import { TourNotes } from "./tour-notes";
 import { TourHeader, TourNav } from "./tour-chrome";
 
@@ -88,7 +90,8 @@ export default async function TourPage() {
    * a different question and is answered per Day, against the zone that Day carries.
    */
   const now = new Date();
-  const tour = chooseCurrentTour(tours, todayEverywhere(now));
+  // The Tour this browser chose from the switcher, when it is still one of `tours` (M2-55).
+  const tour = tourToOpen(tours, await chosenTourId(), todayEverywhere(now));
 
   if (!tour) {
     return (
@@ -320,6 +323,9 @@ export default async function TourPage() {
           range={range}
           counts={days.length === 0 ? null : tourCountsLabel(days)}
         />
+        {tours.length > 1 && (
+          <TourSwitcher key={tour.id} others={tours.filter((other) => other.id !== tour.id)} />
+        )}
       </div>
 
       {days.length === 0 ? (
@@ -494,6 +500,63 @@ function TourFacts({
         </span>
       )}
     </p>
+  );
+}
+
+type SwitchableTour = {
+  id: string;
+  name: string;
+  starts_on: string | null;
+  ends_on: string | null;
+  act: { name: string } | null;
+};
+
+/**
+ * The way to a different Tour, for a reader who is on more than one (M2-55).
+ *
+ * **There is no artboard for this**, which M1c-03 gave as the reason not to build it while one Tour
+ * existed. A second one does now, and without this the Tour that is not running or next to start
+ * could not be opened from any screen. So it is stated as a deviation from
+ * `design/TourView.dc.html`: one control under the Tour's name, and a reader on one Tour gets
+ * exactly the panel that artboard draws.
+ *
+ * `<details>` and a form per Tour rather than a client component: choosing a Tour has to reach the
+ * server, which is what a form already is. Beside the `<h1>` and not around it — PR #108's review
+ * pointed out that a heading inside `<summary>` is a heading inside a button.
+ *
+ * **Keyed on the Tour by the caller, so it closes when one is chosen.** Driven on `next dev`: with
+ * no key the list stayed open after the press, offering the Tour just left.
+ * UNVERIFIED: what the press does offline. `public/sw.js` sends every write to the network, so it
+ * should fail like the others (docs/adr/0004); nothing ran it.
+ */
+function TourSwitcher({ others }: { others: SwitchableTour[] }) {
+  return (
+    <details className="mt-3">
+      <summary className="font-label border-rule text-blue text-12 tracking-16 inline-block cursor-pointer list-none border px-2 py-1 font-medium uppercase [&::-webkit-details-marker]:hidden">
+        Switch tour
+      </summary>
+
+      <ul className="border-rule-soft mt-3 flex flex-col border-t">
+        {others.map((other) => (
+          <li key={other.id} className="border-rule-soft border-b">
+            <form action={chooseTour}>
+              <input type="hidden" name="tour_id" value={other.id} />
+              <button
+                type="submit"
+                className="min-h-touch flex w-full cursor-pointer flex-col justify-center py-1.5 text-left"
+              >
+                <span className="text-15 font-semibold">{other.name}</span>
+                <span className="text-dim text-13">
+                  {[other.act?.name, dateRangeLabel(other.starts_on, other.ends_on)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </button>
+            </form>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

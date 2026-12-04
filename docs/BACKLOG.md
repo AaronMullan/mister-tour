@@ -277,7 +277,7 @@ underneath it.
       a Person on two concurrent Tours and `chooseCurrentTour` collapses them to one with no
       affordance for the others. Left alone deliberately — single-tenant, one seeded Tour, and no
       artboard for a switcher, so building one would be inventing a screen. It becomes a task the
-      first time a second Tour exists.
+      first time a second Tour exists. (It did: M2-55 built the switcher.)
 - [x] **M1c-04** Day Sheet — the deliverable. Schedule with `+1` handling, venue, hotel,
       travel, notes. Per-viewer filtered by RLS.
       `/day/[id]`, from `design/Main.dc.html`. One query with embedded resources, and PostgREST
@@ -7046,7 +7046,7 @@ night, the 3rd: Seaward Beach Hotel.` and swaps the Ventura `createsNoneSaying` 
       that the value names a region, so this is a known limit with a sharper example. It matters
       more since M2-49, because a Venue's zone is organization-wide and outlives the Tour, and the
       box keeps showing what was typed. UNVERIFIED: what the deployed runtime resolves.
-- [ ] **M2-55** There is no way to reach a second Tour, and a second Tour now exists. M1c-03 left
+- [x] **M2-55** There is no way to reach a second Tour, and a second Tour now exists. M1c-03 left
       this alone "the first time a second Tour exists"; one was inserted in October 2026 in both
       databases, and while it is current or upcoming `chooseCurrentTour` answers with it on `/`,
       `/chat`, `/people` and `/sources`, so Coast Road Solo 2026 cannot be opened from any screen.
@@ -7054,6 +7054,27 @@ night, the 3rd: Seaward Beach Hotel.` and swaps the Ventura `createsNoneSaying` 
       switcher sits, how the choice is carried between the four screens that each call
       `chooseCurrentTour`, and what the offline worker's crawl does when the Tour it warms is no
       longer the only one (ADR 0004 caches "the current Tour").
+      **Built as proposed and approved in session.** A SWITCH TOUR control under the Tour's name on
+      `/`, drawn only for a reader on more than one Tour. The choice is a cookie, chosen over a
+      `/tour/[id]` route, and `tourToOpen` looks its id up among the Tours each screen read under
+      RLS, so it is a hint and never an authority; all four screens open through it.
+      Driven on `next dev` (16.3.8) with the seeded admin on two Tours: the press redrew `/` on the
+      other Tour with its Days, and `/people`, `/chat` and `/sources` fetched afterwards named it.
+      **Reviewed adversarially by a fresh-context agent (PR #108): ten findings, eight fixed, one
+      deferred, one rejected.** The cookie lived a year and beat `chooseCurrentTour` throughout, so
+      a finished run looked up once would still be where `/chat` filed a Source when the next one
+      started; it lives twelve hours. `signOut` did not clear it. The list stayed open after a
+      press — reproduced, then keyed on the Tour and watched close. The `<h1>` sat inside
+      `<summary>`. The probe's fallback case had not been mutated: a build that trusts the cookie
+      now gives 2 passed, 2 failed. Three comments claimed what nobody ran, one doc comment was
+      orphaned, and M1c-03's entry still said nothing owned this.
+      Rejected: sharing the uuid pattern with the two files that hold their own copy.
+      **Deferred, and nothing owns it: switching does not refresh the offline cache.** Read from
+      `public/sw.js` by the review and not run — `warm()` returns early inside its ten-minute
+      interval, so offline shortly after a switch `/` is the Tour left behind. Not run either:
+      a production build, and `signOut` clearing the cookie.
+      **Known limit:** a Day opened by direct link on the Tour that is not chosen links back to
+      `/`, which opens the chosen one.
 
 ---
 

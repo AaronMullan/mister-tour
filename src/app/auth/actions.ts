@@ -1,8 +1,10 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { TOUR_COOKIE } from "@/lib/tour/chosen-tour";
 
 /**
  * End the session and go back to the sign-in screen (M1c-01).
@@ -23,6 +25,9 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 export async function signOut() {
   const supabase = await createServerSupabaseClient();
   await supabase.auth.signOut();
+  // The Tour this browser chose goes with the session (M2-55): on a shared phone the next Person
+  // to sign in should open on their own running Tour and not on what the last one looked up.
+  (await cookies()).delete(TOUR_COOKIE);
 
   redirect("/auth/sign-in");
 }

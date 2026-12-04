@@ -28,6 +28,7 @@
     "probe:travel": "node --import ./scripts/at-register.mjs scripts/probe-travel.mts",
     "probe:readiness": "node --import ./scripts/at-register.mjs scripts/probe-readiness.mts",
     "probe:changed": "node --import ./scripts/at-register.mjs scripts/probe-changed.mts",
+    "probe:tour": "node --import ./scripts/at-register.mjs scripts/probe-tour.mts",
     "probe:nights": "node --import ./scripts/at-register.mjs scripts/probe-nights.mts",
     "probe:repair": "node --import ./scripts/at-register.mjs scripts/probe-repair.mts",
     "probe:grounding": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-grounding.mts",

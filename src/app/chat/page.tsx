@@ -5,7 +5,8 @@ import { PastedAt } from "@/components/pasted-at";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { openChangesets } from "@/lib/tour/changeset-list";
 import { dateRangeLabel, todayEverywhere } from "@/lib/tour/dates";
-import { chooseCurrentTour } from "@/lib/tour/day-list";
+import { chosenTourId } from "@/lib/tour/chosen-tour";
+import { tourToOpen } from "@/lib/tour/day-list";
 import { canAdminTour } from "@/lib/tour/source";
 
 import { ArrowRightIcon } from "../icons";
@@ -70,7 +71,7 @@ export default async function ChatPage() {
     );
   }
 
-  const tour = chooseCurrentTour(tours, todayEverywhere(new Date()));
+  const tour = tourToOpen(tours, await chosenTourId(), todayEverywhere(new Date()));
 
   if (!tour) {
     return (
