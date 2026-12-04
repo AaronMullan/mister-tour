@@ -9,6 +9,7 @@ import type { EditorTravel } from "@/lib/tour/day-editor";
 
 import { deleteTravel, saveTravel, setTravelVisibility } from "./actions";
 import { AssignmentList, type Candidate } from "./assignment-list";
+import { useTouched } from "./touched";
 import { IDLE, type WriteState } from "./write-state";
 import { StaffOnlySwitch } from "./visibility-toggle";
 
@@ -98,9 +99,11 @@ export function TravelEditor({
  * Every field on the card, as one object — the state the card is controlled by.
  *
  * Seeded from the row and never re-seeded from it, which is the deliberate half: after a save the
- * server sends fresh props, and the values on screen are already what was written. Re-reading the
- * props there would race the revalidation and put the pre-edit values back into a form somebody has
- * just been told saved.
+ * server sends fresh props, and the fields somebody edited already show what was written.
+ * Re-reading the props there would race the revalidation and put the pre-edit values back into a
+ * form somebody has just been told saved. **Since M2-53 that is true of the edited fields only**: a
+ * save writes the fields that were touched, so an untouched box still shows what the page loaded
+ * and may no longer match the row.
  */
 type TravelFields = {
   mode: string;
@@ -159,6 +162,7 @@ function TravelCard({
   const [values, setValues] = useState(() => fieldsOf(travel));
   /** Bumped once per action answer, which is when React resets the form — see the mode select. */
   const [generation, setGeneration] = useState(0);
+  const touched = useTouched();
 
   /*
    * The blanking happens in the action rather than in an effect, and that is not a style choice:
@@ -167,15 +171,22 @@ function TravelCard({
    * would be re-deriving that from the state it just produced.
    *
    * Only the add card, and only on a save. An existing leg keeps what was typed, because what was
-   * typed is what was written; re-reading the props there would race the revalidation and put the
+   * typed is what was written (of the fields that were touched — M2-53); re-reading the props there would race the revalidation and put the
    * pre-edit values back into a form somebody has just been told saved.
    */
   const [state, formAction, pending] = useActionState(
     async (previous: WriteState, formData: FormData) => {
+      const sentAt = touched.now();
       const next = await saveTravel(previous, formData);
 
       if (!travel && next.status === "saved") {
         setValues(fieldsOf(null));
+      }
+
+      // On a save and not on a refusal: the boxes keep what was typed either way, and after a
+      // refusal those fields are still unwritten.
+      if (next.status === "saved") {
+        touched.forget(sentAt);
       }
 
       /*
@@ -263,8 +274,14 @@ function TravelCard({
         )}
       </div>
 
-      <form action={formAction} className="flex flex-col gap-2.5">
+      <form
+        action={formAction}
+        onFocus={touched.onFocus}
+        onChange={touched.onChange}
+        className="flex flex-col gap-2.5"
+      >
         <input type="hidden" name="day_id" value={dayId} />
+        <input type="hidden" name="changed" value={touched.names} />
         {travel && <input type="hidden" name="travel_id" value={travel.id} />}
 
         <div className="flex flex-wrap items-end gap-2.5">

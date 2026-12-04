@@ -6990,7 +6990,7 @@ night, the 3rd: Seaward Beach Hotel.` and swaps the Ventura `createsNoneSaying` 
       `accommodation_booking.room_count`, `sort_order`, `day_offset`, `arrive_day_offset` — and not
       one screen's worth, which is why M2-49 did not take it. `day_offset` and `arrive_day_offset`
       already carry a CHECK, so read those two before writing a third.
-- [ ] **M2-53** A whole-record form on the day editor writes every column it holds, from state
+- [x] **M2-53** A whole-record form on the day editor writes every column it holds, from state
       seeded when the page loaded, so saving one field reverts the others to what the page last
       saw. Reproduced on `saveVenue` by PR #103's review: with the editor open, `notes` and
       `capacity` were written in SQL — standing in for an approved Changeset or a second tab — then
@@ -7000,6 +7000,45 @@ night, the 3rd: Seaward Beach Hotel.` and swaps the Ventura `createsNoneSaying` 
       different decisions: write only the fields that changed, or carry `updated_at` and refuse a
       save over a row that has moved. Read by the same review and not run: `bounded` maps a field
       missing from the POST to `null`, so a request that omits `notes` clears it.
+      **Decided: write only the fields that changed, over refusing a save against a moved row.**
+      Refusing loses what was typed on a reload, and extraction landing while a Day is open would
+      make it the usual answer rather than the rare one. The cost was accepted knowingly: two people
+      changing the _same_ field is last-write-wins under `saved`, and the stored row can be a merge
+      nobody saw whole. A per-field guard that refuses that collision was the third option and was
+      not taken.
+      **Three forms and not the two named** — `saveEvent` has the same shape with five columns.
+      Each form posts a hidden `changed` naming the fields touched since its last save (`touched.ts`
+      beside the forms), and `changedOnly` in `src/lib/tour/changed-fields.ts` keeps only those
+      columns for an UPDATE; an INSERT still writes them all. A request with no `changed` writes
+      nothing. A request that names nothing, or carries no `changed` at all, is refused before it
+      reaches the database: "nothing was written", and for the second, "reload".
+      Driven on `next dev` (16.3.8) against the local stack, once per form: with the editor open, a
+      Venue's `notes` and `capacity`, an Event's `location` and `kind`, and a leg's `mode`,
+      `reference`, `notes` and arrival time were written in SQL; one other field was then saved from
+      the page, and every one of those columns read back unchanged beside the new value.
+      `npm run probe:changed` is six cases; making an absent `changed` mean every column turns the
+      one case about that red. Not run: a production build, and a schedule row's refusal path.
+      **Reviewed adversarially by a fresh-context agent (PR #107): ten findings, six fixed, three
+      deferred to M2-56, one rejected.** Fixed: a field typed into and put back stayed named, so
+      the page-load value was written over whatever had landed underneath — a name is dropped now
+      when the box returns to what it held at focus. A no-op press went through `write`, stamped
+      the Day as viewed and answered `saved` to anybody who could read the row; it is a refusal
+      that touches nothing. A request with no `changed` was told `saved`. The probe's negative case
+      compared through `JSON.stringify`, which drops an `undefined` key, so it passed against a
+      build that walks the names — the review ran that mutant and got 6 passed; compared by key it
+      is 5 and 1. Two comments in `travel-editor.tsx` went stale, and three new sentences said
+      nothing about what was run. Rejected: folding the three actions' guard into one helper beyond
+      `nothingToWrite`, which is a refactor of a working screen.
+- [ ] **M2-56** What M2-53 left on the day editor's whole-record forms, from PR #107's review.
+      **The boxes still show what the page loaded**, so a field changed underneath is kept in the
+      database and not drawn until a reload. **Every posted field is validated, touched or not**,
+      so a value somebody else stored that the form's own rules refuse blocks a save that would
+      not have written it. Read and not run. **A schedule row's fields are uncontrolled**, so a
+      value that reaches the box with no change event — typed before hydration, restored by the
+      browser — is posted and not named; since the review that press answers "nothing was written"
+      where it would have answered `saved`, which is loud and still not a save. Not reproduced.
+      And `schedule-editor.tsx` says resetting the form element "would miss" fields attached by
+      `form=`, which the review's scratch-DOM run in Chrome 153 contradicts.
 - [ ] **M2-54** `resolveTimeZone` accepts anything `Intl` accepts and that includes abbreviations.
       Run on Node 26.7 by PR #103's review: `EST` resolves to `America/Panama`, which has no
       daylight saving, `PST` to `America/Los_Angeles`, and `Europe/Kyiv` to `Europe/Kiev`. The
@@ -7007,6 +7046,14 @@ night, the 3rd: Seaward Beach Hotel.` and swaps the Ventura `createsNoneSaying` 
       that the value names a region, so this is a known limit with a sharper example. It matters
       more since M2-49, because a Venue's zone is organization-wide and outlives the Tour, and the
       box keeps showing what was typed. UNVERIFIED: what the deployed runtime resolves.
+- [ ] **M2-55** There is no way to reach a second Tour, and a second Tour now exists. M1c-03 left
+      this alone "the first time a second Tour exists"; one was inserted in October 2026 in both
+      databases, and while it is current or upcoming `chooseCurrentTour` answers with it on `/`,
+      `/chat`, `/people` and `/sources`, so Coast Road Solo 2026 cannot be opened from any screen.
+      There is no artboard, so this is a design proposal first and a build second: where the
+      switcher sits, how the choice is carried between the four screens that each call
+      `chooseCurrentTour`, and what the offline worker's crawl does when the Tour it warms is no
+      longer the only one (ADR 0004 caches "the current Tour").
 
 ---
 

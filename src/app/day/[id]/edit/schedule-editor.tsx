@@ -7,7 +7,8 @@ import type { EventKind } from "@/lib/supabase/types";
 import type { EditorEvent } from "@/lib/tour/day-editor";
 
 import { deleteEvent, saveEvent } from "./actions";
-import { IDLE } from "./write-state";
+import { useTouched } from "./touched";
+import { IDLE, type WriteState } from "./write-state";
 import { SaveState } from "@/components/save-state";
 
 /**
@@ -136,7 +137,24 @@ export function ScheduleEditor({ dayId, events }: { dayId: string; events: Edito
  * hidden `event_id`, the button's word, and whether there is anything to delete.
  */
 function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }) {
-  const [state, formAction, pending] = useActionState(saveEvent, IDLE);
+  const touched = useTouched();
+  /*
+   * Every answer forgets every name, where the Venue card and a Travel leg forget on a save only
+   * (M2-53). These fields are uncontrolled, so React's reset puts each one back to its default
+   * whatever the answer was, and a name kept past that would describe a box that no longer holds
+   * what was typed.
+   * UNVERIFIED on this row. PR #107's review ran a native `form.reset()` on a scratch DOM in Chrome
+   * 153 and it restored an `<input form=…>` and a `<select form=…>` sitting outside the form, which
+   * is how these fields are attached; the refusal path on the real row has not been driven.
+   */
+  const [state, formAction, pending] = useActionState(
+    async (previous: WriteState, formData: FormData) => {
+      const next = await saveEvent(previous, formData);
+      touched.forget(Infinity);
+      return next;
+    },
+    IDLE,
+  );
   const [removeState, removeAction, removing] = useActionState(deleteEvent, IDLE);
   const formId = useId();
   const fields = useRef<HTMLDivElement>(null);
@@ -174,7 +192,7 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
         isSet && "bg-band-set",
       )}
     >
-      <div className={GRID} ref={fields}>
+      <div className={GRID} ref={fields} onFocus={touched.onFocus} onChange={touched.onChange}>
         {/*
           A text field, not `<input type="time">`, and this is a real decision rather than a
           shortcut. The native control renders in the *browser's* locale, so on a US machine 14:00
@@ -245,6 +263,7 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
         <div className="flex items-center gap-2">
           <form action={formAction} id={formId} className="contents">
             <input type="hidden" name="day_id" value={dayId} />
+            <input type="hidden" name="changed" value={touched.names} />
             {event && <input type="hidden" name="event_id" value={event.id} />}
             <button
               type="submit"

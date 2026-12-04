@@ -14,6 +14,7 @@ import {
   VISIBILITIES,
 } from "@/lib/supabase/types";
 import type { Visibility } from "@/lib/supabase/types";
+import { changedOnly } from "@/lib/tour/changed-fields";
 import { resolveTimeZone } from "@/lib/tour/dates";
 import { markDayViewed } from "@/lib/tour/day-view";
 
@@ -64,6 +65,29 @@ const FAILED = "That didn't save. Check your signal and try again.";
 /** `23505` — a unique constraint, which on this screen only ever means one thing (M2-22). */
 const ALREADY_THERE =
   "They are already on this one. Reload to see where it stands — nothing has been changed.";
+
+/** An UPDATE from a whole-record form whose request does not say what changed (M2-53). */
+const NO_CHANGED =
+  "That didn't save — this page is out of date. Reload it and make the change again; nothing has been written.";
+const NOTHING_CHANGED =
+  "Nothing here has been changed since it was last saved, so nothing was written.";
+
+/**
+ * The answer for an UPDATE with nothing to write, or null when there is something (M2-53).
+ *
+ * Both are refusals and neither reaches `write`, which PR #107's review asked for: the first
+ * version read the row instead and answered `saved`, so a press that wrote nothing stamped the Day
+ * as viewed, and a member who could read the row was told `saved` where the UPDATE had matched
+ * zero rows. A request with no `changed` at all is a page from before this field existed, and is
+ * told to reload rather than told it saved.
+ */
+function nothingToWrite(formData: FormData, changed: object): WriteState | null {
+  if (typeof formData.get("changed") !== "string") {
+    return { status: "refused", message: NO_CHANGED };
+  }
+
+  return Object.keys(changed).length === 0 ? { status: "refused", message: NOTHING_CHANGED } : null;
+}
 
 /**
  * The only way this file touches the database.
@@ -431,6 +455,14 @@ export async function saveEvent(_previous: WriteState, formData: FormData): Prom
     kind,
   };
 
+  // Only what the form says was touched (M2-53). An INSERT writes every field.
+  const changed = changedOnly(formData, fields);
+  const nothing = eventId ? nothingToWrite(formData, changed) : null;
+
+  if (nothing) {
+    return nothing;
+  }
+
   return write(
     async ({ supabase }) => {
       if (eventId) {
@@ -443,7 +475,7 @@ export async function saveEvent(_previous: WriteState, formData: FormData): Prom
          */
         return supabase
           .from("event")
-          .update(fields)
+          .update(changed)
           .eq("id", eventId)
           .eq("day_id", dayId)
           .select("id");
@@ -634,6 +666,14 @@ export async function saveTravel(_previous: WriteState, formData: FormData): Pro
     arrive_day_offset: formData.get("arrive_day_offset") === "1" ? 1 : 0,
   };
 
+  // Only what the form says was touched (M2-53) — see `saveEvent`.
+  const changed = changedOnly(formData, fields);
+  const nothing = travelId ? nothingToWrite(formData, changed) : null;
+
+  if (nothing) {
+    return nothing;
+  }
+
   return write(
     async ({ supabase }) => {
       if (travelId) {
@@ -642,7 +682,7 @@ export async function saveTravel(_previous: WriteState, formData: FormData): Pro
         // with somebody else's `day_id` and having the other Day's sheet revalidated below.
         return supabase
           .from("travel")
-          .update(fields)
+          .update(changed)
           .eq("id", travelId)
           .eq("day_id", dayId)
           .select("id");
@@ -1097,6 +1137,19 @@ export async function saveVenue(_previous: WriteState, formData: FormData): Prom
     };
   }
 
+  // Only what the form says was touched (M2-53) — see `saveEvent`. This form only ever updates.
+  const changed = changedOnly(formData, {
+    address: read.values.address,
+    capacity: capacity.value,
+    timezone,
+    notes: read.values.notes,
+  });
+  const nothing = nothingToWrite(formData, changed);
+
+  if (nothing) {
+    return nothing;
+  }
+
   return write(
     async ({ supabase }) => {
       const venue = await venueOfDay(supabase, dayId);
@@ -1105,16 +1158,7 @@ export async function saveVenue(_previous: WriteState, formData: FormData): Prom
         return { data: venue.error ? null : [], error: venue.error };
       }
 
-      return supabase
-        .from("venue")
-        .update({
-          address: read.values.address,
-          capacity: capacity.value,
-          timezone,
-          notes: read.values.notes,
-        })
-        .eq("id", venue.venueId)
-        .select("id");
+      return supabase.from("venue").update(changed).eq("id", venue.venueId).select("id");
     },
     { revalidate: `/day/${dayId}` },
   );

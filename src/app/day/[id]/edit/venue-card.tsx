@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import type { EditorVenueContact } from "@/lib/tour/day-editor";
 
 import { addVenueContact, removeVenueContact, saveVenue } from "./actions";
+import { useTouched } from "./touched";
 import { IDLE, type WriteState } from "./write-state";
 
 /**
@@ -132,7 +133,20 @@ function VenueFields({
     notes: string | null;
   };
 }) {
-  const [state, formAction, pending] = useActionState(saveVenue, IDLE);
+  const touched = useTouched();
+  const [state, formAction, pending] = useActionState(
+    async (previous: WriteState, formData: FormData) => {
+      const sentAt = touched.now();
+      const next = await saveVenue(previous, formData);
+
+      if (next.status === "saved") {
+        touched.forget(sentAt);
+      }
+
+      return next;
+    },
+    IDLE,
+  );
   const [address, setAddress] = useState(venue.address ?? "");
   const [capacity, setCapacity] = useState(venue.capacity === null ? "" : String(venue.capacity));
   const [timezone, setTimezone] = useState(venue.timezone ?? "");
@@ -144,8 +158,14 @@ function VenueFields({
   const notesField = useId();
 
   return (
-    <form action={formAction} className="flex flex-col gap-2.5">
+    <form
+      action={formAction}
+      onFocus={touched.onFocus}
+      onChange={touched.onChange}
+      className="flex flex-col gap-2.5"
+    >
       <input type="hidden" name="day_id" value={dayId} />
+      <input type="hidden" name="changed" value={touched.names} />
 
       <div className="flex flex-col gap-1">
         <label htmlFor={addressField} className={LABEL}>
