@@ -25,9 +25,13 @@ Read these three before doing anything, in this order:
    deliberate. Say Accommodation, not Hotel; Person, not User.
 2. **[docs/adr](./docs/adr)** — five decisions that were real trade-offs. If a task looks
    wrong, change the ADR first, not the task.
-3. **[docs/BACKLOG.md](./docs/BACKLOG.md)** — tasks with stable IDs (`M1a-01`). Update the
-   status boxes as you go, and read the entry for your task in full: what a finished task
-   decided, and what it handed to a later one, is written there rather than here.
+3. **[GitHub Issues](https://github.com/AaronMullan/mister-tour/issues)** — the tracker. Each
+   task is an issue titled with its stable ID (`M2-19 — …`), in a milestone (`M1d — Ship`,
+   `M2 — Chat ingestion`); ideas deliberately not scheduled carry the `parked` label. Read the
+   issue for your task in full, and link the PR with `Closes #n`. A new task takes the next free
+   ID in its milestone. **[docs/BACKLOG.md](./docs/BACKLOG.md)** is the frozen archive of the
+   tasks finished before 2026-12-03: what those decided, and what they handed on, is written
+   there and code comments point at it. Read it; don't edit it.
 
 The decisions in the ADRs are settled. Don't relitigate them mid-task — flag the concern and
 carry on, or propose changing the ADR explicitly.
@@ -40,7 +44,7 @@ carry on, or propose changing the ADR explicitly.
 | Supabase org     | `AaronMullan's Org` · `woundhxeghvziqdyqnqo`                                                                                                  |
 | GitHub           | `AaronMullan/mister-tour`, private                                                                                                            |
 | Design canvas    | (private design canvas, not published)                                                                          |
-| Issue tracker    | None, deliberately. `docs/BACKLOG.md` is it.                                                                                                  |
+| Issue tracker    | GitHub Issues, by milestone. `docs/BACKLOG.md` is the archive of tasks finished before 2026-12-03                                             |
 | Vercel           | `aaronmullans-projects/mister-tour` · production `https://mistertour.app` · GitHub-connected, so `main` ships and every PR gets a preview     |
 | Production email | Resend, sending as `noreply@mistertour.app` (M1d-03)                                                                                          |
 | Extraction model | `anthropic/claude-opus-4.8` through Vercel AI Gateway (M2-04, changed from opus-5 by M2-10) — the one thing here that costs money per request |
@@ -77,12 +81,13 @@ shipped an email-enumeration oracle directly beneath a comment explaining why it
 M1c-03 shipped a Tour picker that compared against UTC while its own day rows compared against
 their zones, under a comment claiming that could not matter.
 
-Triage means deciding, in writing, on each finding: fix it now, record it against a later backlog
-task, or reject it with a reason. Run the widening grep under "Prefer an assertion to a claim"
-before you call it done. A finding that contradicts a settled ADR is not a finding — say
-so and move on. Reproduce before you believe: reviews have been wrong about a mechanism while
-right that something smelled, and both of those need saying out loud. Everything fixed or rejected
-goes in the PR; everything deferred goes in `docs/BACKLOG.md` against the task that will own it.
+Triage means deciding, in writing, on each finding: fix it now, record it against a later task's
+issue, or reject it with a reason. Run the widening grep under "Prefer an assertion to a claim"
+before you call it done. A finding that contradicts a settled ADR is not a finding — say so and move
+on. Reproduce before you believe: reviews have been wrong about a mechanism while right that
+something smelled, and both of those need saying out loud. Everything fixed or rejected goes in the
+PR; everything deferred goes in a comment on the issue that will own it, or a new issue if none
+does.
 
 **Triage fixes a defect. It does not change the approach.** If the fix for a finding rewrites the
 strategy rather than correcting the line, stop: that is a new task and a new PR, and continuing is
@@ -113,10 +118,10 @@ ordinary `https://*.vercel.app/**` entry is not there.
 **Where knowledge goes, because it keeps ending up nowhere.** A PR comment is not a place —
 Dependabot supersedes the PR and the reasoning goes with it, and nobody reads a merged PR again.
 A handoff message is not a place either: if the note you write for the next session runs past a
-dozen lines, that is the measure of how much belongs in this file or a backlog entry and is not in
-one yet. PR comments are for triage. Durable facts go here if they would surprise someone in
-another file, in a comment beside the code if they would not, and in the task's backlog entry if
-they are what a task decided.
+dozen lines, that is the measure of how much belongs in this file or an issue and is not in one
+yet. PR comments are for triage. Durable facts go here if they would surprise someone in another
+file, in a comment beside the code if they would not, and in the task's issue if they are what a
+task decided — or an ADR, if it was a real trade-off.
 
 **Prefer an assertion to a claim.** Where a claim can be made executable, make it:
 `src/lib/supabase/types.ts` fails the typecheck when the `changeset_target` enum and the `source_id`
@@ -217,17 +222,17 @@ the two it exists to find; pinned, eight and both. **`grep -vxF`, not a pipe-joi
 list is data, and `-x` plus `-F` are both load-bearing — one path holding a regex character
 (`src/app/(marketing)/page.tsx` is the ordinary shape) makes the pipe-joined form drop a different
 file and keep the changed one. **It filters any file the diff touched at all**, so a stale sentence
-in a file you edited one unrelated line of is missed — and `docs/BACKLOG.md` is in almost every
-commit here, so it is filtered on almost every run despite being a listed root. `public/`,
-`next.config.ts`, `.github/` and `scripts/` carry reasoning and are not roots at all; add them when
-what you changed lives there.
+in a file you edited one unrelated line of is missed — `docs/BACKLOG.md` used to be in almost every
+commit here, and was filtered on almost every run for that reason. `public/`, `next.config.ts`,
+`.github/` and `scripts/` carry reasoning and are not roots at all; add them when what you changed
+lives there.
 
-**This file is not a changelog.** A milestone that ships does not earn a section describing it.
-What earns a place here is a _cross-file surprise_ — something you would get wrong before you
-thought to open the file that explains it. An explanation that only concerns one file belongs in a
-comment in that file, and at most a pointer line here. What a task decided, and why, goes in its
-`docs/BACKLOG.md` entry. Left unchecked this file grows a section per task and the load-bearing
-sentences get skimmed along with the rest.
+**This file is not a changelog.** A milestone that ships does not earn a section describing it. What
+earns a place here is a _cross-file surprise_ — something you would get wrong before you thought to
+open the file that explains it. An explanation that only concerns one file belongs in a comment in
+that file, and at most a pointer line here. What a task decided, and why, goes in its issue (closing
+comment) or, if it is a real trade-off, an ADR. Left unchecked this file grows a section per task
+and the load-bearing sentences get skimmed along with the rest.
 
 **Things that will cost you an hour otherwise.**
 

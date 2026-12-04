@@ -88,3 +88,9 @@ One request to a model provider, and the row recording what it cost in tokens. A
 bill: it holds no money and nothing reads it to decide anything. Kept whether or not the request
 succeeded, because a failed call is billed too.
 _Avoid_: Usage, invoice line, the meter, LLM request
+
+## Deliberately not doing
+
+Recorded so they don't get re-proposed. Guest lists, set lists, accounting and settlement,
+tasks, advance templates, tour books, in-app messaging, push notifications, `.ics` import,
+structured passport/visa/medical fields, and local-first offline editing (ADR 0004).

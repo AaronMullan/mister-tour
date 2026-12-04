@@ -467,7 +467,7 @@ function firstMode(day: ReadinessDay, dated: ReadinessOf): TravelMode | null {
  *
  * Which ones apply is per day type and is the design's call rather than a reading of the schema.
  * Two of them are worth stating because they are the ones somebody will want to overturn, and both
- * are recorded against M2-44 in `docs/BACKLOG.md` as open:
+ * are open questions, tracked as M2-57 (issue #151):
  *
  * - **Accommodation does not apply on the last Day of the tour**, because the party goes home.
  *   Wrong for anybody who overnights before an early flight out.
