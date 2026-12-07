@@ -1,0 +1,13 @@
+# gitleaks configuration. The default rules apply; two values are allowed, each by exact match.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Supabase publishable key in .env.example: public by design, it is meant to be shipped to browsers"
+regexTarget = "match"
+regexes = ['''sb_publishable_oMbOnLuSl-WeA-BsGdsr8g_CGNqH-tR''']
+
+[[allowlists]]
+description = "GHSA-2464-fhr4-w9xw is a public GitHub security advisory ID quoted in docs/pull-requests/PR-114.md, not a secret"
+regexTarget = "match"
+regexes = ['''GHSA-2464-fhr4-w9xw''']
