@@ -1,13 +1,18 @@
--- The real tour (M1a-08).
+-- The dogfood tour (M1a-08), under fictional names.
 --
--- Marisol Vance, Coast Road Solo 2026, 31 Aug – 7 Sep. This is the tour the app gets dogfooded
--- on, so it is the routing as given rather than anything invented to fill a screen. It is also the
+-- Marisol Vance, Coast Road Solo 2026, 31 Aug – 7 Sep. The app was built against, and dogfooded
+-- on, a real artist's West Coast run of exactly this shape: these dates, cities, routing and time
+-- zone. The artist, the tour, the venues, the people and the hotels were replaced with fictional
+-- ones before the repository was published, throughout its history and not only here, so "the
+-- real tour" in comments and in docs/BACKLOG.md means that run under these names.
+--
+-- It is the routing as given rather than anything invented to fill a screen. It is also the
 -- grounding context M2's extraction gets graded against (docs/adr/0003), and a plausible-looking
 -- wrong record there is worse than an absent one — a model asked to reconcile an advance against a
 -- fabricated address will happily agree with the fabrication.
 --
 -- The CLI applies this on `supabase db reset` and `supabase db start`, so a local stack always has
--- the real tour in it. On the remote project it goes through the Supabase MCP tools.
+-- the dogfood tour in it. On the remote project it goes through the Supabase MCP tools.
 --
 -- WRITTEN AS THE OWNER, AND IT HAS TO BE. Nobody is an admin of an organization with no Tours, so
 -- `private.is_org_admin()` is false for everyone and the first Tour and its first `tour_person`

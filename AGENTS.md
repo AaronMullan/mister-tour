@@ -43,14 +43,14 @@ carry on, or propose changing the ADR explicitly.
 | Supabase project | `mister-tour` · ref `thwzxmqplxcwqtveupxu` · us-west-1                                                                                        |
 | Supabase org     | `AaronMullan's Org` · `woundhxeghvziqdyqnqo`                                                                                                  |
 | GitHub           | `AaronMullan/mister-tour`, private                                                                                                            |
-| Design canvas    | (private design canvas, not published)                                                                          |
+| Design canvas    | (private design canvas, not published)                                                                                                        |
 | Issue tracker    | GitHub Issues, by milestone. `docs/BACKLOG.md` is the archive of tasks finished before 2026-12-03                                             |
 | Vercel           | `aaronmullans-projects/mister-tour` · production `https://mistertour.app` · GitHub-connected, so `main` ships and every PR gets a preview     |
 | Production email | Resend, sending as `noreply@mistertour.app` (M1d-03)                                                                                          |
 | Extraction model | `anthropic/claude-opus-4.8` through Vercel AI Gateway (M2-04, changed from opus-5 by M2-10) — the one thing here that costs money per request |
 
 Migrations live in `supabase/migrations/` and are applied through the Supabase MCP tools.
-`supabase/seed.sql` holds the real tour and is applied on every `supabase db reset`.
+`supabase/seed.sql` holds the dogfood tour, under fictional names, and is applied on every `supabase db reset`.
 `supabase/fixtures/` is **not** the seed — nothing applies it, CI does not run it, and it exists so
 a screen with no data in the real routing can still be looked at (M1c-04). `npm run db:fixture`
 shells out to `psql` like `db:test` does, so it does not run here either; the docker form below
@@ -920,8 +920,12 @@ Three things here are not guessable from the files.
 
 ## The tour in the seed data
 
-Marisol Vance, Coast Road Solo 2026, 31 Aug – 7 Sep. Real dates, real venues — this is the
-tour the app gets dogfooded on, so keep it accurate.
+Marisol Vance, Coast Road Solo 2026, 31 Aug – 7 Sep. The dates, cities and routing are a real
+artist's West Coast run, the one the app was dogfooded on; the artist, the tour, the venues, the
+people and the hotels are fictional, replaced throughout the history before the repository was
+published. Where a comment or the backlog says "the real tour", "the real routing" or "on
+production", it means that run under these names. Keep the seed true to that shape rather than
+filling it in.
 
 It is also deliberately incomplete. There are no Events, no Travel, no Accommodation bookings and
 no venue addresses, because the real routing has none and a fabricated record poisons the grounding

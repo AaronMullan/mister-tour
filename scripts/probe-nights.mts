@@ -188,7 +188,11 @@ check(
  * The real routing, and the answer this task exists to change. Before M2-45 the 1st and the 4th
  * returned nothing, because their bookings are filed on the 31st and the 3rd.
  */
-const tour = [saltgrass, vineyardCourt, booking("d6", "2026-09-06T16:00:00", "2026-09-07T12:00:00")];
+const tour = [
+  saltgrass,
+  vineyardCourt,
+  booking("d6", "2026-09-06T16:00:00", "2026-09-07T12:00:00"),
+];
 
 const nights = [
   ["d31", "2026-08-31"],

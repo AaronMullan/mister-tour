@@ -6,6 +6,12 @@ file keeps the finished tasks, because what a finished task decided and handed o
 entry and code comments point here. Don't add to it or change statuses here. An entry marked `[→]`
 moved to the issue it names.
 
+**The names in this record are fictional.** The app was dogfooded on a real artist's tour, and
+the entries below were written against it. Before the repository was published every real name in
+it (the artist, the tour, the venues, the people, the hotels and the booking details) was replaced
+throughout the history. Dates, cities and routing are as they were, so "the real tour" and "found on
+production" still mean that tour, under these names.
+
 IDs are stable — say "do M1a-06" and it means this.
 
 Decisions behind these live in [CONTEXT.md](../CONTEXT.md) and [docs/adr](./adr). Nothing here
