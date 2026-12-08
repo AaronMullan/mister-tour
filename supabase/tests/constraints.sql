@@ -1430,6 +1430,9 @@ begin
   exception when check_violation then outcome := 'refused';
   end;
   insert into _results values ('Applying a proposed venue capacity of 0', 'refused', outcome);
+end;
+$$;
+
 -- M2-34: a Tour keeps at least one admin ----------------------------------------------------------
 -- `private.tour_keeps_an_admin` refuses, with SQLSTATE MT001, an UPDATE or DELETE on `tour_person`
 -- that leaves a Tour with no admin, and lets a Tour or an organization being deleted take its
