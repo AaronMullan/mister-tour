@@ -2,7 +2,8 @@
 
 **Superseded in part by [ADR 0006](./0006-chat-is-a-conversation-of-proposals.md)** (M2-61): a Source
 may now take several model calls, one per Correction, each a fresh grounded extraction; and a
-Changeset is approved as a set, with an explicit look required only where a quiet error is likely.
+Changeset is approved as a set, with an explicit look required only where a quiet error is likely —
+which partly answers the confidence-gating deferred below.
 Grounding, approval before any write, and traceability to the Source stand as written below.
 
 A single Source — a forwarded advance, a screenshot of an itinerary — routinely describes a flight,

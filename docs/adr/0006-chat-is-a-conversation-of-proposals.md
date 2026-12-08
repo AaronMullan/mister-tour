@@ -1,7 +1,8 @@
 # /chat is a conversation of proposals, revised by re-extraction and approved by exception
 
-Supersedes ADR 0003 in part: its "one model call per Source" and its "approved item by item". Its
-grounding, its "nothing is written without approval" and its traceability to a Source all stand.
+Supersedes ADR 0003 in part: its single model call per Source, its item-by-item approval, and its
+deferral of confidence-gating, which the must-look list below partly is. Its grounding, its
+"nothing is written without approval" and its traceability to a Source all stand.
 Decided in M2-61 (#28).
 
 `/chat` becomes a Thread: one per Person per Tour, kept as long as the Tour. Anything that starts a
@@ -44,22 +45,29 @@ like chat. Research gathered on 2026-12-08 supports that, and shaped how:
   attention goes to the fields where that error lives.
 - **Asking first costs effort and buys little.** A Berkeley MIMS study (2026, n=30) found that a
   clarifying question asked after generating did as well as one asked before, and better on text
-  tasks. Zhang et al. (ICLR 2025) found raters prefer a complete best guess to a question.
-- **A visible citation raises trust whether or not anyone checks it.** Ding et al. (AAAI 2025):
-  trust drops only once someone actually checks. So review shows the Source text beside each value,
-  not a link to it.
+  tasks.
+- **A visible citation raises trust whether or not anyone checks it.** Ding et al., "Citations and
+  Trust in LLM Generated Responses" (arXiv 2501.01303): trust rose with citations even when they were
+  random, and fell when participants checked them — read from the abstract on 2026-12-08. So review
+  shows the Source text beside each value, not a link to it.
+
+Laban et al. (arXiv 2505.06120) and Ding et al. were checked against their abstracts. The other
+figures come from two research passes on 2026-12-08 and were not re-read here: NN/g at
+nngroup.com/articles/AI-conversation-types, Anthropic at anthropic.com/engineering/claude-code-auto-mode,
+Beck et al. at arXiv 2509.08514 (abstract only, no effect sizes), and the Berkeley study at
+ischool.berkeley.edu/programs/mims/projects/2026.
 
 ## Considered Options
 
 **Approve each change inside the chat itself, with no separate review screen.** This puts nine
 approvals into a scroll. Long threads are where NN/g saw people lose their place, and a structured
-table is the only review that works on a phone.
+table is, in our judgment and not by measurement, the better review on a phone.
 
 **A drop zone and review screen with a reply box but no Thread.** This offers half a conversation:
 someone replies with no history above the box.
 
 **Send the model the whole conversation on every turn.** This is the multi-turn degradation above.
-It also leaves "why is the hotel the Hyatt?" unanswerable. With re-extraction, the answer is a
+It also leaves "why is it the second hotel?" unanswerable. With re-extraction, the answer is a
 Correction the reader wrote.
 
 **Apply straight away with undo.** TripIt does this, and it works because a traveller is looking at
@@ -69,12 +77,24 @@ for its original reason.
 
 **Wait for #27 (generalize beyond touring).** Rejected because nothing here is specific to touring.
 
+## Not decided here
+
+Each is settled by the task that builds it, and recorded on its issue. How a typed message becomes
+a question, a new Source or a Correction without the model guessing (M2-63). What a Correction does
+to items the reader has already rejected, how an item is matched across two extractions, whether a
+second admin may correct a pending Changeset from their own Thread, and what a reply to a rejected
+card does (M2-64). Whether names, phone numbers, addresses, room numbers and Assignments join the
+must-look list or are an accepted risk (M2-65).
+
 ## Consequences
 
 A Source can now have several model calls. A Changeset is rewritten while pending, and records
 trace to the Source and to the Corrections that shaped them. A deleted Correction does not unwrite
 an approved Changeset; the records keep a note that it was deleted. The per-Person cap is the
-mechanism #9 (self-serve demo) bounds visitor spend with, rather than a second one. Questions are
+mechanism #9 (self-serve demo) bounds visitor spend with, rather than a second one. It makes
+`model_call` something a decision reads, which `20260824230000_model_call.sql` says is the moment
+its session-client insert policy becomes wrong: the row needs a Person, more purposes than
+`extraction`, and a write path a non-admin can reach and nobody can forge (M2-66). Questions are
 the first model call a non-admin can make, and that waits on proving that the grounding read as a
 crew member is limited by RLS to what they can already see. Extraction has only ever run as an
 admin.
