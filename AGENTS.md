@@ -859,6 +859,8 @@ api-keys inspect <id>` prints `budget none` for a key that has one, so it reads 
   unset (the development environment's, refreshed by `@vercel/oidc`; not one minted inside a
   production deployment): both came back `finalProvider: "anthropic"`, one provider attempt,
   `credentialType: "byok"`, and `cost: "0"` against a `marketCost` of `0.00018`. That is n=1 each.
+  The Console's Billing page then read promotional credit **$99.99 of $100.00**, purchased balance
+  $0.00, no payment method — the cent being those two calls and the dashboard's key test.
   `fallbacksAvailable` still lists Bedrock and Vertex, and a call the gateway routes there — by its
   own preference, or after an Anthropic failure — does not use this key and bills the gateway's
   credits; nothing pins `only: ["anthropic"]` today.
