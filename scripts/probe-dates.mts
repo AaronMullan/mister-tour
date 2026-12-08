@@ -36,6 +36,7 @@
 import { CHANGESET_TARGETS, type ChangesetTarget } from "@/lib/supabase/types";
 import type { ReviewItem, TargetRows } from "@/lib/tour/changeset-review";
 import { describeItem, renderValue } from "@/lib/tour/changeset-review";
+import { resolveTimeZone } from "@/lib/tour/dates";
 import { ENUM_COLUMNS, NUMERIC_COLUMNS } from "@/lib/tour/extract";
 
 /**
@@ -1327,7 +1328,43 @@ if (actualNumericColumns.length !== expectedNumericColumns.length) {
   );
 }
 
+/**
+ * `resolveTimeZone` (M2-54): a region name, decided on what was typed. Every refused case is one
+ * `Intl` accepts on its own, which is what makes each one aimed: drop the region check and all of
+ * them resolve to something. `EST`'s `America/Panama` is the defect the task was filed for.
+ */
+const ZONE_CASES: { input: string; expected: string | null; why: string }[] = [
+  { input: "America/New_York", expected: "America/New_York", why: "the ordinary case" },
+  { input: "america/los_angeles", expected: "America/Los_Angeles", why: "Intl's spelling back" },
+  { input: "America/Argentina/Buenos_Aires", expected: "America/Buenos_Aires", why: "three parts" },
+  { input: "US/Pacific", expected: "America/Los_Angeles", why: "a legacy link, same rules" },
+  { input: "EST", expected: null, why: "Intl alone: America/Panama, no daylight saving" },
+  { input: "PST", expected: null, why: "Intl alone: America/Los_Angeles, but an abbreviation" },
+  { input: "CET", expected: null, why: "Intl alone: Europe/Brussels" },
+  { input: "UTC", expected: null, why: "not a place" },
+  { input: "Etc/GMT+5", expected: null, why: "a fixed offset, sign inverted" },
+  { input: "etc/utc", expected: null, why: "the Etc refusal ignores case, as Intl does" },
+  { input: "+05:00", expected: null, why: "an offset" },
+  { input: "Amercia/Los_Angeles", expected: null, why: "region-shaped, and Intl refuses the typo" },
+  { input: "", expected: null, why: "the caller's cleared branch is its own decision" },
+];
+
+for (const { input, expected, why } of ZONE_CASES) {
+  const actual = resolveTimeZone(input);
+  const ok = actual === expected;
+
+  if (!ok) {
+    failed += 1;
+  }
+
+  console.log(
+    `${ok ? "ok  " : "FAIL"} resolveTimeZone ${JSON.stringify(input).padEnd(34)} -> ${actual}` +
+      (ok ? "" : `   expected ${expected} — ${why}`),
+  );
+}
+
 const total =
+  ZONE_CASES.length +
   CASES.length +
   ORDER_CASES.length +
   CAVEAT_CASES.length +
