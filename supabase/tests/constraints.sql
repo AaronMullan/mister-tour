@@ -1433,6 +1433,166 @@ begin
 end;
 $$;
 
+-- M2-34: a Tour keeps at least one admin ----------------------------------------------------------
+-- `private.tour_keeps_an_admin` refuses, with SQLSTATE MT001, an UPDATE or DELETE on `tour_person`
+-- that leaves a Tour with no admin, and lets a Tour or an organization being deleted take its
+-- memberships with it. Every refusal below has an accepted twin one fact away. Without the twins,
+-- a trigger that refused every admin row, or every delete, would pass the refusals. The race
+-- itself needs two sessions and cannot be asserted here; the migration says how it was measured.
+--
+-- Its own organization, because the last two cases delete it and the fixtures above must survive.
+
+do $$
+declare
+  org_c  uuid;
+  act_c  uuid;
+  tour_c uuid;
+  tour_d uuid;
+  p1 uuid; p2 uuid; p3 uuid; p4 uuid; p5 uuid;
+  m1 uuid; m2 uuid; m3 uuid; m4 uuid;
+  outcome text;
+  n integer;
+begin
+  insert into public.organization (name) values ('Admin Org C') returning id into org_c;
+  insert into public.act (organization_id, name) values (org_c, 'Act C') returning id into act_c;
+  insert into public.tour (organization_id, act_id, name)
+    values (org_c, act_c, 'Tour C') returning id into tour_c;
+  insert into public.tour (organization_id, act_id, name)
+    values (org_c, act_c, 'Tour D') returning id into tour_d;
+  insert into public.person (organization_id, full_name) values (org_c, 'Admin One') returning id into p1;
+  insert into public.person (organization_id, full_name) values (org_c, 'Admin Two') returning id into p2;
+  insert into public.person (organization_id, full_name) values (org_c, 'Member Three') returning id into p3;
+  insert into public.person (organization_id, full_name) values (org_c, 'Admin Four') returning id into p4;
+  insert into public.person (organization_id, full_name) values (org_c, 'Admin Five') returning id into p5;
+
+  -- One admin and one member on Tour C.
+  insert into public.tour_person (organization_id, tour_id, person_id, role, access)
+    values (org_c, tour_c, p1, 'tour manager', 'admin') returning id into m1;
+  insert into public.tour_person (organization_id, tour_id, person_id, access)
+    values (org_c, tour_c, p3, 'member') returning id into m3;
+
+  begin
+    update public.tour_person set access = 'member' where id = m1;
+    outcome := 'accepted';
+  exception when sqlstate 'MT001' then outcome := 'refused';
+  end;
+  insert into _results values ('The only admin demoted', 'refused', outcome);
+
+  begin
+    delete from public.tour_person where id = m1;
+    outcome := 'accepted';
+  exception when sqlstate 'MT001' then outcome := 'refused';
+  end;
+  insert into _results values ('The only admin removed from the Tour', 'refused', outcome);
+
+  begin
+    update public.tour_person set tour_id = tour_d where id = m1;
+    outcome := 'accepted';
+  exception when sqlstate 'MT001' then outcome := 'refused';
+  end;
+  insert into _results values ('The only admin moved to another Tour', 'refused', outcome);
+
+  begin
+    delete from public.person where id = p1;
+    outcome := 'accepted';
+  exception when sqlstate 'MT001' then outcome := 'refused';
+  end;
+  insert into _results values ('The only admin''s Person deleted', 'refused', outcome);
+
+  -- Accepted: the same row, a change that keeps it an admin; and a member leaving.
+  begin
+    update public.tour_person set role = 'production manager' where id = m1;
+    outcome := 'accepted';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('The only admin''s role text changed', 'accepted', outcome);
+
+  begin
+    delete from public.tour_person where id = m3;
+    outcome := 'accepted';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('A member removed while one admin remains', 'accepted', outcome);
+
+  -- A second admin, and then either may go, but not both in one statement. Each refusal above has
+  -- its twin here: the same write, with a second admin left behind. Without these, a trigger that
+  -- refused every admin DELETE or every move passes the block (measured, PR #14's review).
+  insert into public.tour_person (organization_id, tour_id, person_id, access)
+    values (org_c, tour_c, p2, 'admin') returning id into m2;
+
+  begin
+    delete from public.tour_person where id in (m1, m2);
+    outcome := 'accepted';
+  exception when sqlstate 'MT001' then outcome := 'refused';
+  end;
+  insert into _results values ('Both admins removed in one statement', 'refused', outcome);
+
+  begin
+    delete from public.tour_person where id = m2;
+    outcome := 'accepted';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('One of two admins removed from the Tour', 'accepted', outcome);
+
+  insert into public.tour_person (organization_id, tour_id, person_id, access)
+    values (org_c, tour_c, p4, 'admin') returning id into m4;
+  begin
+    update public.tour_person set tour_id = tour_d where id = m4;
+    outcome := 'accepted';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('One of two admins moved to another Tour', 'accepted', outcome);
+
+  insert into public.tour_person (organization_id, tour_id, person_id, access)
+    values (org_c, tour_c, p5, 'admin');
+  begin
+    delete from public.person where id = p5;
+    outcome := 'accepted';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('The Person of one of two admins deleted', 'accepted', outcome);
+
+  -- p2 back on Tour C as its second admin. `on conflict`, because if the trigger wrongly refused the
+  -- removal above, p2 never left, and the block must still run to report which case went red.
+  insert into public.tour_person (organization_id, tour_id, person_id, access)
+    values (org_c, tour_c, p2, 'admin')
+    on conflict (tour_id, person_id) do update set access = 'admin'
+    returning id into m2;
+
+  begin
+    update public.tour_person set access = 'member' where id = m1;
+    outcome := 'accepted';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('One of two admins demoted', 'accepted', outcome);
+
+  -- Teardown is not refused. Tour C now has one admin (m2); deleting the Tour takes it.
+  begin
+    delete from public.tour where id = tour_c;
+    select count(*) into n from public.tour_person where tour_id = tour_c;
+    outcome := n || ' memberships left';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('Deleting a Tour with one admin', '0 memberships left', outcome);
+
+  -- And the organization, which reaches tour_person along three paths: directly, through `tour`
+  -- and through `person`. Tour D has a sole admin from the move above. It is given one again here
+  -- in case that move was refused, which a broken trigger would do. p2 and not p1: without the
+  -- trigger, the Person-deleted case above would have taken p1.
+  insert into public.tour_person (organization_id, tour_id, person_id, access)
+    values (org_c, tour_d, p2, 'admin')
+    on conflict (tour_id, person_id) do nothing;
+  begin
+    delete from public.organization where id = org_c;
+    select count(*) into n from public.tour_person where organization_id = org_c;
+    outcome := n || ' memberships left';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('Deleting an organization with a sole-admin Tour',
+                               '0 memberships left', outcome);
+end;
+$$;
+
 -- Report -----------------------------------------------------------------------------------------
 
 create temporary table _report on commit drop as
