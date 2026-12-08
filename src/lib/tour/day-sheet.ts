@@ -407,8 +407,11 @@ function eventZoneLabel(day: DayZone, event: SheetEvent): string | null {
  * for an unusable zone rather than guessing, and `America/Nowhere` printed literally is at least
  * a true statement about the record, and visibly a typo.
  *
- * `zone === day.timezone` is an exact comparison, which holds because every writer stores
- * `resolveTimeZone`'s spelling: the Day editor, and `resolveProposals` since M2-59 (`probe:zones`).
+ * `zone === day.timezone` is an exact comparison, so it relies on zones being written in one
+ * spelling. Both app write paths store `resolveTimeZone`'s answer: the Day editor's Venue and
+ * Travel actions (read), and `resolveProposals` for a Changeset extracted since M2-59
+ * (`probe:zones`). SQL — `seed.sql`, the fixtures, a hand-run statement — goes through neither;
+ * its literals were all in that spelling on 2026-12-08 (read, PR #23's review).
  */
 type DayZone = { date: string; timezone: string };
 
