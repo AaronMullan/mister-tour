@@ -326,6 +326,12 @@ export function zoneAbbreviation(timeZone: string, date: Date): string | null {
 }
 
 /**
+ * `Area/Location`, and not one of the two tzdata areas that name an offset rather than a place:
+ * `Etc/` and `SystemV/`. See `resolveTimeZone` below.
+ */
+const REGION_NAME = /^(?!(?:etc|systemv)\/)[a-z]+(?:\/[a-z0-9_+-]+)+$/i;
+
+/**
  * Is this the name of a place's time zone that `Intl` can resolve? The check the Day editor makes
  * before writing a Travel leg's zone or a Venue's (M2-28 item 4; narrowed by M2-54).
  *
@@ -343,8 +349,11 @@ export function zoneAbbreviation(timeZone: string, date: Date): string | null {
  * New York leg typed `EST` is an hour out from March to November. `CET` resolves to
  * `Europe/Brussels` and `GMT` to `UTC`. Asking about the resolved name would catch none of that,
  * because `America/Panama` is a perfectly good region. So the input has to be at least one `/`
- * with letters before it, and not `Etc/…`: `Etc/GMT+5` is a fixed offset with its sign inverted,
- * which is not a place. Offsets (`+05:00`), bare `UTC`, and every abbreviation are refused. A
+ * with letters before it, and not `Etc/…` or `SystemV/…`. `Etc/GMT+5` is a fixed offset with its
+ * sign inverted, and `SystemV/EST5` is `EST` again under another name: `Intl` returns it unchanged
+ * and prints 11:00 GMT-5 for a July instant New York reads as 12:00 (measured, PR #16's review).
+ * Neither is a place. Offsets (`+05:00`), bare `UTC`, and every abbreviation are refused, and so
+ * are the single-word legacy links `Japan` and `Israel`, which name a country rather than a zone. A
  * Venue or a leg's end is somewhere, and somewhere has a region name. Production held only
  * `America/Los_Angeles` and `America/New_York` across all six zone columns when this was written
  * (read-only count, 2026-12-08), so nothing stored is refused by it.
@@ -356,8 +365,6 @@ export function zoneAbbreviation(timeZone: string, date: Date): string | null {
  * Days typed differently are one string, and `""` declining is what makes the caller's "cleared"
  * branch a separate decision from this one.
  */
-const REGION_NAME = /^(?!etc\/)[a-z]+(?:\/[a-z0-9_+-]+)+$/i;
-
 export function resolveTimeZone(value: string): string | null {
   if (!REGION_NAME.test(value)) {
     return null;

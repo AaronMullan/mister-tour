@@ -1329,9 +1329,10 @@ if (actualNumericColumns.length !== expectedNumericColumns.length) {
 }
 
 /**
- * `resolveTimeZone` (M2-54): a region name, decided on what was typed. Every refused case is one
- * `Intl` accepts on its own, which is what makes each one aimed: drop the region check and all of
- * them resolve to something. `EST`'s `America/Panama` is the defect the task was filed for.
+ * `resolveTimeZone` (M2-54): a region name, decided on what was typed. Every refused case but the
+ * last two is one `Intl` accepts on its own, which is what aims it at the region check: drop that
+ * check and each resolves to something. The typo and `""` are `Intl`'s own refusals and test that
+ * step instead. `EST`'s `America/Panama` is the defect the task was filed for.
  */
 const ZONE_CASES: { input: string; expected: string | null; why: string }[] = [
   { input: "America/New_York", expected: "America/New_York", why: "the ordinary case" },
@@ -1343,6 +1344,8 @@ const ZONE_CASES: { input: string; expected: string | null; why: string }[] = [
   { input: "CET", expected: null, why: "Intl alone: Europe/Brussels" },
   { input: "UTC", expected: null, why: "not a place" },
   { input: "Etc/GMT+5", expected: null, why: "a fixed offset, sign inverted" },
+  { input: "SystemV/EST5", expected: null, why: "EST under another name; Intl keeps it as is" },
+  { input: "Japan", expected: null, why: "Intl alone: Asia/Tokyo, but a country, not a zone" },
   { input: "etc/utc", expected: null, why: "the Etc refusal ignores case, as Intl does" },
   { input: "+05:00", expected: null, why: "an offset" },
   { input: "Amercia/Los_Angeles", expected: null, why: "region-shaped, and Intl refuses the typo" },
