@@ -73,15 +73,26 @@ _Avoid_: Public link, guest access, invite
 
 ### Ingestion
 
+**Thread**:
+One Person's running conversation about one Tour: the Sources they dropped in, the Changesets
+proposed from them, their Corrections, and their questions with the answers.
+_Avoid_: Chat, conversation, session, history
+
 **Source**:
-The raw thing a human dropped into the chat — a pasted email, a screenshot, a PDF advance — kept
-verbatim, and traceable from every record extracted out of it.
-_Avoid_: Attachment, upload, input, document
+The raw thing a human dropped into a Thread to start a proposal — a pasted email, a screenshot, a
+PDF advance, a typed instruction — kept verbatim, and traceable from every record extracted out of
+it.
+_Avoid_: Attachment, upload, input, document, prompt
 
 **Changeset**:
-The set of creations and edits proposed from one Source, reviewed item by item before anything
-is written.
+The set of creations and edits proposed from one Source, revised while pending and approved as a
+set before anything is written.
 _Avoid_: Draft, suggestion, extraction, proposal
+
+**Correction**:
+A reader's reply that revises a pending Changeset — "no, the 4th" — kept and traceable like the
+Source it amends.
+_Avoid_: Reply, feedback, edit, refinement
 
 **Model call**:
 One request to a model provider, and the row recording what it cost in tokens. A meter, not a
