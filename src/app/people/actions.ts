@@ -68,6 +68,8 @@ async function write(
   // `private.tour_keeps_an_admin` (M2-34): the race `wouldOrphanTheTour` cannot close, refused by
   // the database instead. Its own SQLSTATE, so it gets this screen's sentence and not "failed".
   if (error?.code === TOUR_KEEPS_AN_ADMIN) {
+    // Logged, because this is the race the trigger exists for and the log is how to tell it happens.
+    console.warn("[people] the database refused a write that would leave a Tour with no admin");
     return { status: "refused", message: ORPHANED };
   }
 

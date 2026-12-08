@@ -1445,8 +1445,8 @@ declare
   act_c  uuid;
   tour_c uuid;
   tour_d uuid;
-  p1 uuid; p2 uuid; p3 uuid;
-  m1 uuid; m2 uuid; m3 uuid;
+  p1 uuid; p2 uuid; p3 uuid; p4 uuid; p5 uuid;
+  m1 uuid; m2 uuid; m3 uuid; m4 uuid;
   outcome text;
   n integer;
 begin
@@ -1459,6 +1459,8 @@ begin
   insert into public.person (organization_id, full_name) values (org_c, 'Admin One') returning id into p1;
   insert into public.person (organization_id, full_name) values (org_c, 'Admin Two') returning id into p2;
   insert into public.person (organization_id, full_name) values (org_c, 'Member Three') returning id into p3;
+  insert into public.person (organization_id, full_name) values (org_c, 'Admin Four') returning id into p4;
+  insert into public.person (organization_id, full_name) values (org_c, 'Admin Five') returning id into p5;
 
   -- One admin and one member on Tour C.
   insert into public.tour_person (organization_id, tour_id, person_id, role, access)
@@ -1509,7 +1511,9 @@ begin
   end;
   insert into _results values ('A member removed while one admin remains', 'accepted', outcome);
 
-  -- A second admin, and then either may go, but not both in one statement.
+  -- A second admin, and then either may go, but not both in one statement. Each refusal above has
+  -- its twin here: the same write, with a second admin left behind. Without these, a trigger that
+  -- refused every admin DELETE or every move passes the block (measured, PR #14's review).
   insert into public.tour_person (organization_id, tour_id, person_id, access)
     values (org_c, tour_c, p2, 'admin') returning id into m2;
 
@@ -1519,6 +1523,38 @@ begin
   exception when sqlstate 'MT001' then outcome := 'refused';
   end;
   insert into _results values ('Both admins removed in one statement', 'refused', outcome);
+
+  begin
+    delete from public.tour_person where id = m2;
+    outcome := 'accepted';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('One of two admins removed from the Tour', 'accepted', outcome);
+
+  insert into public.tour_person (organization_id, tour_id, person_id, access)
+    values (org_c, tour_c, p4, 'admin') returning id into m4;
+  begin
+    update public.tour_person set tour_id = tour_d where id = m4;
+    outcome := 'accepted';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('One of two admins moved to another Tour', 'accepted', outcome);
+
+  insert into public.tour_person (organization_id, tour_id, person_id, access)
+    values (org_c, tour_c, p5, 'admin');
+  begin
+    delete from public.person where id = p5;
+    outcome := 'accepted';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('The Person of one of two admins deleted', 'accepted', outcome);
+
+  -- p2 back on Tour C as its second admin. `on conflict`, because if the trigger wrongly refused the
+  -- removal above, p2 never left, and the block must still run to report which case went red.
+  insert into public.tour_person (organization_id, tour_id, person_id, access)
+    values (org_c, tour_c, p2, 'admin')
+    on conflict (tour_id, person_id) do update set access = 'admin'
+    returning id into m2;
 
   begin
     update public.tour_person set access = 'member' where id = m1;
@@ -1536,10 +1572,13 @@ begin
   end;
   insert into _results values ('Deleting a Tour with one admin', '0 memberships left', outcome);
 
-  -- And the organization, which reaches tour_person along two paths. Tour D gets a sole admin first.
-  -- p2 and not p1: if the trigger were gone, the Person-deleted case above would have taken p1.
+  -- And the organization, which reaches tour_person along three paths: directly, through `tour`
+  -- and through `person`. Tour D has a sole admin from the move above. It is given one again here
+  -- in case that move was refused, which a broken trigger would do. p2 and not p1: without the
+  -- trigger, the Person-deleted case above would have taken p1.
   insert into public.tour_person (organization_id, tour_id, person_id, access)
-    values (org_c, tour_d, p2, 'admin');
+    values (org_c, tour_d, p2, 'admin')
+    on conflict (tour_id, person_id) do nothing;
   begin
     delete from public.organization where id = org_c;
     select count(*) into n from public.tour_person where organization_id = org_c;

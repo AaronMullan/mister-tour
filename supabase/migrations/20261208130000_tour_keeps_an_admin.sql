@@ -30,14 +30,23 @@
 -- **A Tour being torn down is not refused, and the trigger tells it apart by asking whether the
 -- Tour is still there.** Deleting a `tour` cascades to its memberships, and by the time their
 -- triggers run the Tour row is gone in this transaction, so the lock finds nothing. Deleting an
--- `organization` reaches `tour_person` along two paths, `organization_id` directly and through
--- `tour`, and that needs no check of its own. Measured: with both FKs recreated in a rolled-back
--- transaction so the direct path's cascade fires first (`tour_person < tour < act` in trigger-name
--- order), an organization with a sole-admin Tour still deleted cleanly with only the Tour check.
--- AFTER ROW triggers run from a FIFO queue, so a membership's trigger runs after every cascade
--- queued ahead of it, including the Tour's. The tests in `constraints.sql` cover both teardowns. A
--- Person deleted while they are a Tour's last admin IS refused: the Tour outlives them and would be
--- left with nobody.
+-- `organization` reaches `tour_person` along three paths: `organization_id` directly, through
+-- `tour`, and through `person`, which is the path the trigger otherwise refuses. None needs a check
+-- of its own. Measured: with the FKs recreated in a rolled-back transaction so the other paths'
+-- cascades fire before the Tour's (`tour_person < tour < act`, then `person < tour_person < tour <
+-- act` in trigger-name order), an organization with a sole-admin Tour still deleted cleanly with
+-- only the Tour check. AFTER ROW triggers run from a FIFO queue, so a membership's trigger runs
+-- after every cascade queued ahead of it, including the Tour's. The tests in `constraints.sql`
+-- cover both teardowns. A Person deleted while they are a Tour's last admin, on its own, IS
+-- refused: the Tour outlives them and would be left with nobody.
+--
+-- **The lock can deadlock with a Tour delete, and that is the cost of it.** A demotion locks the
+-- `tour_person` row and then the `tour` row; deleting a Tour locks the `tour` row and then, through
+-- the cascade, its `tour_person` rows. Measured with two sessions: a transaction holding the Tour
+-- row and then deleting it, against a concurrent demotion on that Tour, ended in `40P01 deadlock
+-- detected`. Postgres aborted the delete, the demotion committed, and nothing was written wrongly.
+-- Before this trigger the delete would have waited instead. Nothing in the app deletes a Tour, so
+-- this is recorded rather than designed around.
 --
 -- **Only a row that was an admin and stops being one is checked.** A member's row changing, or an
 -- admin's `role` text changing, returns at once without taking the lock. An admin moved to another
