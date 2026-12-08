@@ -14,6 +14,7 @@ import {
   matchLocalDateTime,
   matchWallTime,
   parseCalendarDate,
+  resolveTimeZone,
   weekdayLabel,
 } from "./dates";
 import {
@@ -23,6 +24,7 @@ import {
   NUMERIC_COLUMNS,
   REFERENCE_COLUMNS,
   type RefusedProposal,
+  type ZoneColumn,
 } from "./extract";
 
 /**
@@ -589,6 +591,37 @@ const WALL_TIME_COLUMNS = new Set([
 const CALENDAR_DATE_COLUMNS = new Set(["date"]);
 
 /**
+ * The six columns that hold a time zone, under three names (M2-58): `timezone` on `day`, `event`,
+ * `venue` and `accommodation`, and `travel`'s two ends. No other target has a column by those names.
+ *
+ * **`resolveTimeZone` in `dates.ts` decides, so the review screen and the Day editor have one rule.**
+ * A value it declines falls into one of two cases, and the caveat in `describeItem` states both. Most
+ * are not region-shaped (`EST`, `UTC`, `Etc/GMT+5`, `""`), and the CHECKs in
+ * `20261208140000_zone_region_names.sql` refuse those, which fails the whole `apply_changeset`. The
+ * rest are region-shaped and unknown to `Intl` (`Amercia/Los_Angeles`). Postgres stores those, and
+ * nothing downstream can use them as a zone: `zoneFormatter` in `dates.ts` falls back to UTC for
+ * ordering, and `zoneLabel` in `day-sheet.ts` prints the raw string (read, not run). Either way the approver should reject the item rather than
+ * approve it.
+ *
+ * **It is asked about the value as proposed, untrimmed**, because that is what `apply_changeset`
+ * writes and what the CHECK reads. A trimmed `" America/New_York"` would pass here and be refused
+ * there, which is this screen's whole failure: one value shown and a different thing written.
+ */
+const ZONE_COLUMN_NAMES = ["timezone", "depart_timezone", "arrive_timezone"] as const;
+const ZONE_COLUMNS = new Set<string>(ZONE_COLUMN_NAMES);
+
+/**
+ * Every proposable column whose name ends in `timezone` is in the list above, by assertion: a new
+ * one fails the typecheck rather than drawing `EST` in plain ink beside a CHECK that refuses it
+ * (PR #21's review). It is a rule about names, so a zone column called something else is asserted
+ * by nothing.
+ */
+export type _EveryZoneColumnIsListed = Assert<
+  [Exclude<ZoneColumn, (typeof ZONE_COLUMN_NAMES)[number]>] extends [never] ? true : false
+>;
+type Assert<T extends true> = T;
+
+/**
  * The one form of integer this screen reads, and it is narrower than Postgres's on purpose.
  *
  * Anchored at both ends, which is the bug `wallTimeLabel` and `localDateTime` both shipped with
@@ -710,7 +743,8 @@ export function renderValue(column: string, value: unknown): Rendered | null {
       return isTimeColumn(column) ||
         CALENDAR_DATE_COLUMNS.has(column) ||
         ENUM_COLUMNS.has(column) ||
-        NUMERIC_COLUMNS.has(column)
+        NUMERIC_COLUMNS.has(column) ||
+        ZONE_COLUMNS.has(column)
         ? { text: "(empty)", mono, unresolved: true }
         : null;
     }
@@ -756,6 +790,20 @@ export function renderValue(column: string, value: unknown): Rendered | null {
       return asDate !== null
         ? { text: calendarDateLabel(asDate), mono }
         : { text: trimmed, mono, unresolved: true };
+    }
+
+    /*
+     * A zone `resolveTimeZone` declines (M2-58). Judged on `value` rather than `trimmed`, for the
+     * reason `ZONE_COLUMNS` gives, and drawn in `Intl`'s spelling never, since the proposed string
+     * is what gets stored. **A value with a space at either end is drawn quoted**, so the space
+     * shows. Drawn trimmed, `" America/New_York"` read as `America/New_York` in amber beside a
+     * caveat asking for exactly that, which an approver takes for a screen bug and approves (PR
+     * #21's review, reproduced through `describeItem`).
+     */
+    if (ZONE_COLUMNS.has(column)) {
+      const text = value === trimmed ? trimmed : JSON.stringify(value);
+
+      return resolveTimeZone(value) !== null ? { text, mono } : { text, mono, unresolved: true };
     }
 
     /*
@@ -867,8 +915,12 @@ export function renderValue(column: string, value: unknown): Rendered | null {
      * strings while its comment said it was true of values, and fixed `visibility` alone; M2-28
      * pointed it at the same derived set the string branch uses, so the other three closed columns
      * behave the same way.
+     *
+     * A zone column is the same case (M2-58). `jsonb_populate_record` writes `5` and `true` into a
+     * `text` column as the strings `'5'` and `'true'`, and the CHECK refuses both: measured on the
+     * local stack.
      */
-    if (ENUM_COLUMNS.has(column)) {
+    if (ENUM_COLUMNS.has(column) || ZONE_COLUMNS.has(column)) {
       return { text: String(value), mono: true, unresolved: true };
     }
 
@@ -1093,14 +1145,15 @@ export function describeItem(
   );
 
   /*
-   * An amber value with nothing saying why is a colour, not a warning. `unresolved` now means seven
+   * An amber value with nothing saying why is a colour, not a warning. `unresolved` now means eight
    * things — a reference that would not resolve, a value that is not JSON a column map can carry, a
    * time the column's own matcher declined, a calendar date that is not `YYYY-MM-DD`, a value
-   * outside a closed column's enum, a value an integer column cannot hold, and a null on a column
-   * that cannot be empty — and only the first says so in its own text. This names the columns for
-   * the third, because "would not be written as shown" is the whole complaint and the approver
-   * cannot infer it from an orange string. **The other five get their own sentences below**, the
-   * last three added by M2-28: the enum one by item 5, the integer and null ones by item 7.
+   * outside a closed column's enum, a value an integer column cannot hold, a time zone that is not
+   * a region name, and a null on a column that cannot be empty — and only the first says so in its
+   * own text. This names the columns for the third, because "would not be written as shown" is the
+   * whole complaint and the approver cannot infer it from an orange string. **The other six get
+   * their own sentences below**: the enum one by M2-28 item 5, the integer and null ones by item 7,
+   * the zone one by M2-58.
    * M2-24 added the enum meaning for `visibility` and did not add the caveat, so this comment stated
    * the rule and the code broke it four lines later; PR #67's review caught it on the field the task
    * argues is the one that matters most, and M2-28 found the same gap on the three enum columns
@@ -1224,7 +1277,31 @@ export function describeItem(
   }
 
   /*
-   * The sixth, and the one that is about the column rather than the value (M2-28 item 7). A null in
+   * A time zone `resolveTimeZone` declines (M2-58). The sentence states both outcomes, as the
+   * calendar-date caveat does, because this screen does not know which one a value gets.
+   * `ZONE_COLUMNS` describes the two outcomes, and the second is why the sentence does not just say
+   * "refused": `Amercia/Los_Angeles` passes the CHECK and is stored.
+   */
+  for (const field of fields) {
+    if (
+      !field.after.unresolved ||
+      !ZONE_COLUMNS.has(field.column) ||
+      clearedAndRefused.has(field.column)
+    ) {
+      continue;
+    }
+
+    caveats.push(
+      `${field.column} is ${field.after.text}, which is not a time zone this can use. It has to ` +
+        "be a region name like America/New_York. Most values like this are refused when the " +
+        "changeset is written, and that fails every other item with it; one that only looks like " +
+        "a region name is stored, and nothing can read it as a time zone. Check it against the " +
+        "source before approving.",
+    );
+  }
+
+  /*
+   * The last, and the one that is about the column rather than the value (M2-28 item 7). A null in
    * `proposed` on a NOT NULL column is refused, `apply_changeset` has no exception handler, and it
    * drew `cleared` in ordinary ink — the word for a write that would have succeeded — until
    * `clearedValue` above. `event.kind` is the nullable enum where the same value is a legitimate

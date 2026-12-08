@@ -188,8 +188,8 @@ function zoneFormatter(timeZone: string) {
   }
 
   /*
-   * `day.timezone` is free text with a `not null default 'UTC'` and nothing validating it, so an
-   * IANA name that Postgres accepted and `Intl` does not is one typo away. That throws a
+   * `day.timezone` is checked for its shape and nothing more (M2-58), so a region-shaped name
+   * that Postgres accepted and `Intl` does not is one typo away. That throws a
    * RangeError at construction — which would take the tour list down over a spelling — so an
    * unusable zone falls back to UTC. The cost is a today marker up to a day out on that Day; the
    * alternative is a screen that does not render at all.
@@ -278,8 +278,8 @@ const zoneNameFormatters = new Map<string, Intl.DateTimeFormat | null>();
 /**
  * Null rather than a fallback, and that is the difference between this and `zoneFormatter` above.
  *
- * `day.timezone` is free text with `not null default 'UTC'` and nothing validating it, so a zone
- * `Intl` will not take is one typo away in both functions. `calendarDateIn` falls back to UTC
+ * `day.timezone` is checked for its shape and nothing more (M2-58), so a zone `Intl` will not take
+ * is one typo away in both functions. `calendarDateIn` falls back to UTC
  * because its answer is a comparison nobody reads — the documented cost is a today marker up to a
  * day out. This answer is *printed*, in the header, next to every time on the sheet. Falling back
  * would render `Big Sur · UTC` over a page of Pacific times: confidently wrong, and impossible to
@@ -338,9 +338,9 @@ const REGION_NAME = /^(?!(?:etc|systemv)\/)[a-z]+(?:\/[a-z0-9_+-]+)+$/i;
  * **This file already knows what a bad zone costs and had no way to refuse one.** `zoneFormatter`
  * above falls back to UTC on a `RangeError` "because the alternative is a screen that does not
  * render at all", and `zoneNameFormatter` returns null for the same reason. Both are rendering, and
- * both are right to swallow it. A form is the other case: `travel.depart_timezone` is free text with
- * nothing in the schema validating it, so `Amercia/Los_Angeles` is one keystroke away, and it is
- * accepted by Postgres and then silently read as UTC on the Day Sheet: a departure printed seven
+ * both are right to swallow it. A form is the other case: the CHECK on `travel.depart_timezone` is a
+ * shape (M2-58), so `Amercia/Los_Angeles` is one keystroke away, and it is accepted by Postgres
+ * and then silently read as UTC on the Day Sheet: a departure printed seven
  * hours out, with no error anywhere. The place to say no is where somebody can still fix it.
  *
  * **A region name only, `Area/Location`, and that is decided on what was TYPED (M2-54).** `Intl`

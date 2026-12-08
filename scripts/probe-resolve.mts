@@ -93,8 +93,9 @@ const proposals = {
       target_id: null,
       proposed: { full_name: "Sam Bell", email: "sam@juniperridge.example" },
     },
-    // 15 — a new Day with no zone. `day.timezone` is `not null default 'UTC'`, so this does not fail
-    // at M2-06 — it writes a Day that reads as the wrong date in California.
+    // 15 — a new Day with no zone. Until M2-58 `day.timezone` defaulted to 'UTC', so this wrote a
+    // Day that read as the wrong date in California. With the default gone it fails the whole
+    // apply at M2-06 instead (measured: 23502), so refusing it at proposal time still matters.
     {
       target: "day",
       operation: "create",

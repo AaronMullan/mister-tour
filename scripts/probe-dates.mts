@@ -179,6 +179,90 @@ const CASES: {
     expected: "America/Los_Angeles",
     why: "a zone name in a mono column",
   },
+  /*
+   * M2-58: a proposed zone goes through `resolveTimeZone`. Every refused case below drew plainly
+   * before this task, so deleting the zone branch from `renderValue` turns each one red. The three
+   * column names are all covered, because the set is a list and a name missing from it is the
+   * failure. The leading space is the untrimmed check: `trimmed` would pass it and the CHECK refuses
+   * it.
+   */
+  {
+    column: "timezone",
+    mono: true,
+    input: "EST",
+    expected: "EST",
+    unresolved: true,
+    why: "M2-58's filing case: Intl reads it as America/Panama",
+  },
+  {
+    column: "depart_timezone",
+    mono: true,
+    input: "PST",
+    expected: "PST",
+    unresolved: true,
+    why: "a travel leg's departure zone is the same rule",
+  },
+  {
+    column: "arrive_timezone",
+    mono: true,
+    input: "Etc/GMT+5",
+    expected: "Etc/GMT+5",
+    unresolved: true,
+    why: "and its arrival zone; a fixed offset with its sign inverted",
+  },
+  {
+    column: "arrive_timezone",
+    mono: true,
+    input: "America/New_York",
+    expected: "America/New_York",
+    why: "the accepted side of the same column",
+  },
+  {
+    column: "timezone",
+    mono: true,
+    input: "Amercia/Los_Angeles",
+    expected: "Amercia/Los_Angeles",
+    unresolved: true,
+    why: "region-shaped, so the CHECK stores it; Intl refuses it, so the Day Sheet reads UTC",
+  },
+  {
+    column: "timezone",
+    mono: true,
+    input: " America/New_York",
+    expected: '" America/New_York"',
+    unresolved: true,
+    why: "judged as proposed, and drawn quoted so the space the CHECK refuses can be seen",
+  },
+  {
+    column: "timezone",
+    mono: true,
+    input: "america/los_angeles",
+    expected: "america/los_angeles",
+    why: "accepted, and drawn as proposed rather than as Intl spells it, since that is what is stored",
+  },
+  {
+    column: "venue_timezone_is_not_a_column",
+    mono: false,
+    input: "EST",
+    expected: "EST",
+    why: "a column outside the three names is free text, so the set is not matching on a suffix",
+  },
+  {
+    column: "timezone",
+    mono: true,
+    input: "",
+    expected: "(empty)",
+    unresolved: true,
+    why: "the CHECK refuses an empty zone, so it is not a clearing",
+  },
+  {
+    column: "depart_timezone",
+    mono: true,
+    input: 5,
+    expected: "5",
+    unresolved: true,
+    why: "a number is written as the string '5', which the CHECK refuses",
+  },
 
   // A BARE TIME ON A FREE-TEXT COLUMN must not be rewritten. `notes` and `location` are in neither
   // column set, so nothing tries to read them as a time — these are what fail if one is ever added
@@ -1095,6 +1179,34 @@ const CAVEAT_CASES: {
     proposed: { kind: null },
     expected: null,
     why: "and the nullable enum beside it, where the identical value is a legitimate clearing",
+  },
+  {
+    target: "venue",
+    proposed: { timezone: "EST" },
+    expected:
+      "timezone is EST, which is not a time zone this can use. It has to " +
+      "be a region name like America/New_York. Most values like this are refused when the " +
+      "changeset is written, and that fails every other item with it; one that only looks like " +
+      "a region name is stored, and nothing can read it as a time zone. Check it against the " +
+      "source before approving.",
+    why: "M2-58: the amber gets a sentence, on a nullable column",
+  },
+  {
+    target: "travel",
+    proposed: { depart_timezone: "America/Los_Angeles", arrive_timezone: "UTC" },
+    expected:
+      "arrive_timezone is UTC, which is not a time zone this can use. It has to " +
+      "be a region name like America/New_York. Most values like this are refused when the " +
+      "changeset is written, and that fails every other item with it; one that only looks like " +
+      "a region name is stored, and nothing can read it as a time zone. Check it against the " +
+      "source before approving.",
+    why: "one sentence for the one bad end, none for the good one",
+  },
+  {
+    target: "day",
+    proposed: { timezone: "America/New_York" },
+    expected: null,
+    why: "a region name earns nothing",
   },
   {
     target: "day",

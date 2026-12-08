@@ -504,6 +504,12 @@ const COLUMNS = {
 /** A column name on one of the ten targets, so a stale key here fails the typecheck. */
 type ColumnOf<T extends ChangesetTarget> = keyof (typeof COLUMNS)[T]["shape"] & string;
 
+/** Every proposable column, on any target, whose name ends in `timezone` (M2-58). */
+export type ZoneColumn = Extract<
+  { [T in ChangesetTarget]: ColumnOf<T> }[ChangesetTarget],
+  `${string}timezone`
+>;
+
 /**
  * The order the columns above are written in, per target — the same order the model is handed.
  *
@@ -900,12 +906,14 @@ export const REFERENCE_COLUMNS = {
  * at proposal time rather than left to M2-06 so that "the model forgot the title" is a refusal a
  * human sees now, next to the email it came from, instead of a failed apply a fortnight later.
  *
- * **`day.day_type` and `day.timezone` are here despite being `not null default`**, which is the
- * distinction worth keeping. A missing `title` fails loudly at M2-06; a missing zone does not fail
- * at all — `day.timezone` defaults to `'UTC'` and `day.day_type` to `'show'`, so an approver sees
- * nothing missing and the Day is written on the wrong zone. `src/lib/tour/dates.ts` is explicit
- * that the per-Day zone is what "today" resolves against, which makes a silently-UTC Day a Day Sheet
- * that flips date for everybody reading it in California. Where a Source genuinely does not say, a
+ * **`day.day_type` is here despite being `not null default`**, which is the distinction worth
+ * keeping. A missing `title` fails loudly at M2-06; a missing day type does not fail at all, since
+ * it defaults to `'show'`, so an approver sees nothing missing and the Day is written as the wrong
+ * kind. `day.timezone` was the same case, defaulting to `'UTC'`, until M2-58 dropped that default
+ * because its CHECK refuses `UTC`. A missing zone now fails at M2-06 instead (measured: `23502`, through
+ * `apply_changeset` on the local stack), and failing the whole apply is the other thing this list exists to spare the approver. Before that, a silently-UTC Day
+ * was a Day Sheet that flipped date for everybody reading it in California, because the per-Day
+ * zone is what "today" resolves against (`src/lib/tour/dates.ts`). Where a Source genuinely does not say, a
  * refusal a human can act on beats a default nobody chose. Found by PR #43's review.
  *
  * **The `day` row is now a backstop rather than a rule the model is working to, and M2-14 is why.**
@@ -942,9 +950,10 @@ const REQUIRED_ON_CREATE = {
  *
  * **This asserts the containment and deliberately not the difference.** A column required on create
  * and not NOT NULL is a contradiction and fails here. The other direction is a judgement the
- * docstring above makes case by case — `day.day_type` and `day.timezone` are in both DESPITE having
- * defaults, because a default nobody chose is worse than a refusal a human can act on — so a rule
- * saying "NOT NULL and defaulted implies absent" would be false by design on two rows.
+ * docstring above makes case by case — `day.day_type` is in both DESPITE having a default, because a
+ * default nobody chose is worse than a refusal a human can act on — so a rule saying "NOT NULL and
+ * defaulted implies absent" would be false by design on that row. (`day.timezone` was a second
+ * such row until M2-58 dropped its default.)
  */
 type RequiredNotNotNull = {
   [T in ChangesetTarget]: Exclude<

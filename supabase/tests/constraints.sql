@@ -53,10 +53,10 @@ begin
   insert into public.person (organization_id, full_name)
     values (org_b, 'Person B') returning id into person_b;
 
-  insert into public.day (organization_id, tour_id, date, venue_id)
-    values (org_a, tour_a, date '2026-08-31', venue_a) returning id into day_a;
-  insert into public.day (organization_id, tour_id, date)
-    values (org_b, tour_b, date '2026-08-31') returning id into day_b;
+  insert into public.day (organization_id, tour_id, date, venue_id, timezone)
+    values (org_a, tour_a, date '2026-08-31', venue_a, 'America/Los_Angeles') returning id into day_a;
+  insert into public.day (organization_id, tour_id, date, timezone)
+    values (org_b, tour_b, date '2026-08-31', 'America/Los_Angeles') returning id into day_b;
 
   -- A Source and a Changeset in each organization (M2-01). The Source is what a record's
   -- `source_id` traces back to, so a Source filed under the wrong organization is a provenance
@@ -116,15 +116,16 @@ begin
   insert into _results values ('Tour references another org Act', 'refused', outcome);
 
   begin
-    insert into public.day (organization_id, tour_id, date) values (org_a, tour_b, date '2026-09-02');
+    insert into public.day (organization_id, tour_id, date, timezone)
+      values (org_a, tour_b, date '2026-09-02', 'America/Los_Angeles');
     outcome := 'accepted';
   exception when foreign_key_violation then outcome := 'refused';
   end;
   insert into _results values ('Day references another org Tour', 'refused', outcome);
 
   begin
-    insert into public.day (organization_id, tour_id, date, venue_id)
-      values (org_b, tour_b, date '2026-09-03', venue_a);
+    insert into public.day (organization_id, tour_id, date, venue_id, timezone)
+      values (org_b, tour_b, date '2026-09-03', venue_a, 'America/Los_Angeles');
     outcome := 'accepted';
   exception when foreign_key_violation then outcome := 'refused';
   end;
@@ -727,7 +728,8 @@ begin
   -- Nullable references must stay unaffected: a Day with no Venue is ordinary, and a composite
   -- key with a null column is not checked at all.
   begin
-    insert into public.day (organization_id, tour_id, date) values (org_a, (select v from _fx where k = 'tour_a'), date '2026-09-05');
+    insert into public.day (organization_id, tour_id, date, timezone)
+      values (org_a, (select v from _fx where k = 'tour_a'), date '2026-09-05', 'America/Los_Angeles');
     outcome := 'accepted';
   exception when foreign_key_violation then outcome := 'refused';
   end;
@@ -924,8 +926,8 @@ begin
 
       -- A Day of its own per case: `day_unique_per_tour` is unique on (tour_id, date), and each
       -- case has to start from a Day nothing has touched yet.
-      insert into public.day (organization_id, tour_id, date)
-        values (org, tour, date '2001-01-01' + seq)
+      insert into public.day (organization_id, tour_id, date, timezone)
+        values (org, tour, date '2001-01-01' + seq, 'America/Los_Angeles')
         returning id into d;
 
       -- The child row exists before the measurement in every case but the insert, whose
@@ -1194,8 +1196,8 @@ begin
    * stops the row going away. Refusing is the decision — an approved item that silently landed
    * nowhere is the one outcome nobody would go looking for.
    */
-  insert into public.day (organization_id, tour_id, date)
-    values (org_a, tour_a, date '2026-09-13') returning id into doomed;
+  insert into public.day (organization_id, tour_id, date, timezone)
+    values (org_a, tour_a, date '2026-09-13', 'America/Los_Angeles') returning id into doomed;
   insert into public.source (organization_id, tour_id, kind, content)
     values (org_a, tour_a, 'text', 'Advance for a deleted Day') returning id into src;
   insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
@@ -1590,6 +1592,97 @@ begin
   end;
   insert into _results values ('Deleting an organization with a sole-admin Tour',
                                '0 memberships left', outcome);
+end;
+$$;
+
+-- M2-58: a stored time zone is a region name ------------------------------------------------------
+-- Every one of the six columns, each with a value refused and one accepted, written as an UPDATE
+-- that has to match exactly one row. Without that count a refused case would pass against a row
+-- that was never there. Then the pattern's corners on one column, because they are the same CHECK
+-- on all six. Then the two consequences that are not a pattern: a Day with no zone is refused now
+-- that `'UTC'` is no longer its default, and the writer the constraint exists for, `apply_changeset`.
+
+do $$
+declare
+  org_a   uuid := (select v from _fx where k = 'org_a');
+  tour_a  uuid := (select v from _fx where k = 'tour_a');
+  day_a   uuid := (select v from _fx where k = 'day_a');
+  accom_a uuid := (select v from _fx where k = 'accom_a');
+  ven     uuid;
+  ev      uuid;
+  tr      uuid;
+  src     uuid;
+  cs      uuid;
+  n       integer;
+  outcome text;
+  t       record;
+  c       record;
+begin
+  -- `venue_a` is deleted by the `on delete set null` block above, so this one is its own.
+  insert into public.venue (organization_id, name) values (org_a, 'Zone Venue') returning id into ven;
+  insert into public.event (organization_id, day_id, title)
+    values (org_a, day_a, 'Zone Check') returning id into ev;
+  insert into public.travel (organization_id, day_id) values (org_a, day_a) returning id into tr;
+
+  for t in
+    select * from (values
+      ('day', 'timezone', day_a), ('event', 'timezone', ev), ('venue', 'timezone', ven),
+      ('accommodation', 'timezone', accom_a), ('travel', 'depart_timezone', tr),
+      ('travel', 'arrive_timezone', tr)
+    ) as x (tbl, col, id)
+  loop
+    for c in
+      select * from (values ('EST', 'refused'), ('America/New_York', 'accepted')) as y (val, expected)
+    loop
+      begin
+        execute format('update public.%I set %I = $1 where id = $2', t.tbl, t.col) using c.val, t.id;
+        get diagnostics n = row_count;
+        outcome := case when n = 1 then 'accepted' else 'matched ' || n || ' rows' end;
+      exception when check_violation then outcome := 'refused';
+      end;
+      insert into _results values (format('%s.%s = %L', t.tbl, t.col, c.val), c.expected, outcome);
+    end loop;
+  end loop;
+
+  for c in
+    select * from (values
+      ('UTC', 'refused'), ('Etc/GMT+5', 'refused'), ('SystemV/EST5', 'refused'),
+      ('etc/utc', 'refused'), ('Japan', 'refused'), ('+05:00', 'refused'), ('', 'refused'),
+      (' America/New_York', 'refused'), ('america/los_angeles', 'accepted'),
+      ('America/Argentina/Buenos_Aires', 'accepted'), ('America/Port-au-Prince', 'accepted'),
+      ('Etcetera/X', 'accepted'), (null, 'accepted')
+    ) as y (val, expected)
+  loop
+    begin
+      update public.venue set timezone = c.val where id = ven;
+      get diagnostics n = row_count;
+      outcome := case when n = 1 then 'accepted' else 'matched ' || n || ' rows' end;
+    exception when check_violation then outcome := 'refused';
+    end;
+    insert into _results values (format('venue.timezone = %L', c.val), c.expected, outcome);
+  end loop;
+
+  begin
+    insert into public.day (organization_id, tour_id, date) values (org_a, tour_a, date '2026-10-01');
+    outcome := 'accepted';
+  exception when not_null_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A Day with no zone, now that UTC is not its default', 'refused', outcome);
+
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Advance at 8:00 AM EST') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values (org_a, cs, 0, 'create', 'venue',
+          jsonb_build_object('name', 'Proposed Eastern Room', 'timezone', 'EST'), 'approved');
+
+  begin
+    perform public.apply_changeset(cs);
+    outcome := 'applied';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Applying a proposed venue zone of EST', 'refused', outcome);
 end;
 $$;
 

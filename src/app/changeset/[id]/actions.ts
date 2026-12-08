@@ -244,10 +244,16 @@ export async function applyChangeset(
      * again, which is the one thing that would have worked. Raised by PR #49's review.
      *
      * A refusal the function raised on purpose is refused by definition: it carries `READER` and a
-     * sentence naming what to do. `42501` is RLS; `23514` is a CHECK. Everything else — no code at
+     * sentence naming what to do. `42501` is RLS; `23514` is a CHECK; `23502` is a NOT NULL, which a
+     * Day created with no zone reaches since M2-58 dropped `day.timezone`'s default (PR #21's
+     * review). A retry cannot succeed for any of them. Everything else — no code at
      * all is the shape a transport failure takes — is failed.
      */
-    const refused = error.hint === READER || error.code === "42501" || error.code === "23514";
+    const refused =
+      error.hint === READER ||
+      error.code === "42501" ||
+      error.code === "23514" ||
+      error.code === "23502";
 
     return {
       status: refused ? "refused" : "failed",
