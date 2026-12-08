@@ -12,7 +12,9 @@
 -- fabricated address will happily agree with the fabrication.
 --
 -- The CLI applies this on `supabase db reset` and `supabase db start`, so a local stack always has
--- the dogfood tour in it. On the remote project it goes through the Supabase MCP tools.
+-- the dogfood tour in it. The deployed project has held it since M3-07 made mistertour.app the
+-- public demo, and `scripts/demo-reset.sh --linked` is how it gets there: it empties the database
+-- and loads this, the Day Sheet fixture and the demo's Share Links in one transaction.
 --
 -- WRITTEN AS THE OWNER, AND IT HAS TO BE. Nobody is an admin of an organization with no Tours, so
 -- `private.is_org_admin()` is false for everyone and the first Tour and its first `tour_person`

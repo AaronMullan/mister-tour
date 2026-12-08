@@ -932,8 +932,20 @@ Marisol Vance, Coast Road Solo 2026, 31 Aug – 7 Sep. The dates, cities and rou
 artist's West Coast run, the one the app was dogfooded on; the artist, the tour, the venues, the
 people and the hotels are fictional, replaced throughout the history before the repository was
 published. Where a comment or the backlog says "the real tour", "the real routing" or "on
-production", it means that run under these names. Keep the seed true to that shape rather than
-filling it in.
+production", it means that run under these names — and, for "on production", before M3-07. Keep
+the seed true to that shape rather than filling it in.
+
+**Production is the public demo since M3-07, and holds this seed and nothing real.** On
+2026-12-07 the real tour's data was backed up outside this repository and
+`scripts/demo-reset.sh --linked` replaced it with the seed, `supabase/fixtures/day-sheet.sql` and
+the two Share Links in `supabase/demo/share-links.sql`, whose tokens are in the README on purpose.
+Two things follow that would surprise you elsewhere. **Production has no accounts, and inviting
+one onto the demo is a decision rather than a chore**: one account resolves to one Person, the
+oldest (`private.current_person_id()`), so an address put on the demo's organization would shadow
+any real organization the same address joined later. A real tour goes in a new organization with
+an address the demo has never seen. And **re-running the reset is how the demo is repaired**: it
+deletes every row in `public` and every authentication account, checks the result before it
+commits, and `--dry-run` does all of it and rolls back.
 
 It is also deliberately incomplete. There are no Events, no Travel, no Accommodation bookings and
 no venue addresses, because the real routing has none and a fabricated record poisons the grounding
