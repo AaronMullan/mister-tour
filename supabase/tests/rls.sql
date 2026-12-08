@@ -118,11 +118,11 @@ begin
   insert into public.accommodation (organization_id, name, city)
   values (org_a, 'Fixture Accommodation', 'Portland') returning id into v_accom;
 
-  insert into public.day (organization_id, tour_id, date, day_type, venue_id, city)
-  values (org_a, v_tour, date '2026-08-31', 'show', v_venue1, 'Portland')
+  insert into public.day (organization_id, tour_id, date, day_type, venue_id, city, timezone)
+  values (org_a, v_tour, date '2026-08-31', 'show', v_venue1, 'Portland', 'America/Los_Angeles')
   returning id into v_day1;
-  insert into public.day (organization_id, tour_id, date, day_type, venue_id, city)
-  values (org_a, v_tour, date '2026-09-01', 'show', v_venue2, 'Seattle')
+  insert into public.day (organization_id, tour_id, date, day_type, venue_id, city, timezone)
+  values (org_a, v_tour, date '2026-09-01', 'show', v_venue2, 'Seattle', 'America/Los_Angeles')
   returning id into v_day2;
 
   insert into public.event (organization_id, day_id, title, starts_at_local) values
@@ -1444,7 +1444,8 @@ begin
     (organization_id, changeset_id, sort_order, operation, target, proposed, status)
   values (org_a, cs, 0, 'create', 'day',
           jsonb_build_object('date', '2026-09-21', 'day_type', 'off',
-                             'city', 'Applied By The Suite'),
+                             'city', 'Applied By The Suite',
+                             'timezone', 'America/Los_Angeles'),
           'approved');
 
   -- The grants first. Both have to be callable over PostgREST by a signed-in reader and by nobody

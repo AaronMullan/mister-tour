@@ -389,7 +389,7 @@ export type Database = {
           notes?: string | null
           organization_id: string
           source_id?: string | null
-          timezone?: string
+          timezone: string
           tour_id: string
           updated_at?: string
           venue_id?: string | null
