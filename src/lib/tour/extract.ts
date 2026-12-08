@@ -504,6 +504,12 @@ const COLUMNS = {
 /** A column name on one of the ten targets, so a stale key here fails the typecheck. */
 type ColumnOf<T extends ChangesetTarget> = keyof (typeof COLUMNS)[T]["shape"] & string;
 
+/** Every proposable column, on any target, whose name ends in `timezone` (M2-58). */
+export type ZoneColumn = Extract<
+  { [T in ChangesetTarget]: ColumnOf<T> }[ChangesetTarget],
+  `${string}timezone`
+>;
+
 /**
  * The order the columns above are written in, per target — the same order the model is handed.
  *

@@ -24,6 +24,7 @@ import {
   NUMERIC_COLUMNS,
   REFERENCE_COLUMNS,
   type RefusedProposal,
+  type ZoneColumn,
 } from "./extract";
 
 /**
@@ -598,14 +599,27 @@ const CALENDAR_DATE_COLUMNS = new Set(["date"]);
  * are not region-shaped (`EST`, `UTC`, `Etc/GMT+5`, `""`), and the CHECKs in
  * `20261208140000_zone_region_names.sql` refuse those, which fails the whole `apply_changeset`. The
  * rest are region-shaped and unknown to `Intl` (`Amercia/Los_Angeles`). Postgres stores those, and
- * the Day Sheet reads them as UTC. Either way the approver should reject the item rather than
+ * nothing downstream can use them as a zone: `zoneFormatter` in `dates.ts` falls back to UTC for
+ * ordering, and `zoneLabel` in `day-sheet.ts` prints the raw string (read, not run). Either way the approver should reject the item rather than
  * approve it.
  *
  * **It is asked about the value as proposed, untrimmed**, because that is what `apply_changeset`
  * writes and what the CHECK reads. A trimmed `" America/New_York"` would pass here and be refused
  * there, which is this screen's whole failure: one value shown and a different thing written.
  */
-const ZONE_COLUMNS = new Set(["timezone", "depart_timezone", "arrive_timezone"]);
+const ZONE_COLUMN_NAMES = ["timezone", "depart_timezone", "arrive_timezone"] as const;
+const ZONE_COLUMNS = new Set<string>(ZONE_COLUMN_NAMES);
+
+/**
+ * Every proposable column whose name ends in `timezone` is in the list above, by assertion: a new
+ * one fails the typecheck rather than drawing `EST` in plain ink beside a CHECK that refuses it
+ * (PR #21's review). It is a rule about names, so a zone column called something else is asserted
+ * by nothing.
+ */
+export type _EveryZoneColumnIsListed = Assert<
+  [Exclude<ZoneColumn, (typeof ZONE_COLUMN_NAMES)[number]>] extends [never] ? true : false
+>;
+type Assert<T extends true> = T;
 
 /**
  * The one form of integer this screen reads, and it is narrower than Postgres's on purpose.
@@ -779,14 +793,17 @@ export function renderValue(column: string, value: unknown): Rendered | null {
     }
 
     /*
-     * A zone `resolveTimeZone` declines (M2-58). Drawn as proposed, not as `Intl` would spell it,
-     * because the proposed string is what gets stored. `value` rather than `trimmed`, for the
-     * reason `ZONE_COLUMNS` gives.
+     * A zone `resolveTimeZone` declines (M2-58). Judged on `value` rather than `trimmed`, for the
+     * reason `ZONE_COLUMNS` gives, and drawn in `Intl`'s spelling never, since the proposed string
+     * is what gets stored. **A value with a space at either end is drawn quoted**, so the space
+     * shows. Drawn trimmed, `" America/New_York"` read as `America/New_York` in amber beside a
+     * caveat asking for exactly that, which an approver takes for a screen bug and approves (PR
+     * #21's review, reproduced through `describeItem`).
      */
     if (ZONE_COLUMNS.has(column)) {
-      return resolveTimeZone(value) !== null
-        ? { text: trimmed, mono }
-        : { text: trimmed, mono, unresolved: true };
+      const text = value === trimmed ? trimmed : JSON.stringify(value);
+
+      return resolveTimeZone(value) !== null ? { text, mono } : { text, mono, unresolved: true };
     }
 
     /*
@@ -1276,10 +1293,10 @@ export function describeItem(
 
     caveats.push(
       `${field.column} is ${field.after.text}, which is not a time zone this can use. It has to ` +
-        "be a region name like America/New_York, because an abbreviation like EST is read as a " +
-        "place with no daylight saving. Most values like this are refused when the changeset is " +
-        "written, and that fails every other item with it; one that only looks like a region name " +
-        "is stored, and read as UTC. Check it against the source before approving.",
+        "be a region name like America/New_York. Most values like this are refused when the " +
+        "changeset is written, and that fails every other item with it; one that only looks like " +
+        "a region name is stored, and nothing can read it as a time zone. Check it against the " +
+        "source before approving.",
     );
   }
 

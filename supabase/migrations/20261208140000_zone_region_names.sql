@@ -25,8 +25,9 @@
 -- let a proposed Day rely on that default: "a default nobody chose is worse than a refusal a human
 -- can act on". The column stays NOT NULL, so a Day written without a zone is now refused rather than
 -- silently put on UTC. Nothing in the app inserts a Day except `apply_changeset`, which needs the
--- column proposed. `seed.sql` names a zone on every Day, and so does each test fixture after this
--- change.
+-- column proposed: measured by grepping `src/`, `scripts/` and `supabase/migrations/` for inserts
+-- into `day`, 2026-12-08, which found none. `seed.sql` names a zone on every Day, and so does each
+-- test fixture after this change.
 --
 -- Constraint names follow Postgres's generated `<table>_<column>_check`, as M2-52's do. A CHECK
 -- passes a null, so the five nullable columns still mean "nobody has recorded it".

@@ -229,9 +229,9 @@ const CASES: {
     column: "timezone",
     mono: true,
     input: " America/New_York",
-    expected: "America/New_York",
+    expected: '" America/New_York"',
     unresolved: true,
-    why: "drawn trimmed, judged as proposed: the CHECK refuses the leading space",
+    why: "judged as proposed, and drawn quoted so the space the CHECK refuses can be seen",
   },
   {
     column: "timezone",
@@ -1185,10 +1185,10 @@ const CAVEAT_CASES: {
     proposed: { timezone: "EST" },
     expected:
       "timezone is EST, which is not a time zone this can use. It has to " +
-      "be a region name like America/New_York, because an abbreviation like EST is read as a " +
-      "place with no daylight saving. Most values like this are refused when the changeset is " +
-      "written, and that fails every other item with it; one that only looks like a region name " +
-      "is stored, and read as UTC. Check it against the source before approving.",
+      "be a region name like America/New_York. Most values like this are refused when the " +
+      "changeset is written, and that fails every other item with it; one that only looks like " +
+      "a region name is stored, and nothing can read it as a time zone. Check it against the " +
+      "source before approving.",
     why: "M2-58: the amber gets a sentence, on a nullable column",
   },
   {
@@ -1196,10 +1196,10 @@ const CAVEAT_CASES: {
     proposed: { depart_timezone: "America/Los_Angeles", arrive_timezone: "UTC" },
     expected:
       "arrive_timezone is UTC, which is not a time zone this can use. It has to " +
-      "be a region name like America/New_York, because an abbreviation like EST is read as a " +
-      "place with no daylight saving. Most values like this are refused when the changeset is " +
-      "written, and that fails every other item with it; one that only looks like a region name " +
-      "is stored, and read as UTC. Check it against the source before approving.",
+      "be a region name like America/New_York. Most values like this are refused when the " +
+      "changeset is written, and that fails every other item with it; one that only looks like " +
+      "a region name is stored, and nothing can read it as a time zone. Check it against the " +
+      "source before approving.",
     why: "one sentence for the one bad end, none for the good one",
   },
   {
