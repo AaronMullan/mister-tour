@@ -406,6 +406,9 @@ function eventZoneLabel(day: DayZone, event: SheetEvent): string | null {
  * Falls back to the raw IANA name when `Intl` will not take it — `zoneAbbreviation` answers null
  * for an unusable zone rather than guessing, and `America/Nowhere` printed literally is at least
  * a true statement about the record, and visibly a typo.
+ *
+ * `zone === day.timezone` is an exact comparison, which holds because every writer stores
+ * `resolveTimeZone`'s spelling: the Day editor, and `resolveProposals` since M2-59 (`probe:zones`).
  */
 type DayZone = { date: string; timezone: string };
 

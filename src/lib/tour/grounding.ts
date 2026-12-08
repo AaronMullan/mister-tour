@@ -1044,7 +1044,12 @@ function nightsCovered(
   return covered.map((day) => ref(handles.day, day.id)).join(" ");
 }
 
-/** A zone worth printing: the record's own, and only where it is not the Day's. */
+/**
+ * A zone worth printing: the record's own, and only where it is not the Day's.
+ *
+ * Compared as exact strings, which holds because every writer stores `resolveTimeZone`'s spelling:
+ * the Day editor, and `resolveProposals` for an approved Changeset since M2-59 (`probe:zones`).
+ */
 function zoneUnless(zone: string | null, dayZone: string): string | null {
   return zone && zone !== dayZone ? zone : null;
 }

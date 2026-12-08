@@ -795,7 +795,8 @@ export function renderValue(column: string, value: unknown): Rendered | null {
     /*
      * A zone `resolveTimeZone` declines (M2-58). Judged on `value` rather than `trimmed`, for the
      * reason `ZONE_COLUMNS` gives, and drawn in `Intl`'s spelling never, since the proposed string
-     * is what gets stored. **A value with a space at either end is drawn quoted**, so the space
+     * is what gets stored. (A value it accepts is already in that spelling: `resolveProposals`
+     * rewrote it before the Changeset was written, M2-59.) **A value with a space at either end is drawn quoted**, so the space
      * shows. Drawn trimmed, `" America/New_York"` read as `America/New_York` in amber beside a
      * caveat asking for exactly that, which an approver takes for a screen bug and approves (PR
      * #21's review, reproduced through `describeItem`).
