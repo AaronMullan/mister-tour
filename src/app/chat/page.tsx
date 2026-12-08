@@ -27,10 +27,13 @@ import { SourceBox } from "./source-box";
  * reading the rest: pressing the button makes one call to a model provider through the AI Gateway.
  * Since M3-08 the tokens are paid from the Max plan's $100 of monthly API credits, through a
  * bring-your-own-key Anthropic key the gateway holds for the whole Vercel team — measured with one
- * call over a development OIDC token as `credentialType: "byok"` at a gateway cost of `0`. That is
- * a bound and not a hard cap: Vercel's docs say a failed BYOK call is retried on the gateway's own
- * keys and billed to its credits, and whether running out of plan credits counts as such a failure
- * is UNVERIFIED. AGENTS.md, "Extraction credentials", has the measurement and the rest.
+ * call over a development OIDC token as `credentialType: "byok"` at a gateway cost of `0`. Since
+ * M3-10 the call is pinned to the `anthropic` provider (`EXTRACTION_ROUTING` in `extract.ts`), so
+ * the gateway cannot serve it on Bedrock or Vertex, which would bypass that key. That is still a
+ * bound and not a hard cap: Vercel's docs say a failed BYOK call is retried on the gateway's own
+ * Anthropic keys and billed to its credits, which the pin does not prevent, and whether running out
+ * of plan credits counts as such a failure is UNVERIFIED. AGENTS.md, "Extraction credentials", has
+ * the measurements and the rest.
  *
  * **There is no artboard for this screen.** `design/Changeset.dc.html` draws the box, in the footer
  * of the Source pane on a screen that by definition already has a Source in it, and no approved

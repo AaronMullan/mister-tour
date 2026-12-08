@@ -105,6 +105,26 @@ import {
  */
 export const EXTRACTION_MODEL = "anthropic/claude-opus-4.8";
 
+/**
+ * **Every extraction is routed to Anthropic and to no other provider (M3-10)**, so the tokens are
+ * paid by the team's bring-your-own-key Anthropic key — the plan's monthly API credits (M3-08) —
+ * rather than by the gateway. The gateway otherwise picks a model's provider itself, and its routing
+ * metadata lists Bedrock and Vertex as `fallbacksAvailable`; a call served there does not use the
+ * Anthropic key, so it is billed to the gateway's credits, which every project on the team shares.
+ *
+ * **What this gives up is failover.** An Anthropic outage used to be absorbable by Bedrock or
+ * Vertex; pinned, it lands in `/chat`'s `not-read` state, which keeps the Source and proposes
+ * nothing. For a demo used rarely, a bill that goes where it is expected to is worth more.
+ *
+ * **What this does NOT close is Vercel's "Fallback to Vercel Keys".** `only` filters provider slugs
+ * (`@ai-sdk/gateway`'s type says exactly that and nothing more), and a failed BYOK call retried on
+ * Vercel's own Anthropic key is still provider `anthropic`. That switch is team-wide, in the
+ * dashboard, and AGENTS.md ("Extraction credentials") says what turning it off would cost.
+ *
+ * The measurement is in AGENTS.md beside M3-08's.
+ */
+export const EXTRACTION_ROUTING = { gateway: { only: ["anthropic"] } };
+
 /* What a Source may propose ----------------------------------------------------------------------- */
 
 /**
@@ -1710,6 +1730,7 @@ export async function extractChangeset(
   try {
     const result = await generateText({
       model: EXTRACTION_MODEL,
+      providerOptions: EXTRACTION_ROUTING,
       /*
        * `instructions` rather than `system`, which AI SDK 7 renamed — both work and `instructions`
        * wins where they disagree, per the bundled migration guide. It is an object here rather than
