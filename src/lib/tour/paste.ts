@@ -29,8 +29,9 @@
  * whole, English runs about four characters to the token, and M2-04 measured a real extraction at
  * 7,955 input tokens against a ~1,700-token grounding context — so a paste at this ceiling roughly
  * doubles the input of the largest call this app makes and costs on the order of a dime. With no
- * ceiling, one pasted mailbox export is an unbounded bill on a path production authenticates by
- * OIDC and therefore does not cap (M2-04, and the backlog entry for this task).
+ * ceiling, one pasted mailbox export is a bill bounded only by what pays for the call — written
+ * when production's OIDC path had no cap at all (M2-04); since M3-08 it is the plan's monthly API
+ * credits plus whatever the gateway falls back to, so one press can still spend a real share of it.
  *
  * It is a **character** count and not a token count on purpose: the reader can be told the number
  * before they press anything, and a tokenizer in the browser to say "this is 3% too long" is a

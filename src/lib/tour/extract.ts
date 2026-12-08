@@ -99,8 +99,9 @@ import {
  * **The reason for holding a key locally is not that the OIDC token expires**, which is what an
  * earlier version of this comment said. It lasts 12 hours and `@vercel/oidc` refreshes it itself
  * from the CLI login — measured by unsetting the variable entirely and getting a fresh token back.
- * The key is here for a spend cap and for the places that refresh cannot reach: a fresh clone, a
- * worktree, CI.
+ * The key is here for the places that refresh cannot reach: a fresh clone, a worktree, CI. Its spend
+ * cap was the other reason, and since M3-08 it covers only what the gateway bills itself — the tokens
+ * are paid by a team-wide bring-your-own-key Anthropic key on either credential (AGENTS.md).
  */
 export const EXTRACTION_MODEL = "anthropic/claude-opus-4.8";
 

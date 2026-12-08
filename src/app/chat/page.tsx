@@ -25,10 +25,12 @@ import { SourceBox } from "./source-box";
  *
  * **It is also the first thing in this app that spends money**, which is worth knowing before
  * reading the rest: pressing the button makes one call to a model provider through the AI Gateway.
- * Production authenticates that call by OIDC and is therefore not covered by the API key's $20
- * monthly cap, which is the laptop's (M2-04, AGENTS.md). Capping the deployed path is
- * `vercel ai-gateway budgets`, which is scope-level and therefore everybody's, and is deliberately
- * not set — recorded in the backlog rather than half-done here.
+ * Since M3-08 the tokens are paid from the Max plan's $100 of monthly API credits, through a
+ * bring-your-own-key Anthropic key the gateway holds for the whole Vercel team — measured over OIDC,
+ * production's path, as `credentialType: "byok"` at a gateway cost of `0`. That is a bound and not a
+ * hard cap: with the gateway's fallback to its own keys left on, a call the plan credits cannot pay
+ * for is billed to the team's gateway credits instead. AGENTS.md, "Extraction credentials", has the
+ * measurement and what is still unverified.
  *
  * **There is no artboard for this screen.** `design/Changeset.dc.html` draws the box, in the footer
  * of the Source pane on a screen that by definition already has a Source in it, and no approved
