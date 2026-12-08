@@ -106,24 +106,31 @@ import {
 export const EXTRACTION_MODEL = "anthropic/claude-opus-4.8";
 
 /**
- * **Every extraction is routed to Anthropic and to no other provider (M3-10)**, so the tokens are
- * paid by the team's bring-your-own-key Anthropic key — the plan's monthly API credits (M3-08) —
- * rather than by the gateway. The gateway otherwise picks a model's provider itself, and its routing
- * metadata lists Bedrock and Vertex as `fallbacksAvailable`; a call served there does not use the
- * Anthropic key, so it is billed to the gateway's credits, which every project on the team shares.
+ * **Every extraction is routed to the `anthropic` provider and to no other (M3-10)**, so the tokens
+ * are paid by the team's bring-your-own-key Anthropic key — the plan's monthly API credits (M3-08)
+ * — rather than by the gateway. Unpinned, the gateway picks a model's provider itself: a five-token
+ * call of `EXTRACTION_MODEL` on 2026-12-08 listed `bedrock`, `claudeaws` and `vertexAnthropic` as
+ * `fallbacksAvailable`, and a call served by one of those does not use the Anthropic key, so it is
+ * billed to the gateway's credits, which every project on the team shares. The same call carrying
+ * this object listed none, once over the laptop key and once over a development OIDC token — one
+ * call each, and none from a production deployment; issue #18 has the readings.
  *
- * **What this gives up is failover.** An Anthropic outage used to be absorbable by Bedrock or
- * Vertex; pinned, it lands in `/chat`'s `not-read` state, which keeps the Source and proposes
- * nothing. For a demo used rarely, a bill that goes where it is expected to is worth more.
+ * **What this gives up is failover.** An Anthropic outage could be absorbed by another provider;
+ * pinned, it lands in `/chat`'s `not-read` state, which keeps the Source and proposes nothing. For
+ * a demo used rarely, a bill that goes where it is expected to is worth more.
  *
- * **What this does NOT close is Vercel's "Fallback to Vercel Keys".** `only` filters provider slugs
- * (`@ai-sdk/gateway`'s type says exactly that and nothing more), and a failed BYOK call retried on
- * Vercel's own Anthropic key is still provider `anthropic`. That switch is team-wide, in the
- * dashboard, and AGENTS.md ("Extraction credentials") says what turning it off would cost.
+ * **UNVERIFIED: whether this also stops Vercel's "Fallback to Vercel Keys"**, which retries a
+ * failed BYOK call on Vercel's own keys and bills the gateway's credits. `only` is documented as a
+ * list of provider slugs, and the likely reading is that a retry on Vercel's Anthropic key is still
+ * provider `anthropic` and so not prevented — but nothing here has seen a BYOK call fail. AGENTS.md
+ * ("Extraction credentials") has that switch and what turning it off costs.
  *
- * The measurement is in AGENTS.md beside M3-08's.
+ * The `satisfies` is what stops a typo here compiling: `providerOptions` takes any JSON record, so
+ * a misspelt `gateway` or `only` would be ignored by the gateway and quietly unpin every call.
  */
-export const EXTRACTION_ROUTING = { gateway: { only: ["anthropic"] } };
+export const EXTRACTION_ROUTING = { gateway: { only: ["anthropic"] } } satisfies {
+  gateway: { only: string[] };
+};
 
 /* What a Source may propose ----------------------------------------------------------------------- */
 
@@ -1580,7 +1587,9 @@ async function requireSessionClient(supabase: SupabaseClient<Database>): Promise
  *
  * **A PDF is read here too since M2-09, and the ceiling it meets is a different number for a
  * different reason.** An image is bounded per image in base64, at 5 MB on the strictest provider the
- * gateway routes to; a PDF is bounded by the whole request, at 20 MB on the strictest. Both are on
+ * gateway could route to when these were set; a PDF is bounded by the whole request, at 20 MB on
+ * the strictest. Since M3-10 the gateway routes only to `anthropic` (`EXTRACTION_ROUTING`), so both
+ * ceilings are tighter than that provider needs, and were left where they were. Both are on
  * `maxBytesForKind`, with the arithmetic written out in `src/lib/tour/upload.ts`.
  *
  * **What is NOT bounded here is pages, and it is the limit a real advance is likeliest to meet.**

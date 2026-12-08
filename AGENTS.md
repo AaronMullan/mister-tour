@@ -605,10 +605,12 @@ allowed` unless `storage.allow_delete_query` is `'true'`. It fires before any po
 - **The extraction model's per-image limit is stated in base64 and differs by provider, so the
   number the app can rely on is not the one the happy path gets.** 10 MB base64 on the Claude API
   directly, **5 MB on Amazon Bedrock and Google Cloud** — and the Vercel AI Gateway routes across a
-  model's providers on its own (M2-10 watched it report four for one model), so the strictest was the
-  one that had to hold. **Since M3-10 extraction is pinned to `anthropic`**, so both this bullet's
-  constant and the next one's are conservative rather than necessary, and were deliberately not
-  raised in that task. Base64 costs four bytes per three, so 5 MB encoded is 3.75 MB of file, which
+  model's providers on its own (M2-10 watched it report four for one model), so the strictest was
+  the one that had to hold. **Since M3-10 extraction is pinned to `anthropic`**, so the Bedrock and
+  Google figures no longer bind this bullet's constant or the next one's; they were deliberately not
+  raised. **UNVERIFIED: whether the gateway imposes a request-size limit of its own**, which is what
+  to measure before citing the Claude API's numbers as the new ceiling. Base64 costs four bytes per
+  three, so 5 MB encoded is 3.75 MB of file, which
   is where `MAX_IMAGE_BYTES` (3.5 MB) comes from and why it is far below the bucket's 10 MiB. The
   formats are JPEG, PNG, GIF and WebP, an animated GIF is read as its first frame, and an image is
   scaled to at most 2,576 pixels on the long edge before it is read — so a full-resolution phone
@@ -617,7 +619,8 @@ allowed` unless `storage.allow_delete_query` is `'true'`. It fires before any po
 - **A PDF is bounded by the whole request and not per image, which is a different number, a
   different provider ceiling and a limit the app cannot enforce at all.** The request cap is 32 MB on
   the Claude API, **20 MB on Amazon Bedrock and 30 MB on Google Cloud**, so the gateway's routing
-  made 20 MB the one that had to hold until M3-10's pin — the same argument as the image bullet above, landing
+  made 20 MB the one that had to hold until M3-10's pin — the same argument as the image bullet
+  above, landing
   somewhere else, which is why `MAX_PDF_BYTES` (8 MB) and `MAX_IMAGE_BYTES` (3.5 MB) are two
   constants rather than one. **The limit that actually bites is pages**: at most 600 per request, or
   **100 when the request's context window is under 1M tokens**, and the documentation warns that a
@@ -864,17 +867,12 @@ api-keys inspect <id>` prints `budget none` for a key that has one, so it reads 
   The Console's Billing page then read promotional credit **$99.99 of $100.00**, purchased balance
   $0.00, no payment method — the cent being those two calls and the dashboard's key test.
   **Since M3-10 extraction is pinned to the `anthropic` provider** (`EXTRACTION_ROUTING` in
-  `src/lib/tour/extract.ts`, `providerOptions: {gateway: {only: ["anthropic"]}}`), because a call
-  the gateway serves on Bedrock or Vertex does not use this key and bills the gateway's credits.
-  Measured 2026-12-08 with a five-token call of `EXTRACTION_MODEL` carrying that exact object, once
-  over the laptop key and once over OIDC with the key unset: both `finalProvider: "anthropic"`, one
-  attempt, `credentialType: "byok"`, `cost: "0"`, and **`fallbacksAvailable: []`**. The same call
-  without the pin, minutes later, listed `bedrock`, `claudeaws` and `vertexAnthropic` — so the empty
-  list is the pin and not the day's routing. `/v1/credits` read $17.7432606 before and after.
-  **What it gives up is failover**: an Anthropic outage now lands in `/chat`'s `not-read` state
-  rather than on another provider. **What it does not close** is "Fallback to Vercel Keys" below —
-  `only` filters provider slugs, and a BYOK failure retried on Vercel's own Anthropic key is still
-  provider `anthropic`.
+  `src/lib/tour/extract.ts`), because a call the gateway serves on another provider does not use
+  this key and bills the gateway's credits. Unpinned, `fallbacksAvailable` read `bedrock`,
+  `claudeaws` and `vertexAnthropic`; pinned, empty (one call per credential, issue #18). **It costs
+  failover**, and **UNVERIFIED: whether it also stops "Fallback to Vercel Keys"** below — `only` is
+  a list of provider slugs, and a retry on Vercel's own Anthropic key may well still count as
+  `anthropic`.
   **What Vercel's BYOK page says, read 2026-12-02's edition on 2026-12-08, and not measured here:**
   BYOK keys are team-scoped, so every project on the team calling Anthropic through the gateway
   shares the same $100; spend through them is "metered separately" and not counted in budgets, so
