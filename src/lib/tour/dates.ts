@@ -326,26 +326,50 @@ export function zoneAbbreviation(timeZone: string, date: Date): string | null {
 }
 
 /**
- * Is this a zone name `Intl` can resolve? — the check the Travel editor makes before writing one
- * (M2-28 item 4).
+ * `Area/Location`, and not one of the two tzdata areas that name an offset rather than a place:
+ * `Etc/` and `SystemV/`. See `resolveTimeZone` below.
+ */
+const REGION_NAME = /^(?!(?:etc|systemv)\/)[a-z]+(?:\/[a-z0-9_+-]+)+$/i;
+
+/**
+ * Is this the name of a place's time zone that `Intl` can resolve? The check the Day editor makes
+ * before writing a Travel leg's zone or a Venue's (M2-28 item 4; narrowed by M2-54).
  *
  * **This file already knows what a bad zone costs and had no way to refuse one.** `zoneFormatter`
  * above falls back to UTC on a `RangeError` "because the alternative is a screen that does not
- * render at all", and `zoneNameFormatter` returns null for the same reason — both are rendering, and
+ * render at all", and `zoneNameFormatter` returns null for the same reason. Both are rendering, and
  * both are right to swallow it. A form is the other case: `travel.depart_timezone` is free text with
  * nothing in the schema validating it, so `Amercia/Los_Angeles` is one keystroke away, and it is
- * accepted by Postgres and then silently read as UTC on the Day Sheet — a departure printed seven
+ * accepted by Postgres and then silently read as UTC on the Day Sheet: a departure printed seven
  * hours out, with no error anywhere. The place to say no is where somebody can still fix it.
  *
- * **What it is and is not.** It asks `Intl` and nothing else, so it accepts what `Intl` accepts.
- * Measured on Node 26.7.0: `America/Los_Angeles` and the lower-case `america/los_angeles` both
- * resolve to `America/Los_Angeles`, `utc` resolves to `UTC`, the offset forms `+05:00` and
- * `Etc/GMT+5` resolve to themselves, and `Amercia/Los_Angeles`, `""` and a trailing space all raise
- * `RangeError`. So it is a typo check, not a claim that the value names an IANA region. The resolved
- * spelling is what comes back rather than the input, so two Days typed differently are one string —
- * and `""` declining is what makes the caller's "cleared" branch a separate decision from this one.
+ * **A region name only, `Area/Location`, and that is decided on what was TYPED (M2-54).** `Intl`
+ * alone accepts abbreviations and canonicalizes them into a region that is not the one meant.
+ * Measured on Node 24.22.1: `EST` resolves to `America/Panama`, which has no daylight saving, so a
+ * New York leg typed `EST` is an hour out from March to November. `CET` resolves to
+ * `Europe/Brussels` and `GMT` to `UTC`. Asking about the resolved name would catch none of that,
+ * because `America/Panama` is a perfectly good region. So the input has to be at least one `/`
+ * with letters before it, and not `Etc/…` or `SystemV/…`. `Etc/GMT+5` is a fixed offset with its
+ * sign inverted, and `SystemV/EST5` is `EST` again under another name: `Intl` returns it unchanged
+ * and prints 11:00 GMT-5 for a July instant New York reads as 12:00 (measured, PR #16's review).
+ * Neither is a place. Offsets (`+05:00`), bare `UTC`, and every abbreviation are refused, and so
+ * are the single-word legacy links `Japan` and `Israel`, which name a country rather than a zone. A
+ * Venue or a leg's end is somewhere, and somewhere has a region name. Production held only
+ * `America/Los_Angeles` and `America/New_York` across all six zone columns when this was written
+ * (read-only count, 2026-12-08), so nothing stored is refused by it.
+ *
+ * **What still passes is a region name `Intl` canonicalizes.** The lower-case
+ * `america/los_angeles` resolves to `America/Los_Angeles`, the legacy link `US/Pacific` resolves to
+ * the same, and `Europe/Kyiv` resolves to `Europe/Kiev` on this runtime. All are the zone the reader
+ * meant, with the same rules. The resolved spelling is what comes back rather than the input, so two
+ * Days typed differently are one string, and `""` declining is what makes the caller's "cleared"
+ * branch a separate decision from this one.
  */
 export function resolveTimeZone(value: string): string | null {
+  if (!REGION_NAME.test(value)) {
+    return null;
+  }
+
   try {
     return new Intl.DateTimeFormat(LOCALE, { timeZone: value }).resolvedOptions().timeZone ?? null;
   } catch {

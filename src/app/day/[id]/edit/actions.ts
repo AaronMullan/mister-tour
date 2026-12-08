@@ -581,8 +581,8 @@ export async function setBookingVisibility(
  * into a three-hour one". `depart_timezone` and `arrive_timezone` exist for that, the sheet already
  * renders them, and without a control here the only way to set one stays `/chat`.
  *
- * A zone is checked against `Intl` and written back in `Intl`'s spelling — see `resolveTimeZone`,
- * which records what that does and does not promise. Empty clears the column, which is a real value:
+ * A zone must be a region name `Intl` resolves, and is written back in `Intl`'s spelling. See
+ * `resolveTimeZone`, which records what that does and does not promise (M2-54). Empty clears the column, which is a real value:
  * it means "this end is in the Day's zone", and the sheet reads null exactly that way.
  *
  * `visibility` is deliberately not on this form. It is one press with a consequence a sentence has
@@ -645,7 +645,7 @@ export async function saveTravel(_previous: WriteState, formData: FormData): Pro
     if (value !== null && resolved === null) {
       return {
         status: "refused",
-        message: `“${value}” isn't a time zone. Use an IANA name like America/Los_Angeles, or leave it blank for the day's own zone.`,
+        message: `“${value}” isn't a time zone this can use. Use a region name like America/New_York or Asia/Tokyo — or leave it blank for the day's own zone.`,
       };
     }
 
@@ -1132,7 +1132,7 @@ export async function saveVenue(_previous: WriteState, formData: FormData): Prom
   if (read.values.timezone !== null && timezone === null) {
     return {
       status: "refused",
-      message: `“${read.values.timezone}” isn't a time zone. Use an IANA name like America/Los_Angeles, or leave it blank.`,
+      message: `“${read.values.timezone}” isn't a time zone this can use. Use a region name like America/Los_Angeles or Europe/Paris — or leave it blank.`,
     };
   }
 

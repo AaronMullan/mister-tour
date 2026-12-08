@@ -115,7 +115,7 @@ const LABEL = "font-label text-dim text-11 tracking-16 uppercase";
  * **Controlled, for the reason `day-city.tsx` measured**: React restores every control to its DOM
  * default when the action answers, so an uncontrolled box drops what was typed under a refusal
  * telling the reader to change it. All four are refusable here — an over-long address, a capacity
- * that is not a number, a zone `Intl` does not know — so all four are held.
+ * that is not a number, a zone that is not a region name `Intl` knows — so all four are held.
  *
  * It costs the divergence `day-city.tsx` records, and the zone is where it shows. Driven on
  * `next dev`: `america/los_angeles` saved, the row read `America/Los_Angeles`, and the box kept the
