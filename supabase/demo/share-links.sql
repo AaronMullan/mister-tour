@@ -9,8 +9,10 @@
 -- mints one, and the demo has no accounts at all (M3-07): an account on the demo's organization
 -- would resolve ahead of any real organization the same person joined later, because
 -- `private.current_person_id()` takes the oldest Person. So this inserts the row the function
--- would have, with the hash `private.hash_share_token` stores — the lookup recomputes that hash
--- from the presented token, so the two cannot disagree.
+-- would have, with the hash `private.hash_share_token` stores — `private.share_link_day_id()`
+-- compares `token_hash` with that same function applied to the presented token. Measured on
+-- 2026-12-07 after the reset: both links rendered their Day on mistertour.app and locally, and a
+-- made-up token rendered the dead-link screen.
 --
 -- They expire at the end of 2036. `share_link.expires_at` is `not null`, and `create_share_link`
 -- refuses an interval that is not in the future; ten years is "for as long as this demo exists"

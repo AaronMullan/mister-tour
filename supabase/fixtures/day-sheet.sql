@@ -1,8 +1,11 @@
--- The Day Sheet artboard, loaded into a local stack (M1c-04).
+-- The Day Sheet artboard, loaded into a local stack (M1c-04) — and into PRODUCTION, which is the
+-- public demo since M3-07.
 --
 -- NOT THE SEED, AND NEVER APPLIED BY ONE. `supabase/config.toml` lists `./seed.sql` and nothing
--- else, CI does not run this file, and it is not applied to the deployed project. Run it by hand
--- when you want to look at a Day Sheet with something on it:
+-- else, and CI does not run this file. But `scripts/demo-reset.sh` loads it into whatever database
+-- it resets, and `--linked` is mistertour.app: **everything in this file is published**, to anyone
+-- holding one of the README's Share Links. Put nothing here you would not put in the README. Run it
+-- by hand when you want to look at a Day Sheet with something on it:
 --
 --   npm run db:fixture           # or the docker exec form in AGENTS.md, since psql is not local
 --
@@ -29,9 +32,11 @@
 -- sentence about the cold to `DayEditor.dc.html`'s about the dock, because the two artboards
 -- each hold half of one venue's note and the record they describe has one field.
 --
--- `supabase db reset` wipes all of it, which is the undo. Re-running is safe — every row is keyed
--- on a fixed uuid in the `f1c7` range ("fict") so a stray fixture row is identifiable at a glance,
--- and every insert updates on conflict, so editing this file and re-running takes effect.
+-- `supabase db reset` wipes all of it, which is the undo. Re-running is safe — every row it creates
+-- is keyed on a fixed uuid in the `f1c7` range ("fict") so a stray fixture row is identifiable at a
+-- glance, and every insert updates on conflict, so editing this file and re-running takes effect.
+-- One row it does not create: it writes Rae Okafor's phone number onto the seed's Person
+-- (`b1a5e000-…-0004`), which `supabase db reset` restores to having none.
 --
 -- WRITTEN AS THE OWNER, like the seed. Some of it is deliberately not writable by anyone: the
 -- second Person below is created before they are on a Tour, and `person_insert_org_admin` is an

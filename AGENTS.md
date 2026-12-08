@@ -58,8 +58,10 @@ carry on, or propose changing the ADR explicitly.
 
 Migrations live in `supabase/migrations/` and are applied through the Supabase MCP tools.
 `supabase/seed.sql` holds the dogfood tour, under fictional names, and is applied on every `supabase db reset`.
-`supabase/fixtures/` is **not** the seed — nothing applies it, CI does not run it, and it exists so
-a screen with no data in the real routing can still be looked at (M1c-04). `npm run db:fixture`
+`supabase/fixtures/` is **not** the seed — `supabase db reset` does not apply it, CI does not run
+it, and it exists so a screen with no data in the real routing can still be looked at (M1c-04).
+**But `scripts/demo-reset.sh` loads `day-sheet.sql` into production**, which is the public demo
+since M3-07, so what goes in that file is published. `npm run db:fixture`
 shells out to `psql` like `db:test` does, so it does not run here either; the docker form below
 does.
 
@@ -941,14 +943,15 @@ the seed true to that shape rather than filling it in.
 the two Share Links in `supabase/demo/share-links.sql`, whose tokens are in the README on purpose.
 Two things follow that would surprise you elsewhere. **Production has no accounts, and inviting
 one onto the demo is a decision rather than a chore**: one account resolves to one Person, the
-oldest (`private.current_person_id()`), so an address put on the demo's organization would shadow
+oldest — `private.current_person_id()` is `order by p.created_at, p.id limit 1`, read rather than
+run, and `findClaimedPersonId` orders the same way — so an address put on the demo's organization would shadow
 any real organization the same address joined later. A real tour goes in a new organization with
 an address the demo has never seen. And **re-running the reset is how the demo is repaired**: it
 deletes every row in `public` and every authentication account, checks the result before it
 commits, and `--dry-run` does all of it and rolls back.
 
-It is also deliberately incomplete. There are no Events, no Travel, no Accommodation bookings and
-no venue addresses, because the real routing has none and a fabricated record poisons the grounding
+The seed is also deliberately incomplete. `seed.sql` has no Events, no Travel, no Accommodation
+bookings and no venue addresses, because the real routing has none and a fabricated record poisons the grounding
 context M2 is graded against (ADR 0003, M1a-08). A screen that needs data the seed does not have
 has to decide what to do about that, and say which it chose — it is not licence to invent a tour.
 
