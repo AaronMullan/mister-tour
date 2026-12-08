@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import type { Database, Json } from "@/lib/supabase/database.types";
 import type { ChangesetTarget, ModelCallStatus, Tables } from "@/lib/supabase/types";
+import { resolveTimeZone } from "@/lib/tour/dates";
 import type { GroundingIndex } from "@/lib/tour/grounding";
 import { groundingContext, groundingRows } from "@/lib/tour/grounding";
 import {
@@ -1500,6 +1501,33 @@ export function resolveProposals(proposals: Proposals, index: GroundingIndex): R
     if (broken) {
       refuse(broken);
       return;
+    }
+
+    /*
+     * **A zone is stored in `Intl`'s spelling, which is what the Day editor stores (M2-59).**
+     * `zoneLabel` in `day-sheet.ts` and `zoneUnless` in `grounding.ts` compare zones as exact
+     * strings, so `US/Pacific` on a Day whose Events say `America/Los_Angeles` printed a zone on
+     * every Event row and told the model every one was elsewhere. Rewritten here rather than in
+     * those readers because this is the one write path that did not already go through
+     * `resolveTimeZone`: the Day editor's Venue and Travel forms both store its answer.
+     *
+     * **Only a value `resolveTimeZone` accepts AS PROPOSED is rewritten.** A declined one — `EST`,
+     * `Amercia/Los_Angeles`, `" America/New_York"` with its space — is left exactly as the model
+     * wrote it, so the review screen still flags the string that would be stored. Rewriting the
+     * last of those to its trimmed spelling would be the one-value-shown-another-written failure
+     * `ZONE_COLUMNS` in `changeset-review.ts` exists to prevent, and it is not this function's
+     * call. `npm run probe:zones` asserts both halves.
+     */
+    for (const [column, value] of Object.entries(proposed)) {
+      if (!column.endsWith("timezone") || typeof value !== "string") {
+        continue;
+      }
+
+      const spelled = resolveTimeZone(value);
+
+      if (spelled !== null) {
+        proposed[column] = spelled;
+      }
     }
 
     if (item.operation === "create") {
