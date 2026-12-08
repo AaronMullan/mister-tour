@@ -349,7 +349,8 @@ const path = row.data!.storage_path!;
 // 9 — the app's ceiling and the bucket's, which are two numbers doing different jobs (M2-08).
 //
 // `MAX_IMAGE_BYTES` is what the *model* will read: Claude's per-image limit is stated in base64, at
-// 5 MB on the strictest of the providers the gateway may route to, which is 3.75 MB of file. The
+// 5 MB on the strictest of the providers the gateway could route to before M3-10 pinned it to
+// `anthropic` — 3.75 MB of file, kept as the ceiling since. The
 // bucket's 10 MiB is what a stranger with a session may push into storage. So the app's number has
 // to be the smaller one, or a file lands, extracts nowhere, and is discovered as a failed model
 // call rather than as a refusal at the door — which is the HEIC argument applied to size.
@@ -373,10 +374,10 @@ const path = row.data!.storage_path!;
 
   /*
    * **The two ceilings are different numbers and this is what says so** (M2-09). An image is bounded
-   * per image in base64 at the strictest provider the gateway routes to; a PDF is bounded by the
-   * whole request at the same provider, which is a larger number. A single ceiling would have to be
-   * the smaller one, and would refuse an ordinary scanned advance for a reason that is about
-   * photographs.
+   * per image in base64 at the strictest provider the gateway could route to before M3-10's pin; a
+   * PDF is bounded by the whole request at the same provider, which is a larger number. A single
+   * ceiling would have to be the smaller one, and would refuse an ordinary scanned advance for a
+   * reason that is about photographs.
    */
   const bigPdf = checkUpload({ type: "application/pdf", size: MAX_PDF_BYTES + 1 });
   assert(

@@ -131,9 +131,13 @@ export const ACCEPTED_MIME_TYPES = Object.keys(SOURCE_MIME_TYPES) as SourceMimeT
  * nothing about what can be read. Claude's vision limits are stated per image in **base64**: 10 MB
  * on the Claude API directly and **5 MB on Amazon Bedrock and Google Cloud**. Extraction goes
  * through the Vercel AI Gateway, which routes across a model's providers on its own — M2-10 watched
- * it report four of them for one model — so the number that has to hold is the strictest, not the
- * one the happy path happens to get. Base64 costs four bytes for every three, so 5 MB encoded is
- * 3.75 MB of file, and this sits under that with room for the request that wraps it.
+ * it report four of them for one model — so when this was set the number that had to hold was the
+ * strictest, not the one the happy path happened to get. Base64 costs four bytes for every three,
+ * so 5 MB encoded is 3.75 MB of file, and this sits under that with room for the request that wraps
+ * it. **Since M3-10 extraction is pinned to the `anthropic` provider** (`EXTRACTION_ROUTING`), so
+ * the Bedrock and Google figure no longer applies. It was not raised in that task: raising it is a
+ * decision about what a reader may upload, not a fix, and **UNVERIFIED: whether the gateway has a
+ * request-size limit of its own** is the thing to measure before doing so.
  *
  * **So this is the HEIC argument applied to size.** A file the bucket takes and the model refuses is
  * a Source that can never be extracted, discovered after the upload as a failed model call rather
@@ -170,10 +174,11 @@ export const MAX_IMAGE_BYTES = 3_500_000;
  * A PDF does not go to the model as an image. It goes as a document, where the stated bound is the
  * **whole request** rather than 5 MB of base64 per image: 32 MB on the Claude API, and — read off
  * the same page — **20 MB on Amazon Bedrock and 30 MB on Google Cloud**. The gateway routes across a
- * model's providers on its own, so 20 MB is the number that has to hold, exactly as 5 MB is for an
- * image. Base64 costs four bytes for every three, so this leaves a 10.7 MB payload inside that 20,
- * with the grounding context and the response schema in the same request. (Documentation read
- * 2026-08-26, alongside the vision limits above.)
+ * model's providers on its own, so when this was set 20 MB was the number that had to hold, exactly
+ * as 5 MB was for an image — and since M3-10's pin to `anthropic` it is conservative in the same
+ * way and was left alone for the same reason. Base64 costs four bytes for every three, so this
+ * leaves a 10.7 MB payload inside that 20, with the grounding context and the response schema in
+ * the same request. (Documentation read 2026-08-26, alongside the vision limits above.)
  *
  * **So the bucket's 10 MiB is not what a reader meets, and that is the point.** The image ceiling
  * exists because a file the bucket takes and the model refuses is a Source that can never be
