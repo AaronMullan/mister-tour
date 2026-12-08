@@ -599,6 +599,17 @@ const CALENDAR_DATE_COLUMNS = new Set(["date"]);
 const WHOLE_NUMBER = /^[+-]?\d+$/;
 
 /**
+ * Whether an integer column can hold this whole number: one of `DAY_OFFSET`'s literals where it has
+ * them, and not under the floor where `LOWER_BOUND` in `extract.ts` records one (M2-52). A value
+ * this refuses is one a CHECK in Postgres refuses, so it fails the whole apply and not one row.
+ */
+function holds(numeric: NonNullable<ReturnType<typeof NUMERIC_COLUMNS.get>>, value: number) {
+  return (
+    (numeric.literals?.includes(value) ?? true) && (numeric.min === null || value >= numeric.min)
+  );
+}
+
+/**
  * What `visibility` means, in the words a reader checks rather than the schema's (M2-24).
  *
  * **`Record<Visibility, string>` rather than `Record<string, string>`**, so a third value added to
@@ -837,7 +848,7 @@ export function renderValue(column: string, value: unknown): Rendered | null {
 
     if (numeric) {
       const whole = WHOLE_NUMBER.test(trimmed) ? Number(trimmed) : null;
-      const allowed = whole !== null && (numeric.literals?.includes(whole) ?? true);
+      const allowed = whole !== null && holds(numeric, whole);
 
       return allowed ? { text: trimmed, mono } : { text: trimmed, mono, unresolved: true };
     }
@@ -878,10 +889,7 @@ export function renderValue(column: string, value: unknown): Rendered | null {
     const numeric = NUMERIC_COLUMNS.get(column);
 
     if (numeric) {
-      const allowed =
-        typeof value === "number" &&
-        Number.isInteger(value) &&
-        (numeric.literals?.includes(value) ?? true);
+      const allowed = typeof value === "number" && Number.isInteger(value) && holds(numeric, value);
 
       return allowed
         ? { text: String(value), mono: true }
@@ -1201,7 +1209,11 @@ export function describeItem(
             `hold (${numeric.literals.join(", ")}). It would be refused when the changeset is ` +
             "written, and that fails every other item with it. Check it against the source before " +
             "approving."
-        : `${field.column} is ${field.after.text}, which is not written as a whole number, which ` +
+        : numeric.min !== null && WHOLE_NUMBER.test(field.after.text)
+          ? `${field.column} is ${field.after.text}, and this column holds nothing under ` +
+            `${numeric.min}. It would be refused when the changeset is written, and that fails ` +
+            "every other item with it. Check it against the source before approving."
+          : `${field.column} is ${field.after.text}, which is not written as a whole number, which ` +
             "is the only form this screen can read. Some other forms are refused when the " +
             "changeset is written, which fails every other item with it; some are read as a " +
             "different number, and 0x10 is stored as 16. Check it against the source before " +
