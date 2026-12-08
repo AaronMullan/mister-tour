@@ -839,12 +839,12 @@ setting up `npm run probe:eval`.
   **The key carries a $50/month cap** with alerts at 75% and 100%
   (`--budget 50 --refresh-period monthly --alert-thresholds 75,100`) — roughly 2,000 warm calls at
   M2-17's measured $0.0256, or 1,000 cold at M2-12's $0.049, so how many extractions it buys depends
-  on how close together they fall. It was $20 until M2-17, whose eval work spent $3.63 of it and
+  on how close together they fall. (Gateway-billed calls only since M3-08 — see below.) It was $20 until M2-17, whose eval work spent $3.63 of it and
   found the key at $19.77 with a session still running.
   **A key's budget cannot be edited, which is the thing to know before trying.** There is no
   `api-keys update` on the CLI at 59.6.2, `PATCH /v1/api-keys/<id>` answers "Nothing to update:
   provide `name` and/or `metadata`", and guessing at the `ai-gateway/budgets` endpoints risks
-  writing a **scope-level** budget, which is everybody's and would cap production too. So raising a
+  writing a **scope-level** budget, which is everybody's and would cap production's gateway-billed calls too. So raising a
   cap means creating a second key at the new figure and repointing `.env.local` — which is what
   happened, and the old key is left alive rather than removed so the swap stays reversible.
   `vercel ai-gateway api-keys remove <id>` retires it. **Read the spend with `list`, never `inspect`** — `vercel ai-gateway
@@ -853,27 +853,32 @@ api-keys inspect <id>` prints `budget none` for a key that has one, so it reads 
   `quota.limitAmount`. Both measured against this key while it held $0.0545 of spend.
   **Since M3-08 the tokens are paid by the Max plan's monthly API credits, not by the gateway, and
   that moved what every cap above covers.** The Vercel team has a bring-your-own-key Anthropic key
-  (AI Gateway → Bring Your Own Key) from a Console organization, "Aaron's Individual Org", that holds
-  nothing but the plan's $100 a month — no purchased credits, no card, no auto-reload. BYOK is
-  team-scoped, so it serves **both** credentials above. Measured 2026-12-08 with one five-token call
-  of `EXTRACTION_MODEL` each way — the laptop key, and OIDC with the key unset: both came back
-  `finalProvider: "anthropic"`, one provider attempt, `credentialType: "byok"`, and `cost: "0"`
-  against a `marketCost` of `0.00018`. So nothing needs pinning with `only` while the call succeeds
-  first time, even though `fallbacksAvailable` lists Bedrock and Vertex.
-  **Two consequences that read the wrong way round.** The laptop key's `--budget` now caps almost
-  nothing: the gateway meters BYOK spend separately and never counts it against a budget, so local
-  extraction draws on the same $100 as production. And **production is bounded, not hard-capped.**
-  The gateway's **Fallback to Vercel Keys** setting is on (its default), so a call the BYOK key cannot
-  serve — including, per the docs, one refused for want of credits — is retried on Vercel's own keys
-  and billed to the team's gateway credits. That pool held $17.74 on 2026-12-08 (`/v1/credits`), so
-  the bound is $100 a month plus whatever is left there, provided nobody turns on auto top-up.
-  Turning fallback off would make it a hard cap at $0.20 per 1,000 BYOK requests, and is team-wide.
+  (AI Gateway → Bring Your Own Key) from a dedicated Console organization that holds nothing but the
+  plan's $100 a month — no purchased credits, no card, no auto-reload. Measured 2026-12-08 with one
+  five-token call of `EXTRACTION_MODEL` each way — the laptop key, and an OIDC token with the key
+  unset (the development environment's, refreshed by `@vercel/oidc`; not one minted inside a
+  production deployment): both came back `finalProvider: "anthropic"`, one provider attempt,
+  `credentialType: "byok"`, and `cost: "0"` against a `marketCost` of `0.00018`. That is n=1 each.
+  `fallbacksAvailable` still lists Bedrock and Vertex, and a call the gateway routes there — by its
+  own preference, or after an Anthropic failure — does not use this key and bills the gateway's
+  credits; nothing pins `only: ["anthropic"]` today.
+  **What Vercel's BYOK page says, read 2026-12-02's edition on 2026-12-08, and not measured here:**
+  BYOK keys are team-scoped, so every project on the team calling Anthropic through the gateway
+  shares the same $100; spend through them is "metered separately" and not counted in budgets, so
+  the laptop key's `--budget` no longer covers local extraction; **Fallback to Vercel Keys** is on by
+  default and retries a failed BYOK call on Vercel's keys, billed to the gateway's credits; turning
+  it off is team-wide and adds a fee of $0.20 per 1,000 BYOK requests; the gateway uses the oldest
+  enabled key per provider and falls back to Vercel's keys rather than to a standby one; and BYOK
+  requests need a **positive gateway credit balance** or are refused with a `402`. That last one
+  matters here: the gateway pool held $17.74 on 2026-12-08 (`/v1/credits`), and if fallback ever
+  drains it, extraction stops even with Console credits left.
+  **So production is bounded, not hard-capped**: by the $100 a month plus the team-wide gateway pool,
+  provided nobody turns on auto top-up, and that pool is shared with any other project on the team.
   **UNVERIFIED: what an exhausted Console organization does through the gateway** — whether
   Anthropic's "credit balance is too low" refusal falls back as the docs' general rule says, and what
   `/chat` shows if it does not. The owner chose not to measure it (M3-08, issue #8): the app is used
-  rarely enough to deal with it when it happens. **The gateway uses the oldest enabled key per
-  provider** and never tries a standby one, so a second Anthropic key added beside an older one does
-  nothing until the older is disabled — which is how M3-08 found one already there.
+  rarely enough to deal with it when it happens. An older Anthropic key was already In Use on the
+  team when M3-08 began; the new one showed In Use only once that was disabled.
   **A 429 saying `No access to this model at this time` is the GATEWAY refusing, before it contacts
   any provider — and the provider's status page will tell you nothing.** The message reads as "you
   are going too fast" and the SDK raises it as `GatewayRateLimitError` after its two retries, so the

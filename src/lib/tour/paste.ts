@@ -31,7 +31,8 @@
  * doubles the input of the largest call this app makes and costs on the order of a dime. With no
  * ceiling, one pasted mailbox export is a bill bounded only by what pays for the call — written
  * when production's OIDC path had no cap at all (M2-04); since M3-08 it is the plan's monthly API
- * credits plus whatever the gateway falls back to, so one press can still spend a real share of it.
+ * credits, plus the gateway's own credits if Vercel's documented fallback applies, so one press
+ * can still spend a real share of it.
  *
  * It is a **character** count and not a token count on purpose: the reader can be told the number
  * before they press anything, and a tokenizer in the browser to say "this is 3% too long" is a
