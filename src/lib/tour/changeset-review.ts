@@ -1187,14 +1187,16 @@ export function describeItem(
   }
 
   /*
-   * The fifth meaning, and it needs TWO sentences where the enum one needed one (M2-28 item 7).
+   * The fifth meaning, and it needs THREE sentences where the enum one needed one (M2-28 item 7;
+   * the floor's is M2-52's).
    *
    * A `day_offset` of `7` has a list to print and gets the enum sentence, because `DAY_OFFSET`
    * declares its two literals and the CHECK constraint enforces them. A `room_count` of `"six"`
    * has no list, so the sentence has to state the rule instead — and it states the rule rather than
    * asserting a refusal because `WHOLE_NUMBER` is narrower than Postgres 17's integer input:
    * `"0x10"` and `"1_0"` are flagged here and stored correctly (measured), which is the same false
-   * decline, and the same shape of sentence, as the calendar-date caveat above.
+   * decline, and the same shape of sentence, as the calendar-date caveat above. A `capacity` of `0`
+   * is a whole number with no list, so it gets the third: the floor, which a CHECK enforces.
    */
   for (const field of fields) {
     const numeric = NUMERIC_COLUMNS.get(field.column);

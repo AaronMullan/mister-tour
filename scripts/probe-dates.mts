@@ -771,9 +771,8 @@ const CASES: {
   },
   /*
    * M2-52's floors, each at its edge from both sides and through both branches of `renderValue`.
-   * The accepted half is what makes the refused half mean something: a floor written one too high
-   * flags the edge value, and a floor of zero on a count passes "0 is refused" only if the case
-   * says nothing about 1.
+   * The refused value is the one just under the floor, never further: a floor written one too low
+   * fails it, and a floor written one too high fails the accepted edge beside it.
    */
   {
     column: "capacity",
@@ -801,8 +800,8 @@ const CASES: {
   {
     column: "room_count",
     mono: true,
-    input: "-2",
-    expected: "-2",
+    input: "0",
+    expected: "0",
     unresolved: true,
     why: "accommodation_booking_room_count_check: room_count >= 1",
   },

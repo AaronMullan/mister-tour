@@ -529,11 +529,11 @@ function enumValuesOf(schema: z.ZodType): readonly string[] | null {
 
 /**
  * Whether a column is an integer one, and which integers it may hold: `DAY_OFFSET`'s literals, or
- * the floor `LOWER_BOUND` records for it (M2-52).
+ * the floor `LOWER_BOUND` records for it (M2-52), which is `min` and is null for every other column.
  *
  * Three answers rather than two, which is why this returns a wrapper rather than an array: `absent`
  * is "not a number column at all", `{ literals: null }` is "any whole number" (`z.number().int()`),
- * at least `min` where that is not null, and `{ literals: [0, 1] }` is `DAY_OFFSET`. Collapsing the last two would lose the CHECK
+ * and `{ literals: [0, 1] }` is `DAY_OFFSET`. Collapsing the last two would lose the CHECK
  * constraint `day_offset` and `arrive_day_offset` carry, which is a real refusal — measured,
  * `check ((day_offset >= 0) and (day_offset <= 1))` on `public.event`.
  *

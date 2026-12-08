@@ -8,8 +8,9 @@
 --
 -- **The other two already had one, and these follow them.** `event.day_offset` and
 -- `travel.arrive_day_offset` carry an inline `check (… between 0 and 1)` from the core schema,
--- which Postgres names `<table>_<column>_check`. A CHECK added by `alter table` gets no generated
--- name, so these spell that same name out, and `pg_constraint` reads as one family.
+-- which Postgres names `<table>_<column>_check`. An unnamed `alter table … add check` would get the
+-- same generated name (measured: `_t_x_check`), so naming these explicitly changes nothing; it
+-- keeps the name grep-able from the comments that cite it.
 --
 -- **The bounds, and why each is where it is.**
 --   - `venue.capacity >= 1` and `accommodation_booking.room_count >= 1`: a count of people or of
