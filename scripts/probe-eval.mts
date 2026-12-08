@@ -15,6 +15,11 @@
  * **$0.025 a call is the figure to size a pass with.** Measured across M2-17's 102 calls off the
  * key's own `quota.currentSpend` before and after — $2.5456, which is arithmetic on a billed total
  * rather than a token estimate, and the one to use when the budget is what decides the run count.
+ * **That method no longer works as written**: since M3-08 the gateway serves these calls on a
+ * team-wide bring-your-own-key Anthropic key, so the API key's `currentSpend` stays near zero and
+ * the spend appears in the Claude Console's usage page for the organization that key belongs to —
+ * read the promotional-credit balance there before and after instead. And a pass now spends the
+ * same monthly plan credits production extraction runs on, so the $1.50 above comes out of that.
  *
  * **It does not reconcile with the figure below, and PR #65's review was right that the two were
  * left standing side by side.** The old pass was measured at 185,697 input and 3,386 output tokens

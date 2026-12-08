@@ -38,8 +38,8 @@
 -- `file_size_limit` is 10 MiB and is a bound rather than a considered number, in the same spirit as
 -- `MAX_SOURCE_CHARACTERS` (src/lib/tour/paste.ts). What is known is the shape of the alternative: a
 -- phone photograph of a printed itinerary runs two to five megabytes, a scanned PDF advance rather
--- more, and no ceiling means one accidental video is an unbounded storage bill on a path production
--- authenticates by OIDC and therefore does not cap (AGENTS.md). Storage enforces it, so a direct
+-- more, and no ceiling means one accidental large upload is an unbounded storage bill. Storage
+-- enforces it, so a direct
 -- POST past the app is refused by the same number the app shows.
 --
 -- `allowed_mime_types` is the vision-capable set plus PDF, and HEIC is deliberately NOT in it even
