@@ -23,7 +23,7 @@ Read these three before doing anything, in this order:
 
 1. **[CONTEXT.md](./CONTEXT.md)** — the glossary. Use these words; the `_Avoid_` lines are
    deliberate. Say Accommodation, not Hotel; Person, not User.
-2. **[docs/adr](./docs/adr)** — five decisions that were real trade-offs. If a task looks
+2. **[docs/adr](./docs/adr)** — six decisions that were real trade-offs. If a task looks
    wrong, change the ADR first, not the task.
 3. **[GitHub Issues](https://github.com/AaronMullan/mister-tour/issues)** — the tracker. Each
    task is an issue titled with its stable ID (`M2-19 — …`), in a milestone

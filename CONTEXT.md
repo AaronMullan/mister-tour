@@ -73,24 +73,37 @@ _Avoid_: Public link, guest access, invite
 
 ### Ingestion
 
+**Thread**:
+One Person's running exchange with the app about one Tour: the Sources they dropped in, the
+Changesets proposed from them, their Corrections, and their questions with the answers. Between a
+Person and the app, never between People.
+_Avoid_: Chat, conversation, session, history
+
 **Source**:
-The raw thing a human dropped into the chat — a pasted email, a screenshot, a PDF advance — kept
-verbatim, and traceable from every record extracted out of it.
-_Avoid_: Attachment, upload, input, document
+The raw thing a human dropped into a Thread to start a proposal — a pasted email, a screenshot, a
+PDF advance, a typed instruction — kept verbatim, and traceable from every record extracted out of
+it.
+_Avoid_: Attachment, upload, input, document, prompt
 
 **Changeset**:
-The set of creations and edits proposed from one Source, reviewed item by item before anything
-is written.
+The set of creations and edits proposed from one Source and its Corrections, revised while
+pending, and approved as a set — any single item may still be rejected — before anything is
+written.
 _Avoid_: Draft, suggestion, extraction, proposal
+
+**Correction**:
+A reader's message that revises a pending Changeset — "no, the 4th" — kept and traceable like the
+Source it amends.
+_Avoid_: Reply, feedback, edit, refinement
 
 **Model call**:
 One request to a model provider, and the row recording what it cost in tokens. A meter, not a
-bill: it holds no money and nothing reads it to decide anything. Kept whether or not the request
+bill: it holds no money. What a Person has spent in calls is what their daily cap is read from. Kept whether or not the request
 succeeded, because a failed call is billed too.
 _Avoid_: Usage, invoice line, the meter, LLM request
 
 ## Deliberately not doing
 
 Recorded so they don't get re-proposed. Guest lists, set lists, accounting and settlement,
-tasks, advance templates, tour books, in-app messaging, push notifications, `.ics` import,
+tasks, advance templates, tour books, in-app messaging between People, push notifications, `.ics` import,
 structured passport/visa/medical fields, and local-first offline editing (ADR 0004).

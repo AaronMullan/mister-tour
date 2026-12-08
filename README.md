@@ -76,7 +76,7 @@ The prompt is measured, not tuned by feel:
 ## How the documentation fits together
 
 - [`CONTEXT.md`](CONTEXT.md): the glossary. The code, the schema and the docs use these words.
-- [`docs/adr/`](docs/adr): five decisions that were real trade-offs.
+- [`docs/adr/`](docs/adr): six decisions that were real trade-offs.
 - [`docs/BACKLOG.md`](docs/BACKLOG.md): every finished task, with what it decided and what it
   handed on. Code comments point into it.
 - [`docs/pull-requests/`](docs/pull-requests): every merged pull request, with the written triage
