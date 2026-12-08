@@ -26,15 +26,19 @@ Read these three before doing anything, in this order:
 2. **[docs/adr](./docs/adr)** — five decisions that were real trade-offs. If a task looks
    wrong, change the ADR first, not the task.
 3. **[GitHub Issues](https://github.com/AaronMullan/mister-tour/issues)** — the tracker. Each
-   task is an issue titled with its stable ID (`M2-19 — …`), in a milestone (`M1d — Ship`,
-   `M2 — Chat ingestion`); ideas deliberately not scheduled carry the `parked` label. Read the
-   issue for your task in full, and link the PR with `Closes #n`. A new task takes the next free
-   ID in its milestone. **This tracker started empty on 2026-12-07, when the repository was
-   published.** Work open before that lives in the tracker of the private repository it was
-   published from — the `private issue N` in `docs/BACKLOG.md` and `docs/pull-requests/` — and
-   each of those is re-filed here, scrubbed of real data, when somebody picks it up, so a task ID
-   can be older than its issue number. IDs carry on from the private numbering: the highest at
-   publication were M1d-12, M2-57 and M3-07. **[docs/BACKLOG.md](./docs/BACKLOG.md)** is the frozen archive of the
+   task is an issue titled with its stable ID (`M2-19 — …`), in a milestone
+   (`M2 — Chat ingestion`, `M3 — Go public`); ideas deliberately not scheduled carry the `parked`
+   label. Read the issue for your task in full, and link the PR with `Closes #n`. A new task takes
+   the next free ID in its milestone. **This tracker started empty on 2026-12-07 (Pacific), when
+   the repository was published.** Work open before that lives in the tracker of the private
+   repository it was published from — the `private issue N` in `docs/BACKLOG.md` and
+   `docs/pull-requests/`. When somebody picks one up, it is re-filed here, scrubbed of real data,
+   into a milestone of the same name (create it if this tracker lacks it), and the private one is
+   closed with a pointer — so a task ID can be older than its issue number. A finding deferred to
+   such a task gets the same treatment: re-file the task, then comment on it here. IDs carry on
+   from the private numbering: the highest at publication, read off the private tracker's titles
+   and `docs/BACKLOG.md`, were M1d-12, M2-57 and M3-07.
+   **[docs/BACKLOG.md](./docs/BACKLOG.md)** is the frozen archive of the
    tasks finished before 2026-12-03: what those decided, and what they handed on, is written
    there and code comments point at it. Read it; don't edit it.
 
