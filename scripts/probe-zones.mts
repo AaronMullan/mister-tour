@@ -13,6 +13,39 @@
  * `America/Panama`. The misspelt-region case discriminates against none of those — `Intl` throws
  * on it too — and is here as a baseline, not as a guard.
  *
+ * **The cases after those are a tripwire, not a preference (M2-60).** What `resolveTimeZone`
+ * returns comes from the runtime's ICU, which still uses the old spelling of zones that were
+ * renamed. On Node 24.22.1 (ICU 78.3, tzdata 2026e), measured: `Europe/Kyiv` becomes
+ * `Europe/Kiev`, `Asia/Kolkata` becomes `Asia/Calcutta`, `America/Argentina/Buenos_Aires` becomes
+ * `America/Buenos_Aires`, and the twelve in `RENAMED` below do the same. That list came from PR
+ * #26's review and was re-run here; it is the renamed zones somebody thought to try, not every one.
+ * The old spellings are harmless while every writer agrees. They stop being harmless the day the
+ * runtime's answer changes: rows written after say `Europe/Kyiv`, rows written before say
+ * `Europe/Kiev`, and `zoneLabel` and `zoneUnless` compare them as exact strings — the M2-59 bug
+ * again, for those zones only. Measured by making `resolveTimeZone` map the first three back to
+ * their new names: those three cases failed, and only those.
+ *
+ * **Where it fires, which is not production.** CI's `setup-node` takes whatever 24.x the runner has
+ * cached, with no `check-latest` — 24.22.3 on PR #26's run, against 24.22.1 here — so this fires on
+ * a PR once the runner's Node changes the answer, not when a release does. Vercel resolves
+ * `"node": "24.x"` on its own schedule and runs no probe, so **production can move first and
+ * nothing here would say so.** What this guards is the next PR after the change.
+ *
+ * **UNVERIFIED: how the answer would change.** The remedy below assumes a newer ICU re-spells the
+ * canonical name, so `Europe/Kiev` and `Europe/Kyiv` both resolve to `Europe/Kyiv`. A runtime that
+ * stops resolving links at all — returning the input case-normalized — would also change it, and
+ * then `Europe/Kiev` stays `Europe/Kiev`. That one shows up as the legacy-link case failing too
+ * (`US/Pacific` no longer becomes `America/Los_Angeles`), and comparing through `resolveTimeZone`
+ * would not fix it; it needs a link table of its own. Every runtime PR #26's review tried — Node
+ * 22.22.0 to 26.7.0, ICU 77.1 to 78.3 — resolved links.
+ *
+ * **If a tripwire case goes red, do not just update the expected value.** Find the stored rows in
+ * the old spelling first — `day.timezone`, `event.timezone`, `venue.timezone`,
+ * `accommodation.timezone`, `travel.depart_timezone`, `travel.arrive_timezone`, and
+ * `changeset_item.proposed` for any pending item — and either rewrite them in a migration, or
+ * compare zones through `resolveTimeZone` in those two readers (the other option on issue #24).
+ * Then update this.
+ *
  * `npm run probe:zones`, gating CI through `probe:pure`. Needs no database, no network and no model
  * call: the index is a stub, since resolution of handles is not what is under test.
  */
@@ -24,6 +57,22 @@ const index: GroundingIndex = {
   handleOf: () => null,
   size: 1,
 };
+
+/** More renamed zones this runtime spells the old way, each `[proposed, stored]` (M2-60). */
+const RENAMED: [string, string][] = [
+  ["Asia/Ho_Chi_Minh", "Asia/Saigon"],
+  ["Asia/Kathmandu", "Asia/Katmandu"],
+  ["Asia/Yangon", "Asia/Rangoon"],
+  ["Pacific/Kanton", "Pacific/Enderbury"],
+  ["America/Nuuk", "America/Godthab"],
+  ["Atlantic/Faroe", "Atlantic/Faeroe"],
+  ["America/Indiana/Indianapolis", "America/Indianapolis"],
+  ["Pacific/Chuuk", "Pacific/Truk"],
+  ["Pacific/Pohnpei", "Pacific/Ponape"],
+  ["America/Kentucky/Louisville", "America/Louisville"],
+  ["America/Argentina/Cordoba", "America/Cordoba"],
+  ["America/Atikokan", "America/Coral_Harbour"],
+];
 
 /** One proposal per case, each a single zone column, so a failure names its own value. */
 const CASES: {
@@ -98,6 +147,38 @@ const CASES: {
     stored: " America/New_York",
     why: "trimming here would store a value other than the one the screen flagged",
   },
+  {
+    what: "Kyiv, a renamed zone",
+    target: "venue",
+    column: "timezone",
+    value: "Europe/Kyiv",
+    stored: "Europe/Kiev",
+    why: "TRIPWIRE (M2-60): this runtime's ICU spelling; see the header before changing it",
+  },
+  {
+    what: "Kolkata, a renamed zone",
+    target: "venue",
+    column: "timezone",
+    value: "Asia/Kolkata",
+    stored: "Asia/Calcutta",
+    why: "TRIPWIRE (M2-60): this runtime's ICU spelling; see the header before changing it",
+  },
+  {
+    what: "Buenos Aires, a moved zone",
+    target: "event",
+    column: "timezone",
+    value: "America/Argentina/Buenos_Aires",
+    stored: "America/Buenos_Aires",
+    why: "TRIPWIRE (M2-60): this runtime's ICU spelling; see the header before changing it",
+  },
+  ...RENAMED.map(([value, stored]) => ({
+    what: value,
+    target: "venue" as const,
+    column: "timezone",
+    value,
+    stored,
+    why: "TRIPWIRE (M2-60): this runtime's ICU spelling; see the header before changing it",
+  })),
 ];
 
 const proposals = {
