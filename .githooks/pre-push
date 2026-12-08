@@ -2,10 +2,10 @@
 #
 # Refuse direct pushes to main, and run the fast gates before anything leaves the machine.
 #
-# This exists because branch protection is unavailable: GitHub gates both the classic
-# branch-protection API and rulesets behind Pro for private repositories, and this one is private
-# on purpose. So the rule that main only moves through a pull request has nowhere to live on the
-# server side, and lives here instead.
+# This was written while the repository was private, when GitHub kept branch protection and
+# rulesets behind Pro, so the rule that main only moves through a pull request had nowhere to live
+# on the server side. Branch protection on main enforces it there now. This hook stays because it
+# catches the mistake before anything leaves the machine.
 #
 # BE HONEST ABOUT WHAT THIS IS. A hook is local, per-clone, and `--no-verify` walks straight past
 # it. It catches the accident — the muscle-memory `git push` on the wrong branch — and it does not

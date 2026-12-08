@@ -40,12 +40,10 @@ carry on, or propose changing the ADR explicitly.
 
 |                  |                                                                                                                                               |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Supabase project | `mister-tour` · ref `thwzxmqplxcwqtveupxu` · us-west-1                                                                                        |
-| Supabase org     | `AaronMullan's Org` · `woundhxeghvziqdyqnqo`                                                                                                  |
-| GitHub           | `AaronMullan/mister-tour`, private                                                                                                            |
-| Design canvas    | (private design canvas, not published)                                                                                                        |
+| Supabase project | One project, in us-west-1. Its URL and publishable key are in `.env.example`; both ship to every browser                                      |
+| GitHub           | `AaronMullan/mister-tour`. Its history was rewritten under fictional names before publishing (see "The tour in the seed data")                |
 | Issue tracker    | GitHub Issues, by milestone. `docs/BACKLOG.md` is the archive of tasks finished before 2026-12-03                                             |
-| Vercel           | `aaronmullans-projects/mister-tour` · production `https://mistertour.app` · GitHub-connected, so `main` ships and every PR gets a preview     |
+| Vercel           | production `https://mistertour.app` · GitHub-connected, so `main` ships and every PR gets a preview                                           |
 | Production email | Resend, sending as `noreply@mistertour.app` (M1d-03)                                                                                          |
 | Extraction model | `anthropic/claude-opus-4.8` through Vercel AI Gateway (M2-04, changed from opus-5 by M2-10) — the one thing here that costs money per request |
 
@@ -58,10 +56,11 @@ does.
 
 ## Working on this
 
-`main` moves through a pull request, never a direct push. GitHub cannot enforce that here —
-branch protection and rulesets are both behind Pro for private repos — so a `pre-push` hook in
-`.githooks/` stands in for it, installed by `npm install` via the `prepare` script. If a push to
-`main` is refused, that is the hook and the answer is a branch and a PR, not `--no-verify`. The
+`main` moves through a pull request, never a direct push. Branch protection on `main` enforces
+that on GitHub. A `pre-push` hook in `.githooks/`, installed by `npm install` via the `prepare`
+script, refuses the push before it leaves the machine; it was the only guard while the repository
+was private and protection was behind Pro. If a push to `main` is refused, the answer is a branch
+and a PR, not `--no-verify`. The
 hook also runs format, lint and typecheck; the build and the two SQL suites are left to CI.
 
 CI gates every PR: formatting, lint, types, build, then a throwaway Postgres that replays the

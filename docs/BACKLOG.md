@@ -1,7 +1,7 @@
 # Backlog — archive
 
-**Frozen on 2026-12-03. Open work is in
-[GitHub Issues](https://github.com/AaronMullan/mister-tour/issues), grouped by milestone.** This
+**Frozen on 2026-12-03. Open work was moved to the issue tracker of the private repository this
+one was published from; "private issue N" below names one of those.** This
 file keeps the finished tasks, because what a finished task decided and handed on is written in its
 entry and code comments point here. Don't add to it or change statuses here. An entry marked `[→]`
 moved to the issue it names.
@@ -1872,7 +1872,7 @@ travel`; `tour(tour_person(…))` alone → `42501 … tour_person`; the five gr
       makes `getClaims` return `AuthRetryableFetchError` with no retry, probed on its own before any
       of the runs above. Rewritten from the scratch version and re-driven end to end against the
       merged fix, so the recipe in that header is measured rather than remembered.
-- [→] **M1d-08** Moved to [#118](https://github.com/AaronMullan/mister-tour/issues/118).
+- [→] **M1d-08** Moved to private issue 118.
 - [x] **M1d-09** Two CI gates went red on `main`'s own state with no change on our side, so every
       PR failed them. Found on PR #103, which touches neither a dependency nor a migration.
       **Audit.** `npm audit --audit-level=high` reported five advisories on 2026-09-30: `next`
@@ -1904,8 +1904,8 @@ travel`; `tour(tour_person(…))` alone → `42501 … tour_person`; the five gr
       **Run on the bumped tree:** format, lint, typecheck from a clean `.next`, `next build`,
       `probe:pure`, and a `next start` answering `/`, `/auth/sign-in` and `/s/bogus`. No screen was
       driven in a browser on 16.3.8.
-- [→] **M1d-10** Moved to [#119](https://github.com/AaronMullan/mister-tour/issues/119).
-- [→] **M1d-11** Moved to [#120](https://github.com/AaronMullan/mister-tour/issues/120).
+- [→] **M1d-10** Moved to private issue 119.
+- [→] **M1d-11** Moved to private issue 120.
 - [x] **M1d-12** The CI Audit gate went red on `main` again, for the same reason as M1d-09: new
       advisories against versions in use, with no change on our side. On 2026-12-02
       `npm audit --audit-level=high` reported 12 — a count of packages, not advisories: critical
@@ -4458,8 +4458,8 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       $19.77 of $20 and `mister-tour local extraction 50` carries the $50 cap. Read with
       `vercel ai-gateway api-keys list -F json`, never `inspect`.
 
-- [→] **M2-19** Moved to [#122](https://github.com/AaronMullan/mister-tour/issues/122).
-- [→] **M2-18** Moved to [#121](https://github.com/AaronMullan/mister-tour/issues/121).
+- [→] **M2-19** Moved to private issue 122.
+- [→] **M2-18** Moved to private issue 121.
 - [x] **M2-20** The Changeset screen grew to its Source's height and had no way off it. Two defects
       on one screen, both reported from real use on production within an hour of the first tour data
       going in — which is the return on dogfooding rather than a coincidence.
@@ -4518,7 +4518,7 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       false sentence above, a 148-character line, and `print:h-auto print:overflow-visible` on the
       shell — `lg:` compiles to a bare `@media (width >= 64rem)` and so applies to print, where a
       landscape A4 page box would have crossed it and clipped the screen to one page.
-- [→] **M2-21** Moved to [#123](https://github.com/AaronMullan/mister-tour/issues/123).
+- [→] **M2-21** Moved to private issue 123.
 - [x] **M2-16** The Day Sheet gives no hover feedback on any of its four controls, and deciding
       what should have one is most of the task.
       **The whole of hover in this app is two rules, and one of them does not reach the screen this
@@ -4957,17 +4957,17 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
   `VISIBILITY.describe()` after M2-17 measured it, so the with-arm was re-run rather than compared
   against; it is 10 of 10 on the post-deletion prompt, so the deletion cost nothing.
 
-- [→] **M2-26** Moved to [#124](https://github.com/AaronMullan/mister-tour/issues/124).
-- [→] **M2-27** Moved to [#125](https://github.com/AaronMullan/mister-tour/issues/125).
-- [→] **M2-28** Moved to [#126](https://github.com/AaronMullan/mister-tour/issues/126).
-- [→] **M2-29** Moved to [#127](https://github.com/AaronMullan/mister-tour/issues/127).
-- [→] **M2-30** Moved to [#128](https://github.com/AaronMullan/mister-tour/issues/128).
-- [→] **M2-31** Moved to [#129](https://github.com/AaronMullan/mister-tour/issues/129).
-- [→] **M2-32** Moved to [#130](https://github.com/AaronMullan/mister-tour/issues/130).
-- [→] **M2-33** Moved to [#131](https://github.com/AaronMullan/mister-tour/issues/131).
-- [→] **M2-34** Moved to [#132](https://github.com/AaronMullan/mister-tour/issues/132).
-- [→] **M2-35** Moved to [#133](https://github.com/AaronMullan/mister-tour/issues/133).
-- [→] **M2-36** Moved to [#134](https://github.com/AaronMullan/mister-tour/issues/134).
+- [→] **M2-26** Moved to private issue 124.
+- [→] **M2-27** Moved to private issue 125.
+- [→] **M2-28** Moved to private issue 126.
+- [→] **M2-29** Moved to private issue 127.
+- [→] **M2-30** Moved to private issue 128.
+- [→] **M2-31** Moved to private issue 129.
+- [→] **M2-32** Moved to private issue 130.
+- [→] **M2-33** Moved to private issue 131.
+- [→] **M2-34** Moved to private issue 132.
+- [→] **M2-35** Moved to private issue 133.
+- [→] **M2-36** Moved to private issue 134.
 - [x] **M2-37** The unresolved chip asks a question the app has no way to answer. Reported while
       using it, against 31 Aug on the deployed tour: "it displays 'Desination?' and i don't see any
       way to change that."
@@ -5027,9 +5027,9 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       AGENTS.md's widening rule landing two sections down the same screen. It is `placeOf` now, and
       the rail's docstring lost a `placeDetailOf` it never called. The fourth is the stale-seed half of
       M2-30, which the controlled shape buys into deliberately.
-- [→] **M2-38** Moved to [#135](https://github.com/AaronMullan/mister-tour/issues/135).
-- [→] **M2-39** Moved to [#136](https://github.com/AaronMullan/mister-tour/issues/136).
-- [→] **M2-40** Moved to [#137](https://github.com/AaronMullan/mister-tour/issues/137).
+- [→] **M2-38** Moved to private issue 135.
+- [→] **M2-39** Moved to private issue 136.
+- [→] **M2-40** Moved to private issue 137.
 - [x] **M2-41** The TRAVEL block on the Day Sheet answered "which aircraft type" more loudly than
       "is this mine". Raised from use against a Day of three flights and a van: "the visual
       information hierarchy in this area is not good. The main concern is who? Each person needs to
@@ -5130,8 +5130,8 @@ flight` section **without** the `VISIBILITY` description, which is what would sa
       a Day is the ordinary case, so the hierarchy problem this task fixes does not arise there yet —
       and pulling it in would mean rewriting a second block inside a PR that already rewrites one,
       which is how one round becomes four.
-- [→] **M2-43** Moved to [#139](https://github.com/AaronMullan/mister-tour/issues/139).
-- [→] **M2-42** Moved to [#138](https://github.com/AaronMullan/mister-tour/issues/138).
+- [→] **M2-43** Moved to private issue 139.
+- [→] **M2-42** Moved to private issue 138.
 - [x] **M2-44** The Tour view says what each Day is and never whether it is ready, so the screen a
       tour manager opens twenty times a day cannot answer the question they are opening it with:
       what is still missing. Designed and not built — the canvas is at
@@ -5865,7 +5865,7 @@ night, the 3rd: Seaward Beach Hotel.` and swaps the Ventura `createsNoneSaying` 
       Day, travel asked on travel Days only, venue and schedule on show Days only. The sheet now
       states each of them out loud where the cluster only implied them, which makes them easier to
       argue with and is not an argument.
-- [→] **M2-52** Moved to [#140](https://github.com/AaronMullan/mister-tour/issues/140).
+- [→] **M2-52** Moved to private issue 140.
 - [x] **M2-53** A whole-record form on the day editor writes every column it holds, from state
       seeded when the page loaded, so saving one field reverts the others to what the page last
       saw. Reproduced on `saveVenue` by PR #103's review: with the editor open, `notes` and
@@ -5905,8 +5905,8 @@ night, the 3rd: Seaward Beach Hotel.` and swaps the Ventura `createsNoneSaying` 
       is 5 and 1. Two comments in `travel-editor.tsx` went stale, and three new sentences said
       nothing about what was run. Rejected: folding the three actions' guard into one helper beyond
       `nothingToWrite`, which is a refactor of a working screen.
-- [→] **M2-56** Moved to [#144](https://github.com/AaronMullan/mister-tour/issues/144).
-- [→] **M2-54** Moved to [#142](https://github.com/AaronMullan/mister-tour/issues/142).
+- [→] **M2-56** Moved to private issue 144.
+- [→] **M2-54** Moved to private issue 142.
 - [x] **M2-55** There is no way to reach a second Tour, and a second Tour now exists. M1c-03 left
       this alone "the first time a second Tour exists"; one was inserted in October 2026 in both
       databases, and while it is current or upcoming `chooseCurrentTour` answers with it on `/`,
@@ -5947,9 +5947,9 @@ Moved to [CONTEXT.md](../CONTEXT.md#deliberately-not-doing).
 
 Moved to GitHub Issues with the `parked` label.
 
-- **Monetization, when it happens** → [#145](https://github.com/AaronMullan/mister-tour/issues/145)
-- **Accommodation and Travel by hand** → [#146](https://github.com/AaronMullan/mister-tour/issues/146)
-- **Default privileges that start a new object closed** → [#147](https://github.com/AaronMullan/mister-tour/issues/147)
-- **Email-in** → [#148](https://github.com/AaronMullan/mister-tour/issues/148)
-- **Read-side chat** → [#149](https://github.com/AaronMullan/mister-tour/issues/149)
-- **`eslint` 10 and `typescript` 7** → [#150](https://github.com/AaronMullan/mister-tour/issues/150)
+- **Monetization, when it happens** → private issue 145
+- **Accommodation and Travel by hand** → private issue 146
+- **Default privileges that start a new object closed** → private issue 147
+- **Email-in** → private issue 148
+- **Read-side chat** → private issue 149
+- **`eslint` 10 and `typescript` 7** → private issue 150
