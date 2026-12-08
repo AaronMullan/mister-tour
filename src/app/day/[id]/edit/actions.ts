@@ -1039,18 +1039,17 @@ async function venueOfDay(
  * A whole number out of a caller-supplied form — the first this file has read.
  *
  * **Bounded by what the column can hold and not by what a room can hold.** `venue.capacity` is
- * `integer` with no CHECK, so 2,147,483,648 is `22003 value out of range` from Postgres — an error
- * naming a type rather than a mistake — and a fraction is `22P02`. Both are refusals a reader can
- * act on, so they are made here where the number is known. Plausibility is deliberately not
- * policed: a venue on this app runs from a forty-seat back room to a festival field, and a guess at
- * where a typed figure stops being a room would refuse a real one.
+ * `integer`, so 2,147,483,648 is `22003 value out of range` from Postgres — an error naming a type
+ * rather than a mistake — and a fraction is `22P02`. Both are refusals a reader can act on, so they
+ * are made here where the number is known. Plausibility is deliberately not policed: a venue on
+ * this app runs from a forty-seat back room to a festival field, and a guess at where a typed
+ * figure stops being a room would refuse a real one.
  *
- * **The column has no CHECK and this guard is therefore the app's and not the database's**, which
- * matters because the app is not the only writer: `public.apply_changeset` writes `capacity` from
- * an extracted proposal, and `extract.ts` types it as `z.number().int()` with no lower bound. So a
- * model may still propose `0`. Recorded against M2-49 rather than fixed here — a CHECK belongs with
- * one pass over every numeric column extraction can write (`capacity`, `room_count`, `sort_order`,
- * `day_offset`, `arrive_day_offset`), not with one screen.
+ * **The floor of 1 is the database's as well since M2-52** — `venue_capacity_check` in
+ * `20261208120000_numeric_lower_bounds.sql` — so this guard is the one that words the refusal
+ * rather than the one that enforces it. A 0 reaching Postgres from here would be `23514`, which
+ * names a constraint and not the box. Extraction is the other writer; its proposals meet the same
+ * CHECK in `apply_changeset`, and the review screen flags a value under it before anybody approves.
  */
 type Counted = { ok: true; value: number | null } | { ok: false; message: string };
 

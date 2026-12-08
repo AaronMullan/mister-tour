@@ -1353,6 +1353,86 @@ begin
 end;
 $$;
 
+-- M2-52: lower bounds on the integer columns extraction can write ---------------------------------
+-- Each bound is asserted at its edge from both sides — the first refused value and the last
+-- accepted one — because a single "0 is refused" case passes a CHECK written one off (`> 1`,
+-- `>= 2`) just as well as the right one. The last case goes through `apply_changeset`, which is the
+-- writer the constraint exists for: a proposal the model wrote, approved by a human, refused here
+-- rather than stored.
+
+do $$
+declare
+  org_a   uuid := (select v from _fx where k = 'org_a');
+  tour_a  uuid := (select v from _fx where k = 'tour_a');
+  day_a   uuid := (select v from _fx where k = 'day_a');
+  accom_a uuid := (select v from _fx where k = 'accom_a');
+  src     uuid;
+  cs      uuid;
+  outcome text;
+begin
+  begin
+    insert into public.venue (organization_id, name, capacity) values (org_a, 'Empty Room', 0);
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A venue capacity of 0', 'refused', outcome);
+
+  begin
+    insert into public.venue (organization_id, name, capacity) values (org_a, 'One Seat', 1);
+    outcome := 'accepted';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('A venue capacity of 1', 'accepted', outcome);
+
+  begin
+    insert into public.accommodation_booking (organization_id, day_id, accommodation_id, room_count)
+      values (org_a, day_a, accom_a, 0);
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A booking room_count of 0', 'refused', outcome);
+
+  begin
+    insert into public.accommodation_booking (organization_id, day_id, accommodation_id, room_count)
+      values (org_a, day_a, accom_a, 1);
+    outcome := 'accepted';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('A booking room_count of 1', 'accepted', outcome);
+
+  begin
+    insert into public.event (organization_id, day_id, title, sort_order)
+      values (org_a, day_a, 'Before Everything', -1);
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('An event sort_order of -1', 'refused', outcome);
+
+  begin
+    insert into public.event (organization_id, day_id, title, sort_order)
+      values (org_a, day_a, 'First', 0);
+    outcome := 'accepted';
+  exception when others then outcome := 'raised ' || sqlstate;
+  end;
+  insert into _results values ('An event sort_order of 0', 'accepted', outcome);
+
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Advance with an empty room') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values (org_a, cs, 0, 'create', 'venue',
+          jsonb_build_object('name', 'Proposed Empty Room', 'capacity', 0), 'approved');
+
+  begin
+    perform public.apply_changeset(cs);
+    outcome := 'applied';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Applying a proposed venue capacity of 0', 'refused', outcome);
+end;
+$$;
+
 -- Report -----------------------------------------------------------------------------------------
 
 create temporary table _report on commit drop as

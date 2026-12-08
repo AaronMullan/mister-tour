@@ -769,6 +769,64 @@ const CASES: {
     expected: "3",
     why: "event.sort_order — the one of the five that was not in MONO_COLUMNS until #71's review",
   },
+  /*
+   * M2-52's floors, each at its edge from both sides and through both branches of `renderValue`.
+   * The refused value is the one just under the floor, never further: a floor written one too low
+   * fails it, and a floor written one too high fails the accepted edge beside it.
+   */
+  {
+    column: "capacity",
+    mono: true,
+    input: 0,
+    expected: "0",
+    unresolved: true,
+    why: "venue_capacity_check: capacity >= 1, the number branch",
+  },
+  {
+    column: "capacity",
+    mono: true,
+    input: "0",
+    expected: "0",
+    unresolved: true,
+    why: "and the string branch, which is a separate guard",
+  },
+  {
+    column: "capacity",
+    mono: true,
+    input: 1,
+    expected: "1",
+    why: "the edge a count may hold",
+  },
+  {
+    column: "room_count",
+    mono: true,
+    input: "0",
+    expected: "0",
+    unresolved: true,
+    why: "accommodation_booking_room_count_check: room_count >= 1",
+  },
+  {
+    column: "room_count",
+    mono: true,
+    input: "1",
+    expected: "1",
+    why: "the edge a room count may hold",
+  },
+  {
+    column: "sort_order",
+    mono: true,
+    input: -1,
+    expected: "-1",
+    unresolved: true,
+    why: "event_sort_order_check: sort_order >= 0",
+  },
+  {
+    column: "sort_order",
+    mono: true,
+    input: 0,
+    expected: "0",
+    why: "the default, and the edge a position may hold — a floor of 1 would flag every Event",
+  },
   {
     column: "day_offset",
     mono: true,
@@ -1014,6 +1072,15 @@ const CAVEAT_CASES: {
     why: "a value Postgres coerces earns no sentence",
   },
   {
+    target: "venue",
+    proposed: { capacity: 0 },
+    expected:
+      "capacity is 0, and this column holds nothing under 1. It would be refused when the " +
+      "changeset is written, and that fails every other item with it. Check it against the source " +
+      "before approving.",
+    why: "M2-52: a whole number under the floor gets the floor, not the not-a-number sentence",
+  },
+  {
     target: "day",
     proposed: { day_type: null },
     expected:
@@ -1125,10 +1192,10 @@ const EXPECTED_ENUM_COLUMNS: [string, string[]][] = [
  */
 const EXPECTED_NUMERIC_COLUMNS: [string, string][] = [
   ["day_offset", "0 1"],
-  ["sort_order", "any"],
+  ["sort_order", "any >=0"],
   ["arrive_day_offset", "0 1"],
-  ["room_count", "any"],
-  ["capacity", "any"],
+  ["room_count", "any >=1"],
+  ["capacity", "any >=1"],
 ];
 
 let failed = 0;
@@ -1230,7 +1297,9 @@ if (actualEnumColumns.length !== expectedEnumColumns.length) {
 }
 
 const actualNumericColumns = [...NUMERIC_COLUMNS.entries()].map(
-  ([column, { literals }]) => `${column}: ${literals === null ? "any" : literals.join(" ")}`,
+  ([column, { literals, min }]) =>
+    `${column}: ${literals === null ? "any" : literals.join(" ")}` +
+    (min === null ? "" : ` >=${min}`),
 );
 const expectedNumericColumns = EXPECTED_NUMERIC_COLUMNS.map(
   ([column, values]) => `${column}: ${values}`,

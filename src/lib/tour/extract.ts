@@ -319,6 +319,30 @@ const CALENDAR_DATE = z.string().describe("Calendar date as YYYY-MM-DD");
 const DAY_OFFSET = z
   .union([z.literal(0), z.literal(1)])
   .describe("1 when the record is after midnight and still belongs to the Day above it");
+/**
+ * The least value an integer column may hold, where a CHECK in Postgres says so (M2-52).
+ *
+ * **Recorded in a registry of its own and deliberately not as `.min()`**, which would be the
+ * obvious spelling and has two effects this file does not want. The AI SDK validates the model's
+ * answer against `PROPOSALS` before returning it, so a `.min(1)` turns one proposed `capacity: 0`
+ * into a `schema_violation` that discards every other proposal in a paid call. The review screen
+ * can do better than that: it flags the one value and the approver rejects that one item. And
+ * `.min()` changes the JSON Schema the model is shown, which is the cached prefix and the thing
+ * `npm run probe:eval`'s baseline was measured against. A custom registry changes neither.
+ * Measured on zod 4.6.7: `z.toJSONSchema` of a field registered here is byte-identical to the same
+ * field without it, while `.meta({ min: 1 })` (the global registry) adds the key to the output.
+ *
+ * **The database is the authority, and this is a copy of it.** The bounds are `venue_capacity_check`,
+ * `accommodation_booking_room_count_check` and `event_sort_order_check` in
+ * `20261208120000_numeric_lower_bounds.sql`. Nothing derives one from the other, because a CHECK
+ * reaches neither the generated types nor the typecheck. `npm run probe:dates` snapshots what
+ * `NUMERIC_COLUMNS` carries, so a change here fails there, and a change to the migration does not.
+ */
+const LOWER_BOUND = z.registry<{ min: number }>();
+/** A count of people or rooms: `venue.capacity`, `accommodation_booking.room_count`. */
+const COUNT = z.number().int().register(LOWER_BOUND, { min: 1 });
+/** A position in a list: `event.sort_order`. */
+const POSITION = z.number().int().register(LOWER_BOUND, { min: 0 });
 /** A handle naming a record that already exists, or `item/<n>` naming one this Changeset creates. */
 const REFERENCE = z
   .string()
@@ -360,7 +384,7 @@ const COLUMNS = {
       .string()
       .optional()
       .describe("Where on the Day this happens, named — a room, a building, a pull-in"),
-    sort_order: z.number().int().optional(),
+    sort_order: POSITION.optional(),
     notes: z.string().optional(),
   }),
   travel: z.strictObject({
@@ -406,7 +430,7 @@ const COLUMNS = {
       .string()
       .optional()
       .describe("Local date and time as YYYY-MM-DDTHH:MM, never UTC"),
-    room_count: z.number().int().optional(),
+    room_count: COUNT.optional(),
     confirmation_code: z.string().optional(),
     visibility: VISIBILITY.optional(),
     notes: z.string().optional(),
@@ -424,7 +448,7 @@ const COLUMNS = {
     country: z.string().optional(),
     address: z.string().optional(),
     timezone: z.string().optional(),
-    capacity: z.number().int().optional(),
+    capacity: COUNT.optional(),
     notes: z.string().optional(),
   }),
   venue_person: z.strictObject({
@@ -504,7 +528,8 @@ function enumValuesOf(schema: z.ZodType): readonly string[] | null {
 }
 
 /**
- * Whether a column is an integer one, and — for `DAY_OFFSET` — which integers it may hold.
+ * Whether a column is an integer one, and which integers it may hold: `DAY_OFFSET`'s literals, or
+ * the floor `LOWER_BOUND` records for it (M2-52), which is `min` and is null for every other column.
  *
  * Three answers rather than two, which is why this returns a wrapper rather than an array: `absent`
  * is "not a number column at all", `{ literals: null }` is "any whole number" (`z.number().int()`),
@@ -517,13 +542,13 @@ function enumValuesOf(schema: z.ZodType): readonly string[] | null {
  * `absent` for a union that is not all number literals — a shape `COLUMNS` does not currently
  * declare and which would otherwise be described as an integer column it is not.
  */
-type NumericColumn = { literals: readonly number[] | null };
+type NumericColumn = { literals: readonly number[] | null; min: number | null };
 
 function numericValuesOf(schema: z.ZodType): NumericColumn | null {
   const inner = declaredSchema(schema);
 
   if (inner instanceof z.ZodNumber) {
-    return { literals: null };
+    return { literals: null, min: LOWER_BOUND.get(inner)?.min ?? null };
   }
 
   if (!(inner instanceof z.ZodUnion)) {
@@ -536,7 +561,7 @@ function numericValuesOf(schema: z.ZodType): NumericColumn | null {
   );
 
   return literals.every((value) => typeof value === "number")
-    ? { literals: literals as number[] }
+    ? { literals: literals as number[], min: null }
     : null;
 }
 
@@ -657,7 +682,8 @@ export type _EveryEnumColumnMatchesTheSchema = Assert<
 
 /**
  * Every proposable column Postgres stores as an integer, and what `DAY_OFFSET` narrows it to
- * (M2-28 item 7) — derived from the declarations above, for the same reason `ENUM_COLUMNS` is.
+ * (M2-28 item 7) or `LOWER_BOUND` floors it at (M2-52) — derived from the declarations above, for
+ * the same reason `ENUM_COLUMNS` is.
  *
  * **The failure is the enum one wearing a different type**, and it was left open when the enum half
  * shipped. `""` on any of the five is not a clearing: measured,
