@@ -13,6 +13,23 @@
  * `America/Panama`. The misspelt-region case discriminates against none of those — `Intl` throws
  * on it too — and is here as a baseline, not as a guard.
  *
+ * **The last three cases are a tripwire, not a preference (M2-60).** What `resolveTimeZone` returns
+ * comes from the runtime's ICU, which still uses the old spelling of zones that were renamed. On
+ * Node 24.22.1 (ICU 78.3, tzdata 2026e), measured: `Europe/Kyiv` becomes `Europe/Kiev`,
+ * `Asia/Kolkata` becomes `Asia/Calcutta`, and `America/Argentina/Buenos_Aires` becomes
+ * `America/Buenos_Aires`. Seven more renamed zones read the same way. That is harmless while every
+ * writer agrees. It stops being harmless the day a Node upgrade changes the answer: rows written
+ * after it say `Europe/Kyiv`, rows written before say `Europe/Kiev`, and `zoneLabel` and
+ * `zoneUnless` compare them as exact strings — the M2-59 bug again, for those zones only. CI reads
+ * `"node": "24.x"` from `package.json` and so runs the newest 24.x, which is what makes it the place
+ * this fires first. Measured by making `resolveTimeZone` map those three back to their new names,
+ * as a newer ICU would: these three cases failed, and only these.
+ *
+ * **If one of these goes red, do not just update the expected value.** Find the stored rows in the
+ * old spelling first — the six zone columns, and `changeset_item.proposed` for any pending item —
+ * and either rewrite them to the new one in a migration, or compare zones through
+ * `resolveTimeZone` in those two readers (the other option on issue #24). Then update this.
+ *
  * `npm run probe:zones`, gating CI through `probe:pure`. Needs no database, no network and no model
  * call: the index is a stub, since resolution of handles is not what is under test.
  */
@@ -97,6 +114,30 @@ const CASES: {
     value: " America/New_York",
     stored: " America/New_York",
     why: "trimming here would store a value other than the one the screen flagged",
+  },
+  {
+    what: "Kyiv, a renamed zone",
+    target: "venue",
+    column: "timezone",
+    value: "Europe/Kyiv",
+    stored: "Europe/Kiev",
+    why: "TRIPWIRE (M2-60): this runtime's ICU spelling; see the header before changing it",
+  },
+  {
+    what: "Kolkata, a renamed zone",
+    target: "venue",
+    column: "timezone",
+    value: "Asia/Kolkata",
+    stored: "Asia/Calcutta",
+    why: "TRIPWIRE (M2-60): this runtime's ICU spelling; see the header before changing it",
+  },
+  {
+    what: "Buenos Aires, a moved zone",
+    target: "event",
+    column: "timezone",
+    value: "America/Argentina/Buenos_Aires",
+    stored: "America/Buenos_Aires",
+    why: "TRIPWIRE (M2-60): this runtime's ICU spelling; see the header before changing it",
   },
 ];
 
