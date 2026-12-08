@@ -1044,7 +1044,12 @@ function nightsCovered(
   return covered.map((day) => ref(handles.day, day.id)).join(" ");
 }
 
-/** A zone worth printing: the record's own, and only where it is not the Day's. */
+/**
+ * A zone worth printing: the record's own, and only where it is not the Day's.
+ *
+ * Compared as exact strings, which relies on one spelling — see `zoneLabel` in `day-sheet.ts` for
+ * which writers guarantee it and which do not.
+ */
 function zoneUnless(zone: string | null, dayZone: string): string | null {
   return zone && zone !== dayZone ? zone : null;
 }
