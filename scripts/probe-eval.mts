@@ -889,14 +889,20 @@ async function main(): Promise<void> {
    * **Decided before `--runs 1` returns**, because like an invariant it is a fact about one call:
    * a single run on the wrong key is the thing being guarded against, not a tendency.
    *
-   * **No routing on any answered run is a failure too**, rather than a pass with nothing checked —
+   * **No reading on any answered run is a failure too**, rather than a pass with nothing checked —
    * the gateway's metadata is untyped (see `servedBy`), so a rename there would otherwise turn this
-   * check off without a word. A repaired run (M2-15) carries none, so one missing reading among
-   * several is allowed and all of them missing is not.
+   * check off without a word. A repaired run (M2-15) carries no metadata, so one missing reading
+   * among several is allowed and all of them missing is not. The cost is a false failure on a
+   * pass whose every answered run was repaired, which is rare and fails closed. A run that ended
+   * unusable is not checked: its error carries no provider metadata to read.
    *
-   * Measured by mutation on 2026-12-08: see this task's PR for the run with the pin pointed at
-   * another provider. **Removing the pin is not that mutation** — the M3-10 readings on issue #18
-   * show an unpinned call served on `anthropic` on the BYOK key, so it passes this check, correctly.
+   * **Measured by mutation, one case (`set-time-moves --runs 1`), 2026-12-08:** the shipped pin
+   * read `anthropic` on `byok` and exited 0; `EXTRACTION_ROUTING` pinned to `bedrock` read
+   * `bedrock` on `system` and exited 1. That one run fails both halves together, so neither half
+   * has been shown red alone. **Removing the pin is not that mutation** — the M3-10 readings on
+   * issue #18 show an unpinned call served on `anthropic` on the BYOK key, so it passes this
+   * check, correctly. The no-reading branch was shown red by handing `servedBy` metadata without
+   * `routing` (no model call): it returns null, which is the case the condition below counts.
    */
   if (wronglyServed.length > 0 || (runsAnswered > 0 && servedKnown === 0)) {
     console.log("");
@@ -905,9 +911,9 @@ async function main(): Promise<void> {
         ? `EXTRACTION WAS NOT SERVED ON THE ANTHROPIC BYOK KEY, so it was billed to the gateway's ` +
             `credits rather than the plan's: ${wronglyServed.join("; ")}. Check EXTRACTION_ROUTING ` +
             `in extract.ts and the team's Bring Your Own Key settings.`
-        : `NOT ONE of ${runsAnswered} answered run(s) said who served it. servedBy in extract.ts ` +
-            `reads providerMetadata.gateway.routing, which the SDK does not type — check whether ` +
-            `the gateway renamed it.`,
+        : `NOT ONE of ${runsAnswered} answered run(s) said who served it. Either every run was ` +
+            `repaired (M2-15), which carries no metadata, or the gateway renamed something ` +
+            `servedBy in extract.ts reads — providerMetadata.gateway.routing is not typed.`,
     );
     process.exitCode = 1;
   }

@@ -124,8 +124,10 @@ export const EXTRACTION_MODEL = "anthropic/claude-opus-4.8";
  * list of provider slugs, and the likely reading is that a retry on Vercel's Anthropic key is still
  * provider `anthropic` and so not prevented — but nothing here has seen a BYOK call fail. AGENTS.md
  * ("Extraction credentials") has that switch and what turning it off costs. If it happens during
- * `npm run probe:eval`, that pass fails: the probe reads `servedBy` and requires `anthropic` on a
- * `byok` credential (M3-11), and a retry on Vercel's key reads `system`.
+ * `npm run probe:eval`, that pass should fail: the probe reads `servedBy` and requires `anthropic`
+ * on a `byok` credential (M3-11). **UNVERIFIED: that such a retry reads `system`.** The only
+ * `system` seen is `bedrock` on `system`, from M3-11's mutation run; the SDK's own spend-report
+ * types offer `byok` and `system` and nothing else.
  *
  * The `satisfies` is what stops a typo here compiling: `providerOptions` takes any JSON record, so
  * a misspelt `gateway` or `only` would be ignored by the gateway and quietly unpin every call.
@@ -138,41 +140,44 @@ export const EXTRACTION_ROUTING = { gateway: { only: ["anthropic"] } } satisfies
  * Who served a call, read back off the gateway's answer (M3-11) — so `probe:eval` can assert that
  * `EXTRACTION_ROUTING` was honoured rather than that it compiled.
  *
- * `provider` is `routing.finalProvider`. `credentialType` is the successful provider attempt's,
- * which is the half the pin cannot promise: a BYOK call that failed and was retried on Vercel's own
- * Anthropic key would still read `anthropic` and would read `system` here. Either is null when the
- * gateway did not say.
+ * Both fields come from **one** provider attempt, the first successful one inside a successful
+ * model attempt, so they describe the same request. `credentialType` is the half the pin cannot
+ * promise (see `EXTRACTION_ROUTING`'s UNVERIFIED note on Vercel's fallback).
+ *
+ * **Null unless both were read**, never a pair of nulls. A pair of nulls looked like a reading to
+ * `probe:eval`, which then reported a renamed metadata field as the call having been billed to the
+ * wrong account — PR #25's review, reproduced by passing `undefined` and a `routing`-less object
+ * through this function.
  *
  * **The SDK does not type any of this**: `@ai-sdk/gateway` declares no `routing` shape, so it is
  * read defensively. The field names are the ones a five-token call returned on 2026-12-08:
- * `finalProvider`, then `modelAttempts[].providerAttempts[]`, each with `provider`,
+ * `modelAttempts[]` with `success`, each holding `providerAttempts[]` with `provider`,
  * `credentialType` and `success`.
  */
-export type ServedBy = { provider: string | null; credentialType: string | null };
+export type ServedBy = { provider: string; credentialType: string };
 
-export function servedBy(providerMetadata: unknown): ServedBy {
+export function servedBy(providerMetadata: unknown): ServedBy | null {
   const gateway = (providerMetadata as { gateway?: { routing?: unknown } } | undefined)?.gateway;
   const routing = gateway?.routing as
-    | {
-        finalProvider?: unknown;
-        modelAttempts?: { success?: unknown; providerAttempts?: unknown }[];
-      }
-    | undefined;
+    { modelAttempts?: { success?: unknown; providerAttempts?: unknown }[] } | undefined;
 
   const attempts = Array.isArray(routing?.modelAttempts) ? routing.modelAttempts : [];
   const served = attempts
     .filter((attempt) => attempt?.success === true)
     .flatMap((attempt) =>
       Array.isArray(attempt.providerAttempts)
-        ? (attempt.providerAttempts as { success?: unknown; credentialType?: unknown }[])
+        ? (attempt.providerAttempts as {
+            success?: unknown;
+            provider?: unknown;
+            credentialType?: unknown;
+          }[])
         : [],
     )
     .find((attempt) => attempt?.success === true);
 
-  return {
-    provider: typeof routing?.finalProvider === "string" ? routing.finalProvider : null,
-    credentialType: typeof served?.credentialType === "string" ? served.credentialType : null,
-  };
+  return typeof served?.provider === "string" && typeof served.credentialType === "string"
+    ? { provider: served.provider, credentialType: served.credentialType }
+    : null;
 }
 
 /* What a Source may propose ----------------------------------------------------------------------- */
