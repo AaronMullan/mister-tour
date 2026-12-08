@@ -6,7 +6,8 @@
 -- the columns `20260823120000_share_link_surface.sql` grants to `anon`, and nothing else.
 --
 -- WRITTEN AS THE OWNER, because nobody else can. `public.create_share_link` is how a Tour admin
--- mints one, and the demo has no accounts at all (M3-07): an account on the demo's organization
+-- mints one, and the demo had no accounts at all when this was written (M3-07; M3-08 later invited
+-- one presenter account, which a reset deletes again): an account on the demo's organization
 -- would resolve ahead of any real organization the same person joined later, because
 -- `private.current_person_id()` takes the oldest Person. So this inserts the row the function
 -- would have, with the hash `private.hash_share_token` stores — `private.share_link_day_id()`

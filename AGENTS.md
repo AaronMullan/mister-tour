@@ -879,7 +879,10 @@ api-keys inspect <id>` prints `budget none` for a key that has one, so it reads 
   **UNVERIFIED: what an exhausted Console organization does through the gateway** — whether
   Anthropic's "credit balance is too low" refusal falls back as the docs' general rule says, and what
   `/chat` shows if it does not. The owner chose not to measure it (M3-08, issue #8): the app is used
-  rarely enough to deal with it when it happens. An older Anthropic key was already In Use on the
+  rarely enough to deal with it when it happens. **Production's own extraction was measured the same day**, from the
+  deployment, through `/chat` on mistertour.app signed in as the demo's presenter account: one
+  extraction, the gateway's `/v1/credits` balance unchanged at $17.7432606 before and after, and
+  the Console's promotional credit down from $99.99 to $99.93. An older Anthropic key was already In Use on the
   team when M3-08 began; the new one showed In Use only once that was disabled.
   **A 429 saying `No access to this model at this time` is the GATEWAY refusing, before it contacts
   any provider — and the provider's status page will tell you nothing.** The message reads as "you
@@ -966,8 +969,11 @@ the seed true to that shape rather than filling it in.
 2026-12-07 the real tour's data was backed up outside this repository and
 `scripts/demo-reset.sh --linked` replaced it with the seed, `supabase/fixtures/day-sheet.sql` and
 the two Share Links in `supabase/demo/share-links.sql`, whose tokens are in the README on purpose.
-Two things follow that would surprise you elsewhere. **Production has no accounts, and inviting
-one onto the demo is a decision rather than a chore**: one account resolves to one Person, the
+Two things follow that would surprise you elsewhere. **Production has one account, and inviting
+another onto the demo is a decision rather than a chore.** M3-08 decided the first: a presenter
+address, a `+` alias of the owner's used for nothing else, invited as the seeded Tour admin on
+2026-12-08 so `/chat` could be demonstrated and measured there. The reset below deletes it, so
+re-run the invite with `.env.prod` after one. The reason it is a decision: one account resolves to one Person, the
 oldest — `private.current_person_id()` is `order by p.created_at, p.id limit 1`, read rather than
 run, and `findClaimedPersonId` orders the same way — so an address put on the demo's organization would shadow
 any real organization the same address joined later. A real tour goes in a new organization with
