@@ -123,7 +123,9 @@ export const EXTRACTION_MODEL = "anthropic/claude-opus-4.8";
  * failed BYOK call on Vercel's own keys and bills the gateway's credits. `only` is documented as a
  * list of provider slugs, and the likely reading is that a retry on Vercel's Anthropic key is still
  * provider `anthropic` and so not prevented — but nothing here has seen a BYOK call fail. AGENTS.md
- * ("Extraction credentials") has that switch and what turning it off costs.
+ * ("Extraction credentials") has that switch and what turning it off costs. If it happens during
+ * `npm run probe:eval`, that pass fails: the probe reads `servedBy` and requires `anthropic` on a
+ * `byok` credential (M3-11), and a retry on Vercel's key reads `system`.
  *
  * The `satisfies` is what stops a typo here compiling: `providerOptions` takes any JSON record, so
  * a misspelt `gateway` or `only` would be ignored by the gateway and quietly unpin every call.
@@ -131,6 +133,47 @@ export const EXTRACTION_MODEL = "anthropic/claude-opus-4.8";
 export const EXTRACTION_ROUTING = { gateway: { only: ["anthropic"] } } satisfies {
   gateway: { only: string[] };
 };
+
+/**
+ * Who served a call, read back off the gateway's answer (M3-11) — so `probe:eval` can assert that
+ * `EXTRACTION_ROUTING` was honoured rather than that it compiled.
+ *
+ * `provider` is `routing.finalProvider`. `credentialType` is the successful provider attempt's,
+ * which is the half the pin cannot promise: a BYOK call that failed and was retried on Vercel's own
+ * Anthropic key would still read `anthropic` and would read `system` here. Either is null when the
+ * gateway did not say.
+ *
+ * **The SDK does not type any of this**: `@ai-sdk/gateway` declares no `routing` shape, so it is
+ * read defensively. The field names are the ones a five-token call returned on 2026-12-08:
+ * `finalProvider`, then `modelAttempts[].providerAttempts[]`, each with `provider`,
+ * `credentialType` and `success`.
+ */
+export type ServedBy = { provider: string | null; credentialType: string | null };
+
+export function servedBy(providerMetadata: unknown): ServedBy {
+  const gateway = (providerMetadata as { gateway?: { routing?: unknown } } | undefined)?.gateway;
+  const routing = gateway?.routing as
+    | {
+        finalProvider?: unknown;
+        modelAttempts?: { success?: unknown; providerAttempts?: unknown }[];
+      }
+    | undefined;
+
+  const attempts = Array.isArray(routing?.modelAttempts) ? routing.modelAttempts : [];
+  const served = attempts
+    .filter((attempt) => attempt?.success === true)
+    .flatMap((attempt) =>
+      Array.isArray(attempt.providerAttempts)
+        ? (attempt.providerAttempts as { success?: unknown; credentialType?: unknown }[])
+        : [],
+    )
+    .find((attempt) => attempt?.success === true);
+
+  return {
+    provider: typeof routing?.finalProvider === "string" ? routing.finalProvider : null,
+    credentialType: typeof served?.credentialType === "string" ? served.credentialType : null,
+  };
+}
 
 /* What a Source may propose ----------------------------------------------------------------------- */
 
@@ -1511,6 +1554,11 @@ export type Extraction = {
     totalTokens: number | undefined;
   };
   model: string;
+  /**
+   * Who served the call (M3-11). Null when nothing was read: a double-encoded answer repaired out
+   * of `NoObjectGeneratedError` (M2-15) carries no provider metadata.
+   */
+  servedBy: ServedBy | null;
 };
 
 type SourceRow = {
@@ -1731,6 +1779,7 @@ export async function extractChangeset(
 
   let proposals: Proposals;
   let usage: LanguageModelUsage | undefined;
+  let served: ServedBy | null = null;
 
   /*
    * How the call ended, once it has ended well enough to write a Changeset. `ok` unless the model
@@ -1831,6 +1880,7 @@ export async function extractChangeset(
      * between a truncated call costing 16,000 output tokens in the meter and costing nothing.
      */
     usage = result.usage;
+    served = servedBy(result.providerMetadata);
     proposals = result.output;
   } catch (thrown) {
     const schemaViolation = NoObjectGeneratedError.isInstance(thrown);
@@ -1898,6 +1948,7 @@ export async function extractChangeset(
       usage,
       proposals,
       context,
+      served,
     );
 
     changesetId = extraction.changesetId;
@@ -2003,6 +2054,7 @@ async function writeChangeset(
   usage: LanguageModelUsage | undefined,
   proposals: Proposals,
   context: { index: GroundingIndex },
+  served: ServedBy | null,
 ): Promise<Extraction> {
   const { items, refused } = resolveProposals(proposals, context.index);
 
@@ -2030,5 +2082,6 @@ async function writeChangeset(
       totalTokens: usage?.totalTokens,
     },
     model: EXTRACTION_MODEL,
+    servedBy: served,
   };
 }
