@@ -65,6 +65,14 @@ async function write(
     return { status: "refused", message: refusal };
   }
 
+  // `private.tour_keeps_an_admin` (M2-34): the race `wouldOrphanTheTour` cannot close, refused by
+  // the database instead. Its own SQLSTATE, so it gets this screen's sentence and not "failed".
+  if (error?.code === TOUR_KEEPS_AN_ADMIN) {
+    // Logged, because this is the race the trigger exists for and the log is how to tell it happens.
+    console.warn("[people] the database refused a write that would leave a Tour with no admin");
+    return { status: "refused", message: ORPHANED };
+  }
+
   if (error) {
     console.error("[people] write failed", error.code, error.message);
     return {
@@ -346,12 +354,13 @@ export async function addToTour(_previous: WriteState, formData: FormData): Prom
  * **Read under RLS like everything else** (docs/adr/0002) — `tour_person_select_member` admits every
  * member, so an admin can count the Tour's admins without a policy written for it.
  *
- * **The race is real and is stated rather than closed here.** Two admins standing down at the same
- * moment both count two and both write, because PostgREST gives one statement per request and this
- * is a read followed by a write. Closing it properly is a trigger on `tour_person` that raises when
- * the last admin goes, which is race-free by row lock and is a migration — recorded as **M2-34**
- * rather than half-built in a triage. What this covers is the case that actually happens: one admin,
- * one tab, one click.
+ * **The race is real, and the database closes it rather than this.** Two admins standing down at
+ * the same moment both count two and both write, because PostgREST gives one statement per request
+ * and this is a read followed by a write. `private.tour_keeps_an_admin` (M2-34) refuses the second
+ * write with SQLSTATE `MT001`, which `write` above turns into the same `ORPHANED` sentence. A trigger
+ * that only counted would not be race-free; the migration says why and what lock makes it so. This
+ * stays because it answers before writing, for the case that actually happens: one admin, one tab,
+ * one click.
  */
 async function wouldOrphanTheTour(
   supabase: SignedInPerson["supabase"],
@@ -379,6 +388,9 @@ async function wouldOrphanTheTour(
   // through is not.
   return countError !== null || (count ?? 0) <= 1;
 }
+
+/** The SQLSTATE `private.tour_keeps_an_admin` raises (`20261208130000_tour_keeps_an_admin.sql`). */
+const TOUR_KEEPS_AN_ADMIN = "MT001";
 
 const ORPHANED =
   "That would leave this tour with no admin, and nobody could undo it from here. Make somebody else an admin first.";
