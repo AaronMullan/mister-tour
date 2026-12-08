@@ -55,7 +55,7 @@ import { NoObjectGeneratedError, NoOutputGeneratedError } from "ai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { Database } from "@/lib/supabase/database.types";
-import { extractChangeset } from "@/lib/tour/extract";
+import { extractChangeset, type ServedBy } from "@/lib/tour/extract";
 import { type GroundingDay, groundingRows } from "@/lib/tour/grounding";
 import { bookingsForNight } from "@/lib/tour/nights";
 
@@ -103,6 +103,16 @@ const DEFAULT_RUNS = 5;
  * likes the answer is not measuring anything.
  */
 const BETWEEN_CALLS_MS = 2_000;
+
+/**
+ * The one provider whose BYOK key the plan's credits pay for (M3-08, M3-11).
+ *
+ * **Written out, and NOT read off `EXTRACTION_ROUTING`**, which the first version did. That made the
+ * check agree with whatever the pin said: with the pin moved to `bedrock`, measured on 2026-12-08,
+ * it expected `bedrock` and failed only because the credential read `system`. The question is who
+ * pays, and that does not change when the pin does.
+ */
+const PAID_BY_THE_PLAN = "anthropic";
 
 /**
  * How many times one run may be *attempted* when the call never answered.
@@ -372,6 +382,8 @@ type RunOutcome = {
   held: boolean[];
   passed: boolean;
   usage: { input: number | null; output: number | null; cacheRead: number | null };
+  /** Who served the call, or null where nothing answered or the gateway did not say (M3-11). */
+  served: ServedBy | null;
   ms: number;
   /**
    * The call never answered — a gateway 429, a dropped connection. Not a result about a prompt, and
@@ -425,6 +437,7 @@ async function runOnce(
       held: [],
       passed: false,
       usage: blank,
+      served: null,
       ms: 0,
       broke: source.error.message,
       unusable: null,
@@ -433,6 +446,7 @@ async function runOnce(
 
   const started = Date.now();
   let result: EvalResult;
+  let served: ServedBy | null;
 
   try {
     const extraction = await extractChangeset(supabase, {
@@ -441,6 +455,7 @@ async function runOnce(
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
     result = { items: extraction.items, refused: extraction.refused };
+    served = extraction.servedBy;
   } catch (thrown) {
     /*
      * Three outcomes wearing one exception, and telling them apart is most of what this block is
@@ -476,6 +491,7 @@ async function runOnce(
       held: [],
       passed: false,
       usage: blank,
+      served: null,
       ms: Date.now() - started,
       broke: badOutput || afterTheAnswer ? null : said,
       unusable: badOutput || afterTheAnswer ? said : null,
@@ -516,6 +532,7 @@ async function runOnce(
       output: call.data?.output_tokens ?? null,
       cacheRead: call.data?.cache_read_tokens ?? null,
     },
+    served,
     ms,
     broke: null,
     unusable: null,
@@ -574,6 +591,9 @@ async function main(): Promise<void> {
   let cacheReadKnown = 0;
   let runsAnswered = 0;
   let broken = 0;
+  /** Answered runs the gateway said who served, and the ones it said the wrong thing about. */
+  let servedKnown = 0;
+  const wronglyServed: string[] = [];
 
   const summary: {
     probe: EvalCase;
@@ -641,6 +661,13 @@ async function main(): Promise<void> {
       inputTotal += outcome.usage.input ?? 0;
       outputTotal += outcome.usage.output ?? 0;
       runsAnswered += 1;
+      if (outcome.served !== null) {
+        servedKnown += 1;
+        const { provider, credentialType } = outcome.served;
+        if (provider !== PAID_BY_THE_PLAN || credentialType !== "byok") {
+          wronglyServed.push(`${probe.id} run ${run + 1}: ${provider} on ${credentialType}`);
+        }
+      }
       if (outcome.usage.cacheRead !== null) {
         cacheReadTotal += outcome.usage.cacheRead;
         cacheReadKnown += 1;
@@ -807,6 +834,10 @@ async function main(): Promise<void> {
       `tokens, ${cacheReadTotal.toLocaleString("en-GB")} of the input read from cache ` +
       `(reported by ${cacheReadKnown} of ${runsAnswered} answered run(s))`,
   );
+  console.log(
+    `served on ${PAID_BY_THE_PLAN} with a BYOK key: ${servedKnown - wronglyServed.length} of ` +
+      `${servedKnown} run(s) the gateway reported on (${runsAnswered} answered)`,
+  );
   if (broken > 0) {
     console.log(
       `${broken} run(s) gave up after ${ATTEMPTS_PER_RUN} attempts each and are counted in nothing ` +
@@ -850,6 +881,44 @@ async function main(): Promise<void> {
   }
 
   /*
+   * **Who served each call is asserted for the reason the cache is (M3-11).** `EXTRACTION_ROUTING`
+   * is type-checked, which proves it is spelt right and nothing about whether the gateway honours
+   * it. A call served anywhere but `anthropic` on the BYOK key is billed to the gateway's credits
+   * instead of the plan's, and nothing on a screen says so.
+   *
+   * **Decided before `--runs 1` returns**, because like an invariant it is a fact about one call:
+   * a single run on the wrong key is the thing being guarded against, not a tendency.
+   *
+   * **No reading on any answered run is a failure too**, rather than a pass with nothing checked —
+   * the gateway's metadata is untyped (see `servedBy`), so a rename there would otherwise turn this
+   * check off without a word. A repaired run (M2-15) carries no metadata, so one missing reading
+   * among several is allowed and all of them missing is not. The cost is a false failure on a
+   * pass whose every answered run was repaired, which is rare and fails closed. A run that ended
+   * unusable is not checked: its error carries no provider metadata to read.
+   *
+   * **Measured by mutation, one case (`set-time-moves --runs 1`), 2026-12-08:** the shipped pin
+   * read `anthropic` on `byok` and exited 0; `EXTRACTION_ROUTING` pinned to `bedrock` read
+   * `bedrock` on `system` and exited 1. That one run fails both halves together, so neither half
+   * has been shown red alone. **Removing the pin is not that mutation** — the M3-10 readings on
+   * issue #18 show an unpinned call served on `anthropic` on the BYOK key, so it passes this
+   * check, correctly. The no-reading branch was shown red by handing `servedBy` metadata without
+   * `routing` (no model call): it returns null, which is the case the condition below counts.
+   */
+  if (wronglyServed.length > 0 || (runsAnswered > 0 && servedKnown === 0)) {
+    console.log("");
+    console.log(
+      wronglyServed.length > 0
+        ? `EXTRACTION WAS NOT SERVED ON THE ANTHROPIC BYOK KEY, so it was billed to the gateway's ` +
+            `credits rather than the plan's: ${wronglyServed.join("; ")}. Check EXTRACTION_ROUTING ` +
+            `in extract.ts and the team's Bring Your Own Key settings.`
+        : `NOT ONE of ${runsAnswered} answered run(s) said who served it. Either every run was ` +
+            `repaired (M2-15), which carries no metadata, or the gateway renamed something ` +
+            `servedBy in extract.ts reads — providerMetadata.gateway.routing is not typed.`,
+    );
+    process.exitCode = 1;
+  }
+
+  /*
    * **`--runs 1` refuses to conclude about a tendency and still fails on a violated invariant**, and
    * the first version of this exempted both. The rationale for the refusal is entirely about
    * non-determinism — "a model is not deterministic, so one call cannot tell a flake from a
@@ -867,7 +936,11 @@ async function main(): Promise<void> {
         (invariantsViolated > 0
           ? `But ${invariantsViolated} invariant(s) were violated, and one occurrence is what an ` +
             "invariant means. Failing on those."
-          : "Exiting 0."),
+          : // A check above (the cache, who served it) may already have failed the run, and
+            // "Exiting 0." printed over an exit code of 1 until M3-11's mutation run showed it.
+            process.exitCode
+            ? "No tendency failed, but a check above did."
+            : "Exiting 0."),
     );
 
     if (invariantsViolated > 0) {
