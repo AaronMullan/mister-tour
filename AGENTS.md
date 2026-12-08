@@ -1,6 +1,6 @@
 <!-- BEGIN:nextjs-agent-rules -->
 
-# This is NOT the Next.js you know
+## This is NOT the Next.js you know
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 
@@ -58,8 +58,10 @@ carry on, or propose changing the ADR explicitly.
 
 Migrations live in `supabase/migrations/` and are applied through the Supabase MCP tools.
 `supabase/seed.sql` holds the dogfood tour, under fictional names, and is applied on every `supabase db reset`.
-`supabase/fixtures/` is **not** the seed — nothing applies it, CI does not run it, and it exists so
-a screen with no data in the real routing can still be looked at (M1c-04). `npm run db:fixture`
+`supabase/fixtures/` is **not** the seed — `supabase db reset` does not apply it, CI does not run
+it, and it exists so a screen with no data in the real routing can still be looked at (M1c-04).
+**But `scripts/demo-reset.sh` loads `day-sheet.sql` into production**, which is the public demo
+since M3-07, so what goes in that file is published. `npm run db:fixture`
 shells out to `psql` like `db:test` does, so it does not run here either; the docker form below
 does.
 
@@ -932,10 +934,31 @@ Marisol Vance, Coast Road Solo 2026, 31 Aug – 7 Sep. The dates, cities and rou
 artist's West Coast run, the one the app was dogfooded on; the artist, the tour, the venues, the
 people and the hotels are fictional, replaced throughout the history before the repository was
 published. Where a comment or the backlog says "the real tour", "the real routing" or "on
-production", it means that run under these names. Keep the seed true to that shape rather than
-filling it in.
+production", it means that run under these names — and, for "on production", before M3-07. Keep
+the seed true to that shape rather than filling it in.
 
-It is also deliberately incomplete. There are no Events, no Travel, no Accommodation bookings and
-no venue addresses, because the real routing has none and a fabricated record poisons the grounding
+**Production is the public demo since M3-07, and holds this seed and nothing real.** On
+2026-12-07 the real tour's data was backed up outside this repository and
+`scripts/demo-reset.sh --linked` replaced it with the seed, `supabase/fixtures/day-sheet.sql` and
+the two Share Links in `supabase/demo/share-links.sql`, whose tokens are in the README on purpose.
+Two things follow that would surprise you elsewhere. **Production has no accounts, and inviting
+one onto the demo is a decision rather than a chore**: one account resolves to one Person, the
+oldest — `private.current_person_id()` is `order by p.created_at, p.id limit 1`, read rather than
+run, and `findClaimedPersonId` orders the same way — so an address put on the demo's organization would shadow
+any real organization the same address joined later. A real tour goes in a new organization with
+an address the demo has never seen. And **re-running the reset is how the demo is repaired**: it
+deletes every row in `public` and every authentication account, checks the result before it
+commits, and `--dry-run` does all of it and rolls back.
+
+The seed is also deliberately incomplete. `seed.sql` has no Events, no Travel, no Accommodation
+bookings and no venue addresses, because the real routing has none and a fabricated record poisons the grounding
 context M2 is graded against (ADR 0003, M1a-08). A screen that needs data the seed does not have
 has to decide what to do about that, and say which it chose — it is not licence to invent a tour.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

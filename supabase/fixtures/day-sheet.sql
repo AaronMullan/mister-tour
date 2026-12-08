@@ -1,8 +1,11 @@
--- The Day Sheet artboard, loaded into a local stack (M1c-04).
+-- The Day Sheet artboard, loaded into a local stack (M1c-04) — and into PRODUCTION, which is the
+-- public demo since M3-07.
 --
 -- NOT THE SEED, AND NEVER APPLIED BY ONE. `supabase/config.toml` lists `./seed.sql` and nothing
--- else, CI does not run this file, and it is not applied to the deployed project. Run it by hand
--- when you want to look at a Day Sheet with something on it:
+-- else, and CI does not run this file. But `scripts/demo-reset.sh` loads it into whatever database
+-- it resets, and `--linked` is mistertour.app: **everything in this file is published**, to anyone
+-- holding one of the README's Share Links. Put nothing here you would not put in the README. Run it
+-- by hand when you want to look at a Day Sheet with something on it:
 --
 --   npm run db:fixture           # or the docker exec form in AGENTS.md, since psql is not local
 --
@@ -29,9 +32,11 @@
 -- sentence about the cold to `DayEditor.dc.html`'s about the dock, because the two artboards
 -- each hold half of one venue's note and the record they describe has one field.
 --
--- `supabase db reset` wipes all of it, which is the undo. Re-running is safe — every row is keyed
--- on a fixed uuid in the `f1c7` range ("fict") so a stray fixture row is identifiable at a glance,
--- and every insert updates on conflict, so editing this file and re-running takes effect.
+-- `supabase db reset` wipes all of it, which is the undo. Re-running is safe — every row it creates
+-- is keyed on a fixed uuid in the `f1c7` range ("fict") so a stray fixture row is identifiable at a
+-- glance, and every insert updates on conflict, so editing this file and re-running takes effect.
+-- One row it does not create: it writes Rae Okafor's phone number onto the seed's Person
+-- (`b1a5e000-…-0004`), which `supabase db reset` restores to having none.
 --
 -- WRITTEN AS THE OWNER, like the seed. Some of it is deliberately not writable by anyone: the
 -- second Person below is created before they are on a Tour, and `person_insert_org_admin` is an
@@ -48,9 +53,12 @@ begin;
 -- The three people the screen needs -----------------------------------------------------------
 --
 -- Rae Okafor is the tour manager `design/ShareLink.dc.html` prints under the venue, with the
--- number it prints. An admin, because that is what the Day Sheet's contact block asks for: the
--- schema has no "who to call" field and `tour_person.access` is the only thing in it that means
--- somebody is running this tour.
+-- number it prints. She is the seed's Person — already the Tour's admin, which is what the Day
+-- Sheet's contact block asks for: the schema has no "who to call" field and `tour_person.access` is
+-- the only thing in it that means somebody is running this tour — so this file gives her the phone
+-- number and nothing else. It used to create a second Rae Okafor beside her, and every sheet then
+-- printed "tour manager Rae Okafor" twice; M3-07 found that on the public demo, which loads this
+-- file. The delete at the foot of the file removes that second one from a database that has it.
 --
 -- The second is the whole reason this file has people in it at all. Visibility is per record and
 -- per reader (docs/adr/0002), and one account cannot see that work — signed in as the seeded
@@ -76,7 +84,7 @@ begin;
 -- an assertion, on a database that is otherwise fine.
 
 insert into public.person (id, organization_id, full_name, phone) values
-  ('f1c70000-0000-4000-8000-000000000001', :org, 'Rae Okafor',      '+1 503 555 0198'),
+  ('b1a5e000-0000-4000-8000-000000000004', :org, 'Rae Okafor',      '+1 503 555 0198'),
   ('f1c70000-0000-4000-8000-000000000002', :org, 'Casey Lindqvist', null),
   -- The venue's production contact (M1c-07). On no Tour, which is the whole point of her: she is
   -- the case `person_select_venue_contact` exists for, and without that policy this row resolves
@@ -101,8 +109,6 @@ insert into public.venue_person (id, organization_id, venue_id, person_id, role)
 on conflict (venue_id, person_id) do update set role = excluded.role;
 
 insert into public.tour_person (id, organization_id, tour_id, person_id, role, access) values
-  ('f1c70000-0000-4000-8000-000000000011', :org, :tour,
-   'f1c70000-0000-4000-8000-000000000001', 'tour manager', 'admin'),
   ('f1c70000-0000-4000-8000-000000000012', :org, :tour,
    'f1c70000-0000-4000-8000-000000000002', 'front of house', 'member')
 on conflict (id) do update
@@ -262,7 +268,7 @@ delete from public.accommodation_booking_person where id = 'f1c70000-0000-4000-8
 
 insert into public.travel_person (id, organization_id, travel_id, person_id, seat) values
   ('f1c70000-0000-4000-8000-0000000000f1', :org, 'f1c70000-0000-4000-8000-000000000301',
-   'f1c70000-0000-4000-8000-000000000001', '12A'),
+   'b1a5e000-0000-4000-8000-000000000004', '12A'),
   ('f1c70000-0000-4000-8000-0000000000f2', :org, 'f1c70000-0000-4000-8000-000000000301',
    'f1c70000-0000-4000-8000-000000000002', null),
   ('f1c70000-0000-4000-8000-0000000000f3', :org, 'f1c70000-0000-4000-8000-000000000302',
@@ -272,7 +278,12 @@ on conflict (travel_id, person_id) do update set seat = excluded.seat;
 insert into public.accommodation_booking_person
   (id, organization_id, accommodation_booking_id, person_id, room) values
   ('f1c70000-0000-4000-8000-0000000000f4', :org, 'f1c70000-0000-4000-8000-000000000212',
-   'f1c70000-0000-4000-8000-000000000001', '412')
+   'b1a5e000-0000-4000-8000-000000000004', '412')
 on conflict (accommodation_booking_id, person_id) do update set room = excluded.room;
+
+-- The second Rae Okafor this file used to create (see the top). Last, because the rows above that
+-- named her have just been rewritten to name the seed's Rae instead.
+delete from public.tour_person where id = 'f1c70000-0000-4000-8000-000000000011';
+delete from public.person where id = 'f1c70000-0000-4000-8000-000000000001';
 
 commit;
