@@ -7,9 +7,10 @@
  *   npm run probe:eval -- set-time-moves hotel-word-leak
  *
  * **This costs money, which is why it is a probe and not part of `npm run db:test` or of CI.**
- * Sixteen cases at five runs is eighty calls, about **$2.00**; it was eight at three, twenty-four
+ * Eighteen cases at five runs is ninety calls, about **$2.25** — scaled from the $0.025 a call
+ * below, not billed; it was eight at three, twenty-four
  * calls, until M2-14 added a case and raised the default, M2-17 added a tenth, M2-48 a twelfth and
- * M2-62 four more.
+ * M2-62 six more.
  * Keep this figure and the one in `requireFixture`'s error message in step — they disagreed once
  * already and PR #65's review is what found it.
  *
@@ -20,7 +21,7 @@
  * team-wide bring-your-own-key Anthropic key, so the API key's `currentSpend` stays near zero and
  * the spend appears in the Claude Console's usage page for the organization that key belongs to —
  * read the promotional-credit balance there before and after instead. And a pass now spends the
- * same monthly plan credits production extraction runs on, so the $2.00 above comes out of that.
+ * same monthly plan credits production extraction runs on, so the $2.25 above comes out of that.
  *
  * **It does not reconcile with the figure below, and PR #65's review was right that the two were
  * left standing side by side.** The old pass was measured at 185,697 input and 3,386 output tokens
@@ -200,14 +201,14 @@ function uncovered(days: GroundingDay[], dayId: string): boolean {
  * ADR 0003: "testing it against an empty database flatters it badly". Every expectation in
  * `eval-cases.ts` names a record `supabase/fixtures/day-sheet.sql` pins, so against a bare seed the
  * set Event does not exist, `set-time-moves` cannot pass however well the model behaves, and the
- * report is confident nonsense that costs about $2.00 to produce. This asks the grounding index the same
+ * report is confident nonsense that costs about $2.25 to produce. This asks the grounding index the same
  * question the cases will and stops before spending anything.
  *
- * The figure the error message quotes is $2.00 for a default pass, not the "about a dollar" an
+ * The figure the error message quotes is $2.25 for a default pass, not the "about a dollar" an
  * earlier draft of this paragraph carried — see the cost note at the top of the file, which PR
  * #65's review found disagreeing with a message three lines of code away from it, and which PR
  * #91's second review found stale again at ten cases when the set had reached twelve. M2-62 took
- * it to sixteen.
+ * it to eighteen.
  *
  * It checks the index the model is actually shown rather than querying the tables directly, so a
  * record present in the database but missing from the context — which is the failure M2-03 is about
@@ -256,6 +257,25 @@ async function requireFixture(
     ["the 4 Sep Sonoma Day", sonoma !== undefined],
     ["the set Event on the 2nd", setEvent !== undefined],
     ["catering on the 2nd", events.some((event) => event.id === FIXTURE.cateringEvent)],
+    ["doors on the 2nd", events.some((event) => event.id === FIXTURE.doorsEvent)],
+    /*
+     * M2-62's relative-day cases. Without the soundcheck their `leavesAlone` invariants pass having
+     * tested nothing; with anything already on the 4th, creating a soundcheck there stops being the
+     * right answer; and with a Redwood Hollow Resort in the library, reusing it is right and
+     * `creates("accommodation", …)` fails a correct model. Raised by PR #40's review.
+     */
+    [
+      "the soundcheck on the 2nd still at 16:00",
+      events.some(
+        (event) =>
+          event.id === FIXTURE.soundcheckEvent && event.starts_at_local?.startsWith("16:00"),
+      ),
+    ],
+    ["nothing yet scheduled on the 4th", (sonoma?.event ?? []).length === 0],
+    [
+      "the Redwood Hollow Resort still absent from the org library",
+      !rows.accommodations.some((where) => /redwood hollow/i.test(where.name)),
+    ],
     [
       "the Riverbend Cottage Inn",
       rows.accommodations.some((where) => where.id === FIXTURE.riverbendCottageInn),
@@ -368,7 +388,7 @@ async function requireFixture(
         `the set Event does not exist and \`set-time-moves\` cannot pass however well the model ` +
         `behaves. Or an approved Changeset wrote into the tour, which is what M2-06 is for and ` +
         `which moves the ground under the expectations here. Either way the report would be ` +
-        `confident nonsense costing about $2.00.\n\n` +
+        `confident nonsense costing about $2.25.\n\n` +
         `  supabase db reset\n` +
         `  docker exec -i supabase_db_mister-tour psql -U postgres -d postgres ` +
         `-v ON_ERROR_STOP=1 -f - < supabase/fixtures/day-sheet.sql\n\n` +
@@ -779,7 +799,12 @@ async function main(): Promise<void> {
       console.log(`        NEVER, and it did on ${seen} of ${graded}: ${assertion.says}`);
     }
 
-    if (violated.length > 0) invariantsViolated += 1;
+    /*
+     * Not for a `known` case, whose violated invariant is the gap it records. Counting it made every
+     * `--runs 1` pass exit 1 from the day M2-62 added the first `known` case carrying a `never` —
+     * raised by PR #40's review, read in the branch below rather than run.
+     */
+    if (violated.length > 0 && !probe.known) invariantsViolated += 1;
 
     if (probe.known && held) {
       surprises += 1;

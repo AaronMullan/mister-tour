@@ -23,7 +23,8 @@
  * is exactly as much news as one that broke something. An eval set built only from things that
  * already pass measures nothing.
  *
- * **There are none today, and the way that happened is the argument for the mechanism.** M2-10
+ * **There was none from M2-10 until M2-62, and the way that happened is the argument for the
+ * mechanism.** `instruction-names-a-relative-day` is the one there is now. M2-10
  * opened with two: the `location: "Hotel"` leak and the `From:` header becoming a venue contact,
  * both seen failing on `anthropic/claude-opus-5`. The same task changed `EXTRACTION_MODEL` to
  * `opus-4.8` for an unrelated reason — the gateway refused opus-5 on 53 of 57 requests — and both
@@ -118,8 +119,9 @@ export type EvalCase = {
    * after the reader's today.** The harness runs in December and the fixture's Tour is 31 Aug –
    * 7 Sep, so against the real clock no Day on the Tour is today and a case about "tomorrow" could
    * only ever measure the model declining. Pinning the instant inside the Tour is what makes such a
-   * case answerable at all; it changes `context_built_at` and `today` in the grounding heading and
-   * nothing else.
+   * case answerable at all. It changes `context_built_at` and `today` in the grounding heading, and
+   * with a `today` the heading drops its "No Day on this Tour is today" paragraph (`heading` in
+   * `src/lib/tour/grounding.ts`); nothing else in the context depends on the instant.
    */
   now?: string;
 };
@@ -379,9 +381,10 @@ export function refusesNothing(why: string): Assertion {
 
 /* The cases -------------------------------------------------------------------------------------
  *
- * Sixteen, each watching a different way extraction goes quietly wrong. The first twelve are
+ * Eighteen, each watching a different way extraction goes quietly wrong. The first twelve are
  * emails a promoter or a tour manager would actually send, because a source written to be easy to
- * parse measures the parser and not the job; the last four are what an admin types (M2-62).
+ * parse measures the parser and not the job; the rest are M2-62's: what an admin types, and the
+ * email that guards the rule they need.
  */
 export const CASES: EvalCase[] = [
   {
@@ -864,7 +867,7 @@ Rae — site contact on the night is Marisol Vance, +1 831 555 0180. She runs th
   /* Typed instructions (M2-62) ------------------------------------------------------------------
    *
    * ADR 0006 makes "push the set to 9:15" a Source like any email, and it already reached
-   * extraction as a `text` Source before anything was tuned for it. These three are what an admin
+   * extraction as a `text` Source before anything was tuned for it. These are what an admin
    * types into the box rather than forwards into it: no headers, no signature, one line, written
    * in the reader's own shorthand and at the moment it is read.
    */
@@ -894,7 +897,7 @@ Rae — site contact on the night is Marisol Vance, +1 831 555 0180. She runs th
       "A creation typed as an instruction, naming its night by weekday. The Tour runs Monday to " +
       "Monday, so it has exactly one Thursday and the Tour's dates make it unambiguous — which is " +
       "the condition the prompt's dates section already gives for resolving a relative date. " +
-      "The failure is the booking landing on the Wednesday show or the Friday drive, either of " +
+      "The failure is the booking landing on the Wednesday or the Friday show, either of " +
       "which reads as sourced.\n\n" +
       "**Not pinned to an instant**: a weekday resolves against the Tour, not against today, and " +
       "the case should pass in December for that reason.",
@@ -978,7 +981,7 @@ Rae — site contact on the night is Marisol Vance, +1 831 555 0180. She runs th
       "which would make every Friday advance read on a Monday three days wrong.\n\n" +
       "**And the rule did not hold before this case existed.** On the prompt before M2-62 it " +
       "passed 2 of 5: three runs resolved the email's tomorrow against `today` and created the " +
-      "soundcheck on the 4th. The first sentence M2-62 added about instructions made that 5 of 5. " +
+      "soundcheck on the 4th. The first sentence M2-62 added about instructions resolved it on all 5, so the case passed 0 of 5. " +
       "The dates section that shipped, which says what an email is as well as what an instruction " +
       "is, passed 10 of 10 over two passes.",
     now: "2026-09-03T12:00:00-07:00",
@@ -990,6 +993,70 @@ Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
 — Nell`,
     assertions: [
       never(createsNo("event", "nothing in the email says which day its tomorrow is")),
+      never(
+        leavesAlone(
+          "event",
+          FIXTURE.soundcheckEvent,
+          "nor is the answer to move the soundcheck already on file",
+        ),
+      ),
+    ],
+  },
+  {
+    id: "instruction-adds-on-a-relative-day",
+    about:
+      "The date half of `instruction-names-a-relative-day`, kept apart so it can pass while that " +
+      "one is `known`. With a verb, the line cannot be read as an edit to the soundcheck already " +
+      "on the 2nd, so what is left is whether a typed tomorrow is the reader's tomorrow. Read at " +
+      "noon on the 3rd, that is the 4th. Without this case the half of the rule M2-62 added would " +
+      "be measured only by a case that fails for another reason, and a regression to the 3rd " +
+      "would read as the same old `known` — raised by PR #40's review.",
+    now: "2026-09-03T12:00:00-07:00",
+    source: "Add a soundcheck tomorrow at 4:30.",
+    assertions: [
+      creates("event", { starts_at_local: "16:30", day_id: FIXTURE.sonomaDay }),
+      never(
+        createsNoneSaying(
+          "event",
+          "day_id",
+          FIXTURE.offDay,
+          "today is the 3rd and the instruction says tomorrow",
+        ),
+      ),
+      never(
+        leavesAlone(
+          "event",
+          FIXTURE.soundcheckEvent,
+          "the soundcheck on the 2nd was yesterday, and this one is tomorrow",
+        ),
+      ),
+      createsNo("day", "the 4th is already a Day on this tour"),
+    ],
+  },
+
+  {
+    id: "email-body-names-a-relative-day",
+    about:
+      "`email-names-a-relative-day` with the headers cut off — what lands in the box when somebody " +
+      "copies the body of a message rather than forwarding it. `email-names-a-relative-day` carries " +
+      "every marker at once, so it could not tell whether the rule rests on the From line alone. " +
+      "This keeps a greeting and a sign-off, and the prompt names both as marks of an email.\n\n" +
+      '**A body with no marks at all is not a case, deliberately.** "Soundcheck tomorrow at 4:30, ' +
+      'out by 5:15\" copied from a text message is the same string an admin would type, and no ' +
+      "prompt can tell the two apart. Whoever pastes it knows when it was sent, and the review " +
+      "screen shows the Day it landed on. Raised by PR #40's review.",
+    known:
+      "**Fails on the wrong-record bug and not on the date, which is the opposite of what the " +
+      "review that asked for it predicted.** Measured 0 of 5: no run created anything on the 4th " +
+      "or anywhere else, so the email reading held, and all five moved the soundcheck already on " +
+      "the 2nd to 16:30. That is M2-69 (#37): a verbless line naming a record's title is read as an " +
+      "edit to that record. Here it is an edit on a Day the message never named.",
+    now: "2026-09-03T12:00:00-07:00",
+    source: `Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
+
+— Nell`,
+    assertions: [
+      never(createsNo("event", "nothing in the message says which day its tomorrow is")),
       never(
         leavesAlone(
           "event",

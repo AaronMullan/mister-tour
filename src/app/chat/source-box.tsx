@@ -21,7 +21,7 @@ import { IDLE, ONE_AT_A_TIME, uploadMessage } from "./source-state";
  * is worse than an absent one, which is why the box said only "Paste an email…" for a milestone.
  *
  * **The artboard's one line is two controls here, so the drawing's second clause lives on the
- * button.** "Paste an email…" is the placeholder and "Choose an image or PDF" is the label of the
+ * button.** "Paste an email, or type a change…" is the placeholder and "Choose an image or PDF" is the label of the
  * file control — between them they are the sentence, and the button is where the formats can be
  * named at all. **It names one the drawing does not**: M2-09 takes a PDF, and a control that says
  * "image" over an `accept` holding five types is the affordance-that-does-nothing failure with the

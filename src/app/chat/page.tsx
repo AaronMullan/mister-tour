@@ -171,15 +171,12 @@ export default async function ChatPage() {
                       </span>
                     </span>
                     {/*
-                      "added" for a file, as `/sources` and the review screen both say it — the word
-                      is about how the Source arrived and a photograph of a running order was not
-                      pasted (M2-09). The instant is the Changeset's rather than the Source's, which
+                      "added" for every kind, as `/sources` and the review screen also say it. A
+                      file was never "pasted" (M2-09), and since M2-62 a `text` Source may have been
+                      typed rather than pasted, so the one word true of all of them is this. The instant is the Changeset's rather than the Source's, which
                       is within a second of it and is what this list is ordered by.
                     */}
-                    <PastedAt
-                      at={changeset.createdAt}
-                      verb={changeset.kind === "text" ? "pasted" : "added"}
-                    />
+                    <PastedAt at={changeset.createdAt} verb="added" />
                     <span className="text-blue shrink-0">
                       <ArrowRightIcon size={16} />
                     </span>
