@@ -392,12 +392,12 @@ function SourcePane({ source }: { source: ReviewSource | null }) {
         </h2>
         <div className="flex-1" />
         {/*
-          "added" for a file and "pasted" for a paste, which is the same call the inbox makes and the
-          reason `PastedAt` has the prop at all — a photograph of an itinerary was not pasted, and
-          nor was an advance. This screen kept the default through M2-08 and said "pasted" over a
-          filename; M2-09 noticed it while driving a PDF through the same pane.
+          "added" for every kind since M2-62, the same call the inbox makes. A photograph of an
+          itinerary was not pasted, nor was an advance, and a typed instruction was not either.
+          This screen kept the default through M2-08 and said "pasted" over a filename; M2-09
+          noticed it while driving a PDF through the same pane.
         */}
-        <PastedAt at={source.created_at} verb={source.kind === "text" ? "pasted" : "added"} />
+        <PastedAt at={source.created_at} verb="added" />
       </div>
 
       <div

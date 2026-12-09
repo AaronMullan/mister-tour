@@ -711,7 +711,8 @@ export type GroundingContext = {
  * (`src/lib/tour/dates.ts`), and it is the instant the context was *built* — not the date on the
  * email. An advance forwarded on Friday and pasted on Monday means something different by
  * "tomorrow", and this file cannot tell the difference. It states the instant it knows and says
- * what it is; deciding how much to trust a relative date in a Source is M2-04's prompt to write.
+ * what it is; deciding how much to trust a relative date in a Source is M2-04's prompt to write,
+ * and since M2-62 that prompt answers differently for an email and a typed instruction.
  */
 export function groundingContext(rows: GroundingRows, now: Date): GroundingContext {
   const handles = emptyHandles();

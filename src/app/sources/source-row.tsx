@@ -41,7 +41,7 @@ export function SourceRow({ source }: { source: InboxSource }) {
 
           **The review screen does mark an image, and that is not the same decision** (M2-08). It
           shows one Source at a time with the thing itself underneath, where the mark is a caption on
-          a picture; this is a list where every row already says `Image` or `Pasted email` in the
+          a picture; this is a list where every row already says `Image` or `Text` in the
           line below the name.
         */}
         <span className="text-dim mt-0.5 shrink-0">
@@ -57,12 +57,12 @@ export function SourceRow({ source }: { source: InboxSource }) {
         </div>
 
         {/*
-          "pasted" for a paste and "added" for a file, which is the one thing this screen needed
-          from the primitive: M2-08 and M2-09 drop files, and a photograph of an itinerary was not
-          pasted. The clock it is in — the reader's own, and not the Day's — is `PastedAt`'s and is
+          "added" for every kind since M2-62: M2-08 and M2-09 drop files, a photograph of an
+          itinerary was not pasted, and a typed instruction is a `text` Source that was not
+          pasted either. The clock it is in — the reader's own, and not the Day's — is `PastedAt`'s and is
           argued there.
         */}
-        <PastedAt at={source.createdAt} verb={source.kind === "text" ? "pasted" : "added"} />
+        <PastedAt at={source.createdAt} verb="added" />
       </div>
 
       {source.changesets.length > 0 && (
@@ -154,11 +154,12 @@ export function SourceRow({ source }: { source: InboxSource }) {
 }
 
 /**
- * What the Source is, in the reader's words rather than the enum's. `text` is "Pasted email" and not
- * "Text", because that is what a Source almost always is and CONTEXT.md's own gloss for one.
+ * What the Source is, in the reader's words rather than the enum's. `text` was "Pasted email" until
+ * M2-62, when a typed instruction became a `text` Source too (ADR 0006) and the label stopped being
+ * true of every row it was on.
  */
 const KIND_LABEL: Record<InboxSource["kind"], string> = {
-  text: "Pasted email",
+  text: "Text",
   image: "Image",
   pdf: "PDF",
 };

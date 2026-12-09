@@ -21,12 +21,20 @@ import { IDLE, ONE_AT_A_TIME, uploadMessage } from "./source-state";
  * is worse than an absent one, which is why the box said only "Paste an email…" for a milestone.
  *
  * **The artboard's one line is two controls here, so the drawing's second clause lives on the
- * button.** "Paste an email…" is the placeholder and "Choose an image or PDF" is the label of the
+ * button.** "Paste an email, or type a change…" is the placeholder and "Choose an image or PDF" is the label of the
  * file control — between them they are the sentence, and the button is where the formats can be
  * named at all. **It names one the drawing does not**: M2-09 takes a PDF, and a control that says
  * "image" over an `accept` holding five types is the affordance-that-does-nothing failure with the
  * halves swapped — the reader with an advance in their downloads folder never tries. The deviation
  * is the word, and it is written here rather than absorbed.
+ *
+ * **And a third the drawing does not have: a typed change** (M2-62, ADR 0006). "Doors back to 7:30"
+ * is a Source exactly as a forwarded email is, and reached extraction as one before anything said
+ * so. The placeholder names it with an example, which is a judgment and not a measurement: a box
+ * that says only "paste" asks for someone else's words and says nothing of the reader's own. What
+ * the model does with a typed line — its "tomorrow" is the reader's tomorrow, where an email's is
+ * not — is the dates section of `INSTRUCTIONS` in `src/lib/tour/extract.ts`, and the instruction
+ * cases in `scripts/eval-cases.ts` are what measured it.
  *
  * **It is one line in the artboard and a textarea plus a control here**, which is the deviation
  * worth naming. The drawing is the footer of a screen that already has a Source in it, where the box
@@ -305,7 +313,9 @@ export function SourceBox({ tourId }: { tourId: string }) {
            */
           readOnly={pending || attached}
           placeholder={
-            attached ? "One at a time — remove the file to paste instead." : "Paste an email…"
+            attached
+              ? "One at a time — remove the file to paste or type instead."
+              : "Paste an email, or type a change — \u201cdoors back to 7:30\u201d…"
           }
           className={cn(
             "bg-panel border-rule focus:border-blue text-ink-soft text-15 placeholder:text-faint",
