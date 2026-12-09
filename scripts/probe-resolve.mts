@@ -20,10 +20,11 @@ const { index } = groundingContext(
 
 const proposals = {
   items: [
-    // 1 — an ordinary update against a handle that exists.
+    // 1 — an ordinary update against a handle that exists, on the Day it is on (the fixture's set
+    // on the 2nd is `event/8` on `day/3`; this said `day/4` until M2-73 began checking it).
     {
       target: "event",
-      on_day: "day/4",
+      on_day: "day/3",
       operation: "update",
       target_id: "event/8",
       proposed: { starts_at_local: "20:45" },
@@ -151,6 +152,33 @@ const proposals = {
       target_id: null,
       operation: "create",
       proposed: { day_id: "day/5", title: "Soundcheck", starts_at_local: "16:30" },
+    },
+    // 18 — an update naming a record on another Day from its `on_day`: #37's wrong-Day edit, which
+    // `index.daysOf` refuses (M2-73).
+    {
+      target: "event",
+      on_day: "day/4",
+      target_id: "event/8",
+      operation: "update",
+      proposed: { starts_at_local: "16:30" },
+    },
+    // 19 — a booking update on a night it covers that is not its anchor: `day/1`'s stay in
+    // `supabase/fixtures/day-sheet.sql` covers `day/1 day/2`. Written, and only because the real
+    // index builds `daysOf` from `nightsOfBooking` — the case `probe:on-day`'s stub cannot reach.
+    {
+      target: "accommodation_booking",
+      on_day: "day/2",
+      target_id: "accommodation_booking/1",
+      operation: "update",
+      proposed: { room_count: 5 },
+    },
+    // 20 — the same booking on a night it does not cover: refused.
+    {
+      target: "accommodation_booking",
+      on_day: "day/3",
+      target_id: "accommodation_booking/1",
+      operation: "update",
+      proposed: { room_count: 5 },
     },
   ],
 } as Proposals;

@@ -369,6 +369,15 @@ export type GroundingIndex = {
   resolve(handle: string, target?: ChangesetTarget): string | null;
   /** The handle a row was written as, for M2-05 rendering a proposal back to a human. */
   handleOf(target: ChangesetTarget, id: string): string | null;
+  /**
+   * The Days a row is on, as uuids — empty for a row that belongs to no Day, or that this index
+   * does not hold (M2-73). An Event or a Travel is on the one Day it is filed under. A booking is on
+   * its anchor `day_id` **and on every night it covers**, which is the same set the context prints
+   * as `covers`: the night of the 3rd is a night of a stay anchored on the 2nd, so an `on_day` of
+   * `day/3` naming that stay is about the stay. `resolveProposals` refuses an update whose `on_day`
+   * is not in this set.
+   */
+  daysOf(target: ChangesetTarget, id: string): ReadonlySet<string>;
   /** How many rows the model was shown. */
   size: number;
 };
@@ -417,8 +426,13 @@ type Section = {
   blurb: string;
   /** What an empty section says. Never omitted — see the note on `render` below. */
   empty: string;
-  /** The rows this target contributes, in handle order. */
-  rows: (rows: GroundingRows) => { id: string; line: (handles: Handles) => string[] }[];
+  /**
+   * The rows this target contributes, in handle order. `days` is set on the Day-bound targets
+   * alone and is what `GroundingIndex.daysOf` answers from.
+   */
+  rows: (
+    rows: GroundingRows,
+  ) => { id: string; days?: string[]; line: (handles: Handles) => string[] }[];
 };
 
 const SECTIONS: Record<ChangesetTarget, Section> = {
@@ -452,6 +466,7 @@ const SECTIONS: Record<ChangesetTarget, Section> = {
       daysInOrder(tour).flatMap((day) =>
         inScheduleOrder(day.event, day).map((event) => ({
           id: event.id,
+          days: [day.id],
           line: (handles) => [
             field(handles.event.get(event.id), [
               ["day_id", ref(handles.day, day.id)],
@@ -489,6 +504,7 @@ const SECTIONS: Record<ChangesetTarget, Section> = {
           )
           .map((travel) => ({
             id: travel.id,
+            days: [day.id],
             line: (handles) => [
               field(handles.travel.get(travel.id), [
                 ["day_id", ref(handles.day, day.id)],
@@ -556,6 +572,7 @@ const SECTIONS: Record<ChangesetTarget, Section> = {
       daysInOrder(tour).flatMap((day) =>
         [...day.accommodation_booking].sort(byText((booking) => booking.id)).map((booking) => ({
           id: booking.id,
+          days: [day.id, ...nightsOfBooking(booking, daysInOrder(tour)).map((night) => night.id)],
           line: (handles) => [
             field(handles.accommodation_booking.get(booking.id), [
               ["day_id", ref(handles.day, day.id)],
@@ -717,6 +734,7 @@ export type GroundingContext = {
 export function groundingContext(rows: GroundingRows, now: Date): GroundingContext {
   const handles = emptyHandles();
   const byHandle = new Map<string, { target: ChangesetTarget; id: string }>();
+  const daysByRow = new Map<string, ReadonlySet<string>>();
   const sections = SECTION_ORDER.map((target) => ({ target, rows: SECTIONS[target].rows(rows) }));
 
   // Handles are assigned across every section before any line is written, because a line refers
@@ -729,6 +747,10 @@ export function groundingContext(rows: GroundingRows, now: Date): GroundingConte
         const handle = `${section.target}/${map.size + 1}`;
         map.set(row.id, handle);
         byHandle.set(handle, { target: section.target, id: row.id });
+      }
+
+      if (row.days) {
+        daysByRow.set(`${section.target}${SORT_SEPARATOR}${row.id}`, new Set(row.days));
       }
     }
   }
@@ -774,6 +796,7 @@ export function groundingContext(rows: GroundingRows, now: Date): GroundingConte
         return !found || (target !== undefined && found.target !== target) ? null : found.id;
       },
       handleOf: (target, id) => handles[target].get(id) ?? null,
+      daysOf: (target, id) => daysByRow.get(`${target}${SORT_SEPARATOR}${id}`) ?? new Set(),
       size: byHandle.size,
     },
     counts: Object.fromEntries(

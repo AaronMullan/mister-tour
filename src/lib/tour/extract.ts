@@ -1069,9 +1069,10 @@ const OPERATION = z.enum(["create", "update"]);
  *   with nothing else regressing.
  *
  * **It is checked, not just written** — `resolveProposals` refuses a Day-bound create whose
- * `on_day` is null, and any Day-bound item whose `on_day` disagrees with its `day_id`, so the field
- * is a decision the model is held to rather than a scratchpad nothing reads, which
- * `npm run probe:on-day` asserts. **It is not read on a Day itself or on a join table**: a Day's
+ * `on_day` is null, any Day-bound item whose `on_day` disagrees with its `day_id`, and an update
+ * with no `day_id` whose `on_day` is not a Day its record is on (M2-73), so the field is a decision
+ * the model is held to rather than a scratchpad nothing reads, which `npm run probe:on-day`
+ * asserts. **It is not read on a Day itself or on a join table**: a Day's
  * `target_id` is the Day, and `travel_person` or `accommodation_booking_person` hangs off a record
  * that already has one.
  */
@@ -1580,10 +1581,13 @@ export function resolveProposals(proposals: Proposals, index: GroundingIndex): R
      * comparison refused `" day/4"` against `day/4` (PR #42's review); an `item/<n>` forward
      * reference resolves to nothing, so those two are compared as written instead.
      *
-     * **An update that leaves `day_id` out is checked only for naming a Day**, not for naming the
-     * Day its record is on: the index knows handles and not which Day an Event belongs to, so the
-     * wrong-Day edit M2-69 was filed for is prevented by the decoding order and not refused here.
-     * M2-73 (#43) owns refusing it.
+     * **An update that leaves `day_id` out has to name a Day its record is on (M2-73).** That is
+     * the wrong-Day edit M2-69 was filed for — "Soundcheck tomorrow at 4:30." with `on_day` the
+     * 4th and `target_id` the soundcheck on the 2nd — and before this it was prevented by the
+     * decoding order alone. `index.daysOf` is the record's Day, or for a booking its anchor and
+     * every night it covers. An update that does carry a `day_id` is a move, and is checked against
+     * that instead: its `on_day` is the destination, not the Day the record is on now. A null
+     * `on_day` on an update still passes, deliberately — see below.
      */
     if (DAY_BOUND.has(item.target)) {
       const said = (item.proposed as { day_id?: unknown }).day_id;
@@ -1598,8 +1602,16 @@ export function resolveProposals(proposals: Proposals, index: GroundingIndex): R
           return;
         }
       } else if (said === undefined) {
-        if (!index.resolve(onDay, "day")) {
+        const onDayId = index.resolve(onDay, "day");
+
+        if (!onDayId) {
           refuse(`\`on_day\` is \`${item.on_day}\`, which is not a day in the context`);
+          return;
+        }
+
+        // `targetId` is null only on a create, which has no record to be on a Day yet.
+        if (targetId && !index.daysOf(item.target, targetId).has(onDayId)) {
+          refuse(`\`on_day\` is \`${item.on_day}\` but \`${item.target_id}\` is not on that day`);
           return;
         }
       } else {
