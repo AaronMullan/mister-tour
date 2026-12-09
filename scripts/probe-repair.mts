@@ -18,12 +18,17 @@
  * inner key. The other six guard the shape test instead, which is a different regression and also
  * worth having.
  *
- * **The positive case is a verbatim capture, not a hand-written one**, in
+ * **The positive case is a capture, not a hand-written one** — verbatim but for M2-69's
+ * `on_day`, below — in
  * `scripts/fixtures/m2-15-double-encoded-response.txt` — the raw response text off a
  * `NoObjectGeneratedError` from a real gateway call on 2026-08-25, `anthropic/claude-opus-4.8`,
  * against a 24-item advance for the 4 Sep Sonoma Day. A synthetic `JSON.stringify(JSON.stringify(…))`
  * would assert against the shape this file assumes rather than the shape the model produced —
  * `resolveProposals` and `renderValue` are both tested against real values for the same reason.
+ * **One edit since: M2-69 added a required `on_day` to every item**, so the capture no longer
+ * validated, and each of its 27 items had `"on_day"` inserted after `target` — the item's own
+ * `day_id` handle where it has one (17), `null` otherwise. Nothing else in the text was touched, so
+ * the double encoding it exists to exercise is still the model's.
  *
  * `npm run probe:repair`, gating the App job in CI through `probe:pure`, which discovers it (M2-50)
  * rather than naming it. Needs no database, no
@@ -52,8 +57,9 @@ const CAPTURED = readFileSync(
  */
 const ONE_ITEM = {
   target: "event",
-  operation: "create",
+  on_day: "day/4",
   target_id: null,
+  operation: "create",
   proposed: { day_id: "day/4", kind: "set", starts_at_local: "20:00" },
 };
 
@@ -63,7 +69,7 @@ const CASES: { what: string; text: string | undefined; items: number | "n"; why:
     what: "the captured double-encoded response",
     text: CAPTURED,
     items: 27,
-    why: "the one shape this exists for, verbatim off a real NoObjectGeneratedError",
+    why: "the one shape this exists for, off a real NoObjectGeneratedError (plus M2-69's on_day)",
   },
   {
     what: "an empty envelope, double-encoded",
