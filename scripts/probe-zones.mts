@@ -184,6 +184,7 @@ const CASES: {
 const proposals = {
   items: CASES.map(({ target, column, value }) => ({
     target,
+    on_day: "day/1",
     operation: "update",
     target_id: "day/1",
     proposed: { [column]: value },

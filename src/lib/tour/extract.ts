@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import type { Database, Json } from "@/lib/supabase/database.types";
 import type { ChangesetTarget, ModelCallStatus, Tables } from "@/lib/supabase/types";
+import { CHANGESET_TARGETS } from "@/lib/supabase/types";
 import { resolveTimeZone } from "@/lib/tour/dates";
 import type { GroundingIndex } from "@/lib/tour/grounding";
 import { groundingContext, groundingRows } from "@/lib/tour/grounding";
@@ -1046,15 +1047,55 @@ const CREATE_ONLY_COLUMNS = {
 
 const OPERATION = z.enum(["create", "update"]);
 
+/**
+ * The Day an item is about, declared before `target_id` and `operation` so the model has written
+ * it down before it chooses a record (M2-69).
+ *
+ * **Property order is the whole mechanism.** The model writes its answer left to right, and every
+ * raw item logged while measuring this came back with its keys in schema order, so whatever comes
+ * first is decided with nothing after it written yet. With `operation` first, "Soundcheck tomorrow
+ * at 4:30." read on the 3rd committed to `update` and then took the only soundcheck in
+ * the context — the one on the 2nd — and the date never got a say: 0 of 5 on M2-62's prompt, every
+ * run that update, where three prompt sentences aimed at it reached 1 of 5 at best.
+ *
+ * Measured with `npm run probe:eval` and the raw items logged, five runs a pass:
+ * - `on_day` before `operation`, `target_id` still after it: 3 of 5, every `on_day` the 4th, no
+ *   update to the 2nd. The two misses were `operation: "update"` with `target_id` null and a
+ *   `day_id` — a create spelled as an update, which `resolveProposals` refuses.
+ * - `target_id` moved ahead of `operation` too: 3 of 5 again, no update, one run reading tomorrow
+ *   as the 3rd and one leaving `on_day` null.
+ * - With the dates section saying an unanchored email's `on_day` is null: 5 of 5, every `on_day`
+ *   the 4th. This is what shipped, and the full set's pass after it scored the case 5 of 5 again
+ *   with nothing else regressing.
+ *
+ * **It is checked, not just written** — `resolveProposals` refuses a Day-bound item whose `on_day`
+ * is null or disagrees with its `day_id`, so the field is a decision the model is held to rather
+ * than a scratchpad nothing reads.
+ */
+const ON_DAY = z
+  .string()
+  .nullable()
+  .describe(
+    "The handle of the Day this item is about, settled from the Source's own dates before " +
+      "choosing which record it is; null for a record that belongs to no Day, and null where " +
+      "the Source does not settle which Day it means",
+  );
+
+/** The targets that belong to a Day — the ones with a `day_id` — and so must say which. */
+const DAY_BOUND: ReadonlySet<ChangesetTarget> = new Set(
+  CHANGESET_TARGETS.filter((target) => "day_id" in REFERENCE_COLUMNS[target]),
+);
+
 /** One branch of the union: an operation against one target, carrying only that table's columns. */
 function proposalFor<T extends ChangesetTarget>(target: T, proposed: (typeof COLUMNS)[T]) {
   return z.strictObject({
     target: z.literal(target),
-    operation: OPERATION,
+    on_day: ON_DAY,
     target_id: z
       .string()
       .nullable()
       .describe("The handle of the record being updated; null when operation is `create`"),
+    operation: OPERATION,
     proposed,
   });
 }
@@ -1217,7 +1258,8 @@ export function repairDoubleEncodedProposals(text: string | undefined): Proposal
  * went from 2 of 5 to 0 of 5, because the old rule was only half holding anyway. Saying what an
  * email is as well took that case to 10 of 10 over two passes. Its examples deliberately match no
  * eval Source: one version copied `instruction-names-a-relative-day`'s Source in and passed it
- * 5 of 5, and that measures the copy and nothing else. That case is still `known`; see M2-69.
+ * 5 of 5, and that measures the copy and nothing else. That case stayed `known` until M2-69 fixed
+ * it in the schema instead — see `ON_DAY`.
  */
 const INSTRUCTIONS = [
   "You read one Source — a forwarded email, a tour advance, an itinerary — and propose the changes",
@@ -1295,8 +1337,8 @@ const INSTRUCTIONS = [
   "",
   "An email — a From or Subject line, a greeting, a sign-off, anything forwarded — was written on a",
   "day you are not told. Resolve its relative dates against a date it states itself. Where it states",
-  "none, and the Tour's dates do not make the word unambiguous, leave the date out rather than",
-  "resolve it against `today`: an email forwarded on Friday and read on Monday means something",
+  "none, and the Tour's dates do not make the word unambiguous, its `on_day` is null rather than",
+  "resolved against `today`: an email forwarded on Friday and read on Monday means something",
   'different by "tomorrow", and you cannot tell which.',
   "",
   'An instruction typed to you — "doors back to 7:30", "lobby call tomorrow at 8" — has no',
@@ -1304,7 +1346,8 @@ const INSTRUCTIONS = [
   'is `today` above and its "tomorrow" is the date after that, whether or not the Tour has a Day',
   "on it. Where `today` is absent, read it as you would an email.",
   "",
-  "A relative date decides which Day a thing is on before anything decides which record it is.",
+  "A relative date decides which Day a thing is on before anything decides which record it is,",
+  "which is why every item states `on_day` before `target_id`.",
   '"Lobby call tomorrow at 8" is about tomorrow\'s Day: an update to the lobby call on that Day if',
   "it has one, a create on that Day if it has none, and never a change to a lobby call on another",
   "Day, however alike the two are.",
@@ -1524,6 +1567,36 @@ export function resolveProposals(proposals: Proposals, index: GroundingIndex): R
     if (broken) {
       refuse(broken);
       return;
+    }
+
+    /*
+     * **`on_day` is checked, so it is a decision the model is held to and not a scratchpad
+     * (M2-69).** It exists to be decoded before `target_id`; see `ON_DAY`. After the reference
+     * loop, so a `day_id` naming a Venue is still refused for that and not for disagreeing.
+     * Compared against `day_id` as the model spelled it, which the loop has already proved names a
+     * Day, so an `item/<n>` on both sides compares the same way a handle does.
+     *
+     * **An update that leaves `day_id` out is checked only for naming a Day**, not for naming the
+     * Day its record is on: the index knows handles and not which Day an Event belongs to, so the
+     * wrong-Day edit M2-69 was filed for is prevented by the decoding order and not refused here.
+     */
+    if (DAY_BOUND.has(item.target)) {
+      const said = (item.proposed as { day_id?: unknown }).day_id;
+
+      if (!item.on_day) {
+        refuse("the Source does not settle which Day this is on");
+        return;
+      }
+
+      if (said !== undefined && said !== item.on_day) {
+        refuse(`\`on_day\` is \`${item.on_day}\` but \`day_id\` is \`${String(said)}\``);
+        return;
+      }
+
+      if (said === undefined && !index.resolve(item.on_day, "day")) {
+        refuse(`\`on_day\` is \`${item.on_day}\`, which is not a day in the context`);
+        return;
+      }
     }
 
     /*

@@ -23,6 +23,7 @@ const proposals = {
     // 1 — an ordinary update against a handle that exists.
     {
       target: "event",
+      on_day: "day/4",
       operation: "update",
       target_id: "event/8",
       proposed: { starts_at_local: "20:45" },
@@ -30,6 +31,7 @@ const proposals = {
     // 2 — a create whose reference column names an existing record.
     {
       target: "person",
+      on_day: null,
       operation: "create",
       target_id: null,
       proposed: { full_name: "Priya Raghunathan", email: "priya@juniperridge.example" },
@@ -37,6 +39,7 @@ const proposals = {
     // 3 — a forward reference to item 2, which is legal because 2 came first.
     {
       target: "venue_person",
+      on_day: null,
       operation: "create",
       target_id: null,
       proposed: { venue_id: "venue/3", person_id: "item/2", role: "Box office" },
@@ -44,15 +47,23 @@ const proposals = {
     // 4 — a forward reference to an item that has not been proposed yet.
     {
       target: "venue_person",
+      on_day: null,
       operation: "create",
       target_id: null,
       proposed: { venue_id: "venue/3", person_id: "item/9", role: "Runner" },
     },
     // 5 — a handle of the wrong target: day/2 is a Day, not a Venue.
-    { target: "venue", operation: "update", target_id: "day/2", proposed: { capacity: 900 } },
+    {
+      target: "venue",
+      on_day: null,
+      operation: "update",
+      target_id: "day/2",
+      proposed: { capacity: 900 },
+    },
     // 6 — a reference column pointing at the wrong target.
     {
       target: "accommodation_booking",
+      on_day: "venue/1",
       operation: "create",
       target_id: null,
       proposed: { day_id: "venue/1", accommodation_id: "accommodation/1" },
@@ -60,21 +71,41 @@ const proposals = {
     // 7 — a create missing a column the table will not take the row without.
     {
       target: "event",
+      on_day: "day/4",
       operation: "create",
       target_id: null,
       proposed: { day_id: "day/4", starts_at_local: "11:00" },
     },
     // 8 — a create that names a record, which is nonsense the CHECK would refuse anyway.
-    { target: "day", operation: "create", target_id: "day/4", proposed: { date: "2026-09-03" } },
+    {
+      target: "day",
+      on_day: null,
+      operation: "create",
+      target_id: "day/4",
+      proposed: { date: "2026-09-03" },
+    },
     // 9 — an update proposing nothing at all.
-    { target: "day", operation: "update", target_id: "day/4", proposed: {} },
+    { target: "day", on_day: null, operation: "update", target_id: "day/4", proposed: {} },
     // 10 — a handle that was never in the index.
-    { target: "day", operation: "update", target_id: "day/44", proposed: { day_type: "press" } },
+    {
+      target: "day",
+      on_day: null,
+      operation: "update",
+      target_id: "day/44",
+      proposed: { day_type: "press" },
+    },
     // 11 — a forward reference to an item that creates the wrong kind of record. The existing-record
     // path has always checked the target; this path did not until PR #43's review.
-    { target: "venue", operation: "create", target_id: null, proposed: { name: "Somewhere New" } },
+    {
+      target: "venue",
+      on_day: null,
+      operation: "create",
+      target_id: null,
+      proposed: { name: "Somewhere New" },
+    },
     {
       target: "accommodation_booking",
+      on_day: "item/11",
       operation: "create",
       target_id: null,
       proposed: { day_id: "item/11", accommodation_id: "accommodation/1" },
@@ -82,6 +113,7 @@ const proposals = {
     // 13 — rewriting the address on a Person who already exists, which is where their next invite goes.
     {
       target: "person",
+      on_day: null,
       operation: "update",
       target_id: "person/3",
       proposed: { email: "elsewhere@example.test" },
@@ -89,6 +121,7 @@ const proposals = {
     // 14 — the same column on a create, which is allowed: a new Person is on no Tour.
     {
       target: "person",
+      on_day: null,
       operation: "create",
       target_id: null,
       proposed: { full_name: "Sam Bell", email: "sam@juniperridge.example" },
@@ -98,9 +131,26 @@ const proposals = {
     // apply at M2-06 instead (measured: 23502), so refusing it at proposal time still matters.
     {
       target: "day",
+      on_day: null,
       operation: "create",
       target_id: null,
       proposed: { date: "2026-09-08", day_type: "off" },
+    },
+    // 16 — an Event that does not say which Day it is on, which M2-69 refuses rather than guesses.
+    {
+      target: "event",
+      on_day: null,
+      target_id: null,
+      operation: "create",
+      proposed: { day_id: "day/5", title: "Soundcheck", starts_at_local: "16:30" },
+    },
+    // 17 — an Event whose `on_day` and `day_id` disagree, so one of them is wrong.
+    {
+      target: "event",
+      on_day: "day/4",
+      target_id: null,
+      operation: "create",
+      proposed: { day_id: "day/5", title: "Soundcheck", starts_at_local: "16:30" },
     },
   ],
 } as Proposals;
