@@ -7,8 +7,9 @@
  *   npm run probe:eval -- set-time-moves hotel-word-leak
  *
  * **This costs money, which is why it is a probe and not part of `npm run db:test` or of CI.**
- * Twelve cases at five runs is sixty calls, about **$1.50**; it was eight at three, twenty-four
- * calls, until M2-14 added a case and raised the default, M2-17 added a tenth, and M2-48 a twelfth.
+ * Sixteen cases at five runs is eighty calls, about **$2.00**; it was eight at three, twenty-four
+ * calls, until M2-14 added a case and raised the default, M2-17 added a tenth, M2-48 a twelfth and
+ * M2-62 four more.
  * Keep this figure and the one in `requireFixture`'s error message in step — they disagreed once
  * already and PR #65's review is what found it.
  *
@@ -19,7 +20,7 @@
  * team-wide bring-your-own-key Anthropic key, so the API key's `currentSpend` stays near zero and
  * the spend appears in the Claude Console's usage page for the organization that key belongs to —
  * read the promotional-credit balance there before and after instead. And a pass now spends the
- * same monthly plan credits production extraction runs on, so the $1.50 above comes out of that.
+ * same monthly plan credits production extraction runs on, so the $2.00 above comes out of that.
  *
  * **It does not reconcile with the figure below, and PR #65's review was right that the two were
  * left standing side by side.** The old pass was measured at 185,697 input and 3,386 output tokens
@@ -199,13 +200,14 @@ function uncovered(days: GroundingDay[], dayId: string): boolean {
  * ADR 0003: "testing it against an empty database flatters it badly". Every expectation in
  * `eval-cases.ts` names a record `supabase/fixtures/day-sheet.sql` pins, so against a bare seed the
  * set Event does not exist, `set-time-moves` cannot pass however well the model behaves, and the
- * report is confident nonsense that costs about $1.50 to produce. This asks the grounding index the same
+ * report is confident nonsense that costs about $2.00 to produce. This asks the grounding index the same
  * question the cases will and stops before spending anything.
  *
- * The figure the error message quotes is $1.50 for a default pass, not the "about a dollar" an
+ * The figure the error message quotes is $2.00 for a default pass, not the "about a dollar" an
  * earlier draft of this paragraph carried — see the cost note at the top of the file, which PR
  * #65's review found disagreeing with a message three lines of code away from it, and which PR
- * #91's second review found stale again at ten cases when the set had reached twelve.
+ * #91's second review found stale again at ten cases when the set had reached twelve. M2-62 took
+ * it to sixteen.
  *
  * It checks the index the model is actually shown rather than querying the tables directly, so a
  * record present in the database but missing from the context — which is the failure M2-03 is about
@@ -366,7 +368,7 @@ async function requireFixture(
         `the set Event does not exist and \`set-time-moves\` cannot pass however well the model ` +
         `behaves. Or an approved Changeset wrote into the tour, which is what M2-06 is for and ` +
         `which moves the ground under the expectations here. Either way the report would be ` +
-        `confident nonsense costing about $1.50.\n\n` +
+        `confident nonsense costing about $2.00.\n\n` +
         `  supabase db reset\n` +
         `  docker exec -i supabase_db_mister-tour psql -U postgres -d postgres ` +
         `-v ON_ERROR_STOP=1 -f - < supabase/fixtures/day-sheet.sql\n\n` +
@@ -451,7 +453,7 @@ async function runOnce(
   try {
     const extraction = await extractChangeset(supabase, {
       sourceId: source.data.id,
-      now: new Date(),
+      now: probe.now ? new Date(probe.now) : new Date(),
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
     result = { items: extraction.items, refused: extraction.refused };

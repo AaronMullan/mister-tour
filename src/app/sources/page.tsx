@@ -148,7 +148,7 @@ export default async function SourcesPage() {
           <p className="border-rule bg-panel text-ink-soft text-15 border p-4 text-pretty">
             Nothing has been dropped into this tour yet.{" "}
             <Link href="/chat" className="text-blue underline">
-              Paste an email
+              Paste an email or type a change
             </Link>{" "}
             and it will be here, along with whatever it proposes.
           </p>

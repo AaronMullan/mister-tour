@@ -107,7 +107,7 @@ export default async function ChatPage() {
       <TourHeader />
 
       <div className="bg-panel border-blue px-gutter border-b-2 pt-4.5 pb-4">
-        <h1 className="font-label text-30 leading-none font-bold uppercase">Paste a source</h1>
+        <h1 className="font-label text-30 leading-none font-bold uppercase">Add a source</h1>
         <p className="text-dim text-14 mt-1.5">
           {tour.name}
           {dateRangeLabel(tour.starts_on, tour.ends_on) !== null && (

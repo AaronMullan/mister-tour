@@ -1209,6 +1209,15 @@ export function repairDoubleEncodedProposals(text: string | undefined): Proposal
  * extraction before it would each pay a cache write. The cost of stating it always is the handful
  * of tokens an email pays to be told what to do with a photograph it is not; the cost of stating it
  * sometimes is every call.
+ *
+ * **The dates section tells an email from a typed instruction, and it did not until M2-62.** ADR
+ * 0006 makes "doors back to 7:30" a Source, and the old rule said to distrust a relative date in any
+ * Source without a date of its own, which is right for an email and wrong for a line typed a moment
+ * ago. The first attempt only added the instruction half, and it leaked: `email-names-a-relative-day`
+ * went from 2 of 5 to 0 of 5, because the old rule was only half holding anyway. Saying what an
+ * email is as well took that case to 10 of 10 over two passes. Its examples deliberately match no
+ * eval Source: one version copied `instruction-names-a-relative-day`'s Source in and passed it
+ * 5 of 5, and that measures the copy and nothing else. That case is still `known`; see M2-69.
  */
 const INSTRUCTIONS = [
   "You read one Source — a forwarded email, a tour advance, an itinerary — and propose the changes",
@@ -1280,11 +1289,25 @@ const INSTRUCTIONS = [
   "never attach a zone offset. Something after midnight that still belongs to the evening before",
   "carries `day_offset: 1` and the Day it belongs to.",
   "",
-  "`context_built_at` above is when this context was assembled — it is not the date on the Source.",
-  'An email forwarded on Friday and read on Monday means something different by "tomorrow", and you',
-  "cannot tell which. Resolve a relative date against a date the Source itself states where there is",
-  "one; where there is not, and the Tour's dates do not make it unambiguous, leave the field out",
-  "rather than guessing at it.",
+  "`context_built_at` above is when this context was assembled, and `today` is the Tour's Day on",
+  'that date. Whether a relative date in the Source — "tomorrow", "tonight", "Friday" — resolves',
+  "against `today` depends on what the Source is.",
+  "",
+  "An email — a From or Subject line, a greeting, a sign-off, anything forwarded — was written on a",
+  "day you are not told. Resolve its relative dates against a date it states itself. Where it states",
+  "none, and the Tour's dates do not make the word unambiguous, leave the date out rather than",
+  "resolve it against `today`: an email forwarded on Friday and read on Monday means something",
+  'different by "tomorrow", and you cannot tell which.',
+  "",
+  'An instruction typed to you — "doors back to 7:30", "lobby call tomorrow at 8" — has no',
+  "sender, no headers and nothing forwarded, and was written as this context was built. Its today",
+  'is `today` above and its "tomorrow" is the Day after. Where `today` is absent, read it as you',
+  "would an email.",
+  "",
+  "A relative date decides which Day a thing is on before anything decides which record it is.",
+  '"Lobby call tomorrow at 8" is about tomorrow\'s Day: an update to the lobby call on that Day if',
+  "it has one, a create on that Day if it has none, and never a change to a lobby call on another",
+  "Day, however alike the two are.",
   "",
   "# what you may not do",
   "",

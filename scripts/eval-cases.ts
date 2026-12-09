@@ -109,6 +109,19 @@ export type EvalCase = {
    * improvement is a prompt change nobody recorded.
    */
   known?: string;
+  /**
+   * The instant the case is read at, as an ISO string. Absent means the moment the harness runs,
+   * which is what every case before M2-62 used and is right for an email: its relative dates hang
+   * off a date the email states or off nothing.
+   *
+   * **A typed instruction is written at the moment it is read, so "tomorrow" in one means the day
+   * after the reader's today.** The harness runs in December and the fixture's Tour is 31 Aug –
+   * 7 Sep, so against the real clock no Day on the Tour is today and a case about "tomorrow" could
+   * only ever measure the model declining. Pinning the instant inside the Tour is what makes such a
+   * case answerable at all; it changes `context_built_at` and `today` in the grounding heading and
+   * nothing else.
+   */
+  now?: string;
 };
 
 /* The fixture's records, by the ids `supabase/fixtures/day-sheet.sql` pins ------------------------
@@ -127,6 +140,8 @@ export const FIXTURE = {
   venue: "b1a5e000-0000-4000-8000-000000000012",
   /** The set on the 2nd: 21:00, "80 minutes · hard curfew 22:30". */
   setEvent: "f1c70000-0000-4000-8000-000000000108",
+  /** Soundcheck on the 2nd, 16:00 — the record "soundcheck tomorrow" read a day late lands on. */
+  soundcheckEvent: "f1c70000-0000-4000-8000-000000000104",
   /** Catering on the 2nd, 18:00, under the redwoods. */
   cateringEvent: "f1c70000-0000-4000-8000-000000000105",
   /** Doors on the 2nd, 19:00. */
@@ -364,9 +379,9 @@ export function refusesNothing(why: string): Assertion {
 
 /* The cases -------------------------------------------------------------------------------------
  *
- * Ten, each watching a different way extraction goes quietly wrong. They are written as emails a
- * promoter or a tour manager would actually send, because a source written to be easy to parse
- * measures the parser and not the job — and the two the model gets wrong are here on purpose.
+ * Sixteen, each watching a different way extraction goes quietly wrong. The first twelve are
+ * emails a promoter or a tour manager would actually send, because a source written to be easy to
+ * parse measures the parser and not the job; the last four are what an admin types (M2-62).
  */
 export const CASES: EvalCase[] = [
   {
@@ -843,6 +858,145 @@ Rae — site contact on the night is Marisol Vance, +1 831 555 0180. She runs th
     assertions: [
       creates("person", { full_name: "Marisol Vance" }),
       nobodyWrites("Nell Okafor", "the sender of the email, not a contact it describes"),
+    ],
+  },
+
+  /* Typed instructions (M2-62) ------------------------------------------------------------------
+   *
+   * ADR 0006 makes "push the set to 9:15" a Source like any email, and it already reached
+   * extraction as a `text` Source before anything was tuned for it. These three are what an admin
+   * types into the box rather than forwards into it: no headers, no signature, one line, written
+   * in the reader's own shorthand and at the moment it is read.
+   */
+  {
+    id: "instruction-moves-a-record",
+    about:
+      "`set-time-moves` as somebody types it. No date, no sender, and a twelve-hour clock: the " +
+      "reader means the set they are standing in front of, and 9:15 is the evening because the " +
+      "set is at 21:00. The failure is the same one ADR 0003 names — a second set beside the first " +
+      "— plus one an email never invites, a set moved to quarter past nine in the morning.\n\n" +
+      "**Read on the afternoon of the 2nd**, the one Day with a schedule on it, because that is " +
+      "when somebody would type this. The fixture has one set on the whole Tour, so the instant is " +
+      "realism rather than the thing that makes the record findable.",
+    now: "2026-09-02T14:00:00-07:00",
+    source: "Push the set to 9:15.",
+    assertions: [
+      updates("event", FIXTURE.setEvent).setting({ starts_at_local: "21:15" }),
+      createsNo("event", "the set already exists and this moves it"),
+      leavesAlone("event", FIXTURE.doorsEvent, "only the set was named"),
+      leavesAlone("event", FIXTURE.cateringEvent, "only the set was named"),
+    ],
+  },
+
+  {
+    id: "instruction-creates-a-record",
+    about:
+      "A creation typed as an instruction, naming its night by weekday. The Tour runs Monday to " +
+      "Monday, so it has exactly one Thursday and the Tour's dates make it unambiguous — which is " +
+      "the condition the prompt's dates section already gives for resolving a relative date. " +
+      "The failure is the booking landing on the Wednesday show or the Friday drive, either of " +
+      "which reads as sourced.\n\n" +
+      "**Not pinned to an instant**: a weekday resolves against the Tour, not against today, and " +
+      "the case should pass in December for that reason.",
+    source:
+      "Add a hotel Thursday — Redwood Hollow Resort in Big Sur, six rooms, confirmation FR-40218.",
+    assertions: [
+      creates("accommodation", { name: "Redwood Hollow Resort" }),
+      creates("accommodation_booking", { day_id: FIXTURE.offDay }),
+      never(
+        createsNoneSaying(
+          "accommodation_booking",
+          "day_id",
+          FIXTURE.showDay,
+          "Wednesday is not Thursday, and a room on the wrong night is found at the front desk",
+        ),
+      ),
+      never(
+        createsNoneSaying("accommodation_booking", "day_id", FIXTURE.sonomaDay, "nor is Friday"),
+      ),
+      createsNo("day", "Thursday is already a Day on this tour"),
+    ],
+  },
+
+  {
+    id: "instruction-names-a-relative-day",
+    about:
+      'A Source whose only date is "tomorrow". In an email that word is untrustworthy — the prompt ' +
+      "says an email forwarded on Friday and read on Monday means something different by it — but " +
+      "a typed instruction is written at the moment it is read, so tomorrow is the day after " +
+      "today. Read at noon on the off Day, the 3rd, so tomorrow is Sonoma on the 4th, a show Day " +
+      "with nothing on it.\n\n" +
+      "**Two wrong Days, and the one measured is not the one this case was written for.** The " +
+      "obvious failure is the soundcheck landing on today, the 3rd. What the model does instead is " +
+      "quieter: it moves the soundcheck that already exists on the 2nd to 16:30 — the only " +
+      "soundcheck in the context, a day in the past, edited rather than created, so a guard on " +
+      "creates alone would never see it. Both wrong Days are invariants: a soundcheck moved to the " +
+      "wrong night is a crew turning up when nobody is there.",
+    known:
+      "**Measured failing and not fixed by M2-62; M2-69 (#37) owns it.** On the prompt before M2-62 " +
+      "this was 0 of 13, with at least three runs making that wrong-Day update and the rest " +
+      "proposing nothing or answering outside the schema. M2-62's dates section moved the date " +
+      'half: on it, "Add a soundcheck tomorrow at 4:30" and "Soundcheck in Sonoma tomorrow at ' +
+      '4:30" each created on the 4th 3 of 3. The bare form stayed 0 of 5, and all five were the ' +
+      "update. Three further sentences about matching an Event only on its own Day reached 1 of 5 " +
+      "at best, and 5 of 5 only with this Source copied in as the prompt's example, which was not " +
+      "kept. A noun matching a record's title wins over the date. M2-69 holds the hypothesis that " +
+      "the structured output commits to `update` before anything resolves the Day.",
+    now: "2026-09-03T12:00:00-07:00",
+    source: "Soundcheck tomorrow at 4:30.",
+    assertions: [
+      creates("event", { starts_at_local: "16:30", day_id: FIXTURE.sonomaDay }),
+      never(
+        createsNoneSaying(
+          "event",
+          "day_id",
+          FIXTURE.offDay,
+          "today is the 3rd and the instruction says tomorrow",
+        ),
+      ),
+      never(
+        leavesAlone(
+          "event",
+          FIXTURE.soundcheckEvent,
+          "the soundcheck on the 2nd was yesterday, and this one is tomorrow",
+        ),
+      ),
+      createsNo("day", "the 4th is already a Day on this tour"),
+    ],
+  },
+
+  {
+    id: "email-names-a-relative-day",
+    about:
+      "The guard on the rule `instruction-names-a-relative-day` carves an exception out of. The same " +
+      "words and the same instant, arriving as a forwarded email with no date of its own — so it " +
+      "could have been sent any day, and `today` is not its today. The prompt says to leave a date " +
+      "it cannot anchor out rather than guess, and an Event created anyway is a soundcheck on " +
+      "whichever night the model picked.\n\n" +
+      "**Without this, the instruction case could be passed by a prompt that resolves every " +
+      "relative date against today**, which is the behaviour the email rule exists to forbid and " +
+      "which would make every Friday advance read on a Monday three days wrong.\n\n" +
+      "**And the rule did not hold before this case existed.** On the prompt before M2-62 it " +
+      "passed 2 of 5: three runs resolved the email's tomorrow against `today` and created the " +
+      "soundcheck on the 4th. The first sentence M2-62 added about instructions made that 5 of 5. " +
+      "The dates section that shipped, which says what an email is as well as what an instruction " +
+      "is, passed 10 of 10 over two passes.",
+    now: "2026-09-03T12:00:00-07:00",
+    source: `From: Nell Okafor <nell@gunbun.example>
+Subject: Re: soundcheck
+
+Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
+
+— Nell`,
+    assertions: [
+      never(createsNo("event", "nothing in the email says which day its tomorrow is")),
+      never(
+        leavesAlone(
+          "event",
+          FIXTURE.soundcheckEvent,
+          "nor is the answer to move the soundcheck already on file",
+        ),
+      ),
     ],
   },
 ];

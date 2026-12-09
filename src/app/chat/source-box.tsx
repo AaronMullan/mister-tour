@@ -28,6 +28,14 @@ import { IDLE, ONE_AT_A_TIME, uploadMessage } from "./source-state";
  * halves swapped — the reader with an advance in their downloads folder never tries. The deviation
  * is the word, and it is written here rather than absorbed.
  *
+ * **And a third the drawing does not have: a typed change** (M2-62, ADR 0006). "Doors back to 7:30"
+ * is a Source exactly as a forwarded email is, and reached extraction as one before anything said
+ * so. The placeholder names it with an example, which is a judgment and not a measurement: a box
+ * that says only "paste" asks for someone else's words and says nothing of the reader's own. What
+ * the model does with a typed line — its "tomorrow" is the reader's tomorrow, where an email's is
+ * not — is the dates section of `INSTRUCTIONS` in `src/lib/tour/extract.ts`, and the instruction
+ * cases in `scripts/eval-cases.ts` are what measured it.
+ *
  * **It is one line in the artboard and a textarea plus a control here**, which is the deviation
  * worth naming. The drawing is the footer of a screen that already has a Source in it, where the box
  * is a follow-up; this screen is where the first one arrives, and a forwarded advance is thirty
@@ -305,7 +313,9 @@ export function SourceBox({ tourId }: { tourId: string }) {
            */
           readOnly={pending || attached}
           placeholder={
-            attached ? "One at a time — remove the file to paste instead." : "Paste an email…"
+            attached
+              ? "One at a time — remove the file to paste or type instead."
+              : "Paste an email, or type a change — \u201cdoors back to 7:30\u201d…"
           }
           className={cn(
             "bg-panel border-rule focus:border-blue text-ink-soft text-15 placeholder:text-faint",

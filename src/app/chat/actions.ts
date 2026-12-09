@@ -66,8 +66,8 @@ import { ONE_AT_A_TIME, uploadMessage } from "./source-state";
 const EXTRACTION_TIMEOUT_MS = 60_000;
 
 const EMPTY =
-  "There's nothing to read yet. Paste an email, or choose an image or a PDF of a schedule or an " +
-  "advance.";
+  "There's nothing to read yet. Paste an email, type a change, or choose an image or a PDF of a " +
+  "schedule or an advance.";
 
 const TOO_LONG =
   `That's longer than one source can be (${MAX_SOURCE_CHARACTERS.toLocaleString("en-GB")} ` +
