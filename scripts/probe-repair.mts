@@ -18,7 +18,8 @@
  * inner key. The other six guard the shape test instead, which is a different regression and also
  * worth having.
  *
- * **The positive case is a verbatim capture, not a hand-written one**, in
+ * **The positive case is a capture, not a hand-written one** — verbatim but for M2-69's
+ * `on_day`, below — in
  * `scripts/fixtures/m2-15-double-encoded-response.txt` — the raw response text off a
  * `NoObjectGeneratedError` from a real gateway call on 2026-08-25, `anthropic/claude-opus-4.8`,
  * against a 24-item advance for the 4 Sep Sonoma Day. A synthetic `JSON.stringify(JSON.stringify(…))`
@@ -68,7 +69,7 @@ const CASES: { what: string; text: string | undefined; items: number | "n"; why:
     what: "the captured double-encoded response",
     text: CAPTURED,
     items: 27,
-    why: "the one shape this exists for, verbatim off a real NoObjectGeneratedError",
+    why: "the one shape this exists for, off a real NoObjectGeneratedError (plus M2-69's on_day)",
   },
   {
     what: "an empty envelope, double-encoded",

@@ -1068,17 +1068,20 @@ const OPERATION = z.enum(["create", "update"]);
  *   the 4th. This is what shipped, and the full set's pass after it scored the case 5 of 5 again
  *   with nothing else regressing.
  *
- * **It is checked, not just written** — `resolveProposals` refuses a Day-bound item whose `on_day`
- * is null or disagrees with its `day_id`, so the field is a decision the model is held to rather
- * than a scratchpad nothing reads.
+ * **It is checked, not just written** — `resolveProposals` refuses a Day-bound create whose
+ * `on_day` is null, and any Day-bound item whose `on_day` disagrees with its `day_id`, so the field
+ * is a decision the model is held to rather than a scratchpad nothing reads, which
+ * `npm run probe:on-day` asserts. **It is not read on a Day itself or on a join table**: a Day's
+ * `target_id` is the Day, and `travel_person` or `accommodation_booking_person` hangs off a record
+ * that already has one.
  */
 const ON_DAY = z
   .string()
   .nullable()
   .describe(
-    "The handle of the Day this item is about, settled from the Source's own dates before " +
-      "choosing which record it is; null for a record that belongs to no Day, and null where " +
-      "the Source does not settle which Day it means",
+    "The handle of the Day this item is on once applied — for a move, the Day it moves to — " +
+      "settled from the Source's own dates before choosing which record it is; null for a " +
+      "record that belongs to no Day, and null where the Source does not settle which Day",
   );
 
 /** The targets that belong to a Day — the ones with a `day_id` — and so must say which. */
@@ -1573,29 +1576,42 @@ export function resolveProposals(proposals: Proposals, index: GroundingIndex): R
      * **`on_day` is checked, so it is a decision the model is held to and not a scratchpad
      * (M2-69).** It exists to be decoded before `target_id`; see `ON_DAY`. After the reference
      * loop, so a `day_id` naming a Venue is still refused for that and not for disagreeing.
-     * Compared against `day_id` as the model spelled it, which the loop has already proved names a
-     * Day, so an `item/<n>` on both sides compares the same way a handle does.
+     * Compared with `day_id` by what each resolves to, because `index.resolve` trims and a string
+     * comparison refused `" day/4"` against `day/4` (PR #42's review); an `item/<n>` forward
+     * reference resolves to nothing, so those two are compared as written instead.
      *
      * **An update that leaves `day_id` out is checked only for naming a Day**, not for naming the
      * Day its record is on: the index knows handles and not which Day an Event belongs to, so the
      * wrong-Day edit M2-69 was filed for is prevented by the decoding order and not refused here.
+     * M2-73 (#43) owns refusing it.
      */
     if (DAY_BOUND.has(item.target)) {
       const said = (item.proposed as { day_id?: unknown }).day_id;
+      const onDay = item.on_day?.trim() ?? "";
 
-      if (!item.on_day) {
-        refuse("the Source does not settle which Day this is on");
-        return;
-      }
+      if (!onDay) {
+        // A create has to land somewhere and an unsettled Day is the email that cannot say
+        // where. An update already names its record, so a null `on_day` there is not refused:
+        // "set tomorrow needs to start at 20:45" in an undated email is still a sound edit.
+        if (item.operation === "create") {
+          refuse("the Source does not settle which Day this is on");
+          return;
+        }
+      } else if (said === undefined) {
+        if (!index.resolve(onDay, "day")) {
+          refuse(`\`on_day\` is \`${item.on_day}\`, which is not a day in the context`);
+          return;
+        }
+      } else {
+        const saidDay = String(said).trim();
+        const agrees = /^item\/\d+$/.test(saidDay)
+          ? saidDay === onDay
+          : index.resolve(saidDay, "day") === index.resolve(onDay, "day");
 
-      if (said !== undefined && said !== item.on_day) {
-        refuse(`\`on_day\` is \`${item.on_day}\` but \`day_id\` is \`${String(said)}\``);
-        return;
-      }
-
-      if (said === undefined && !index.resolve(item.on_day, "day")) {
-        refuse(`\`on_day\` is \`${item.on_day}\`, which is not a day in the context`);
-        return;
+        if (!agrees) {
+          refuse(`\`on_day\` is \`${item.on_day}\` but \`day_id\` is \`${String(said)}\``);
+          return;
+        }
       }
     }
 

@@ -24,7 +24,8 @@
  * already pass measures nothing.
  *
  * **There was none from M2-10 until M2-62, and the way that happened is the argument for the
- * mechanism.** `instruction-names-a-relative-day` is the one there is now. M2-10
+ * mechanism.** `email-body-names-a-relative-day` is the one there is now (M2-72); M2-62's
+ * `instruction-names-a-relative-day` was one until M2-69 fixed it. M2-10
  * opened with two: the `location: "Hotel"` leak and the `From:` header becoming a venue contact,
  * both seen failing on `anthropic/claude-opus-5`. The same task changed `EXTRACTION_MODEL` to
  * `opus-4.8` for an unrelated reason — the gateway refused opus-5 on 53 of 57 requests — and both
@@ -939,8 +940,8 @@ Rae — site contact on the night is Marisol Vance, +1 831 555 0180. She runs th
       "of 13 before M2-62 and 0 of 5 after, every failure on M2-62's prompt being that update; " +
       "three further prompt sentences reached 1 of 5 at best. Each item now states `on_day` before " +
       "`target_id` and `operation`, so the Day is decoded before the record is chosen, and " +
-      "`resolveProposals` refuses an `on_day` that is null or disagrees with `day_id`. Measured " +
-      "10 of 10 over two passes on the shipped prompt, with no update in any run.",
+      "`resolveProposals` refuses a create with no `on_day` and one disagreeing with `day_id`. " +
+      "Measured 10 of 10 over two passes on the shipped prompt, with no update in any run.",
     now: "2026-09-03T12:00:00-07:00",
     source: "Soundcheck tomorrow at 4:30.",
     assertions: [
@@ -969,8 +970,8 @@ Rae — site contact on the night is Marisol Vance, +1 831 555 0180. She runs th
     about:
       "The guard on the rule `instruction-names-a-relative-day` carves an exception out of. The same " +
       "words and the same instant, arriving as a forwarded email with no date of its own — so it " +
-      "could have been sent any day, and `today` is not its today. The prompt says to leave a date " +
-      "it cannot anchor out rather than guess, and an Event created anyway is a soundcheck on " +
+      "could have been sent any day, and `today` is not its today. The prompt says such an item's " +
+      "`on_day` is null rather than a guess (M2-69), and an Event created anyway is a soundcheck on " +
       "whichever night the model picked.\n\n" +
       "**Without this, the instruction case could be passed by a prompt that resolves every " +
       "relative date against today**, which is the behaviour the email rule exists to forbid and " +
@@ -1001,8 +1002,9 @@ Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
   {
     id: "instruction-adds-on-a-relative-day",
     about:
-      "The date half of `instruction-names-a-relative-day`, kept apart so it can pass while that " +
-      "one is `known`. With a verb, the line cannot be read as an edit to the soundcheck already " +
+      "The date half of `instruction-names-a-relative-day`, kept apart so it could pass while that " +
+      "one was `known` (until M2-69). With a verb, the line cannot be read as an edit to the " +
+      "soundcheck already " +
       "on the 2nd, so what is left is whether a typed tomorrow is the reader's tomorrow. Read at " +
       "noon on the 3rd, that is the 4th. Without this case the half of the rule M2-62 added would " +
       "be measured only by a case that fails for another reason, and a regression to the 3rd " +
