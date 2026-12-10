@@ -23,7 +23,9 @@
  * the two wrong-Day updates were written, 11 passed and 2 failed. Shrinking the stub booking to
  * its anchor night: the covered-night update was refused, 12 passed and 1 failed. That second one
  * mutates the stub, not `grounding.ts`; `probe:resolve` cases 19 and 20 run the real index, and
- * building a booking's Days from its anchor alone there refused case 19.
+ * building a booking's Days from its anchor alone there refused case 19. PR #44's review added a
+ * booking update that moves its nights: with that exemption removed it was refused (13 and 1), and
+ * widened to every booking update the uncovered-night case was written instead (13 and 1).
  *
  * Pure: no database, no network and no model call. The index is a stub, because which uuid a handle
  * names is not what is under test — `probe:resolve` runs the real one.
@@ -200,6 +202,18 @@ const CASES: Case[] = [
     },
     written: false,
     why: "the stay ends on the morning of the 4th, so that is another night's booking (M2-73)",
+  },
+  {
+    what: "a booking update that moves its nights",
+    item: {
+      target: "accommodation_booking",
+      on_day: "day/4",
+      target_id: "accommodation_booking/1",
+      operation: "update",
+      proposed: { check_out_local: "2026-09-05 11:00" },
+    },
+    written: true,
+    why: "extending the stay names the night it will cover, so it is a move (PR #44's review)",
   },
   {
     what: "a forward day_id against an existing on_day",

@@ -371,11 +371,13 @@ export type GroundingIndex = {
   handleOf(target: ChangesetTarget, id: string): string | null;
   /**
    * The Days a row is on, as uuids — empty for a row that belongs to no Day, or that this index
-   * does not hold (M2-73). An Event or a Travel is on the one Day it is filed under. A booking is on
-   * its anchor `day_id` **and on every night it covers**, which is the same set the context prints
-   * as `covers`: the night of the 3rd is a night of a stay anchored on the 2nd, so an `on_day` of
-   * `day/3` naming that stay is about the stay. `resolveProposals` refuses an update whose `on_day`
-   * is not in this set.
+   * does not hold (M2-73). An Event or a Travel is on the Day it is filed under, **and on the Day
+   * after where it is past midnight** (`day_offset` or `arrive_day_offset` of 1): a 00:30 van call
+   * filed on the 2nd happens on the morning of the 3rd, and a Source saying so names the 3rd. A
+   * booking is on its anchor `day_id` plus every night `nightsOfBooking` says it covers — the
+   * anchor and `covers`, not `covers` alone, which can leave the anchor out. `resolveProposals`
+   * refuses an update whose `on_day` is not in this set; `npm run probe:resolve` runs it against
+   * the fixture's overnight van call and its two-night booking.
    */
   daysOf(target: ChangesetTarget, id: string): ReadonlySet<string>;
   /** How many rows the model was shown. */
@@ -466,7 +468,7 @@ const SECTIONS: Record<ChangesetTarget, Section> = {
       daysInOrder(tour).flatMap((day) =>
         inScheduleOrder(day.event, day).map((event) => ({
           id: event.id,
-          days: [day.id],
+          days: [day.id, ...(event.day_offset === 1 ? dayAfter(tour, day) : [])],
           line: (handles) => [
             field(handles.event.get(event.id), [
               ["day_id", ref(handles.day, day.id)],
@@ -504,7 +506,7 @@ const SECTIONS: Record<ChangesetTarget, Section> = {
           )
           .map((travel) => ({
             id: travel.id,
-            days: [day.id],
+            days: [day.id, ...(travel.arrive_day_offset === 1 ? dayAfter(tour, day) : [])],
             line: (handles) => [
               field(handles.travel.get(travel.id), [
                 ["day_id", ref(handles.day, day.id)],
@@ -1076,6 +1078,20 @@ function nightsCovered(
  */
 function zoneUnless(zone: string | null, dayZone: string): string | null {
   return zone && zone !== dayZone ? zone : null;
+}
+
+/** The Day dated the calendar day after `day`, if this Tour has one — for `daysOf` (M2-73). */
+function dayAfter(tour: GroundingTour, day: GroundingDay): string[] {
+  const parsed = parseCalendarDate(day.date);
+
+  if (!parsed) return [];
+
+  parsed.setUTCDate(parsed.getUTCDate() + 1);
+  const next = parsed.toISOString().slice(0, 10);
+
+  return daysInOrder(tour)
+    .filter((other) => other.date === next)
+    .map((other) => other.id);
 }
 
 function weekdayOf(date: string): string | null {

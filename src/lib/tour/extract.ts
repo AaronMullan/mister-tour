@@ -1586,7 +1586,11 @@ export function resolveProposals(proposals: Proposals, index: GroundingIndex): R
      * 4th and `target_id` the soundcheck on the 2nd — and before this it was prevented by the
      * decoding order alone. `index.daysOf` is the record's Day, or for a booking its anchor and
      * every night it covers. An update that does carry a `day_id` is a move, and is checked against
-     * that instead: its `on_day` is the destination, not the Day the record is on now. A null
+     * that instead: its `on_day` is the destination, not the Day the record is on now. **So is a
+     * booking update that changes its check-in or check-out**, which moves the nights it covers:
+     * extending a stay to the 4th names the 4th, a night the stay is on only once applied (PR #44's
+     * review, reproduced against the fixture's booking). Those two are checked only for naming a
+     * Day, and a wrong-Day edit spelled as a move is indistinguishable from a move here. A null
      * `on_day` on an update still passes, deliberately — see below.
      */
     if (DAY_BOUND.has(item.target)) {
@@ -1610,7 +1614,11 @@ export function resolveProposals(proposals: Proposals, index: GroundingIndex): R
         }
 
         // `targetId` is null only on a create, which has no record to be on a Day yet.
-        if (targetId && !index.daysOf(item.target, targetId).has(onDayId)) {
+        const movesNights =
+          item.target === "accommodation_booking" &&
+          ("check_in_local" in proposed || "check_out_local" in proposed);
+
+        if (targetId && !movesNights && !index.daysOf(item.target, targetId).has(onDayId)) {
           refuse(`\`on_day\` is \`${item.on_day}\` but \`${item.target_id}\` is not on that day`);
           return;
         }

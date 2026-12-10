@@ -180,6 +180,34 @@ const proposals = {
       operation: "update",
       proposed: { room_count: 5 },
     },
+    // 21 — the fixture's 00:30 van call, `event/10`, is filed on `day/3` with `day_offset=1`, so it
+    // happens on the morning of `day/4`, and a Source saying so names `day/4`. Written (PR #44's
+    // review, refused before the fix).
+    {
+      target: "event",
+      on_day: "day/4",
+      target_id: "event/10",
+      operation: "update",
+      proposed: { starts_at_local: "00:45" },
+    },
+    // 22 — the same van call against the Day before it is filed: refused, so the overnight rule
+    // adds the Day after and not every neighbour.
+    {
+      target: "event",
+      on_day: "day/2",
+      target_id: "event/10",
+      operation: "update",
+      proposed: { starts_at_local: "00:45" },
+    },
+    // 23 — extending `day/1`'s two-night stay a night names the night it will cover once applied.
+    // Written, because a change to check-in or check-out is a move (PR #44's review).
+    {
+      target: "accommodation_booking",
+      on_day: "day/3",
+      target_id: "accommodation_booking/1",
+      operation: "update",
+      proposed: { check_out_local: "2026-09-03 11:00" },
+    },
   ],
 } as Proposals;
 
