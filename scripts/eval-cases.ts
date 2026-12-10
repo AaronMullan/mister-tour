@@ -941,7 +941,11 @@ Rae — site contact on the night is Marisol Vance, +1 831 555 0180. She runs th
       "three further prompt sentences reached 1 of 5 at best. Each item now states `on_day` before " +
       "`target_id` and `operation`, so the Day is decoded before the record is chosen, and " +
       "`resolveProposals` refuses a create with no `on_day` and one disagreeing with `day_id`. " +
-      "Measured 10 of 10 over two passes on the shipped prompt, with no update in any run.",
+      "Measured 10 of 10 over two passes on the shipped prompt, with no update in any run. " +
+      "**Since M2-73 (#43) that update is refused as well**, not only made unlikely: an update " +
+      "with no `day_id` whose `on_day` is the 4th and whose record is on the 2nd. Two forms of it " +
+      "are still written — one that also sets `day_id` to the 4th, which is a move and cannot be " +
+      "told from one, and one whose `on_day` is null, which an undated email needs.",
     now: "2026-09-03T12:00:00-07:00",
     source: "Soundcheck tomorrow at 4:30.",
     assertions: [

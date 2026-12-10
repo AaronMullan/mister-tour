@@ -55,6 +55,8 @@ import { resolveProposals, type Proposals } from "@/lib/tour/extract";
 const index: GroundingIndex = {
   resolve: (handle) => (handle === "day/1" ? "00000000-0000-4000-8000-000000000001" : null),
   handleOf: () => null,
+  // Every item updates `day/1` with `on_day: "day/1"`, so each record is on that Day (M2-73).
+  daysOf: () => new Set(["00000000-0000-4000-8000-000000000001"]),
   size: 1,
 };
 
