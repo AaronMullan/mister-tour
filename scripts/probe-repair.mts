@@ -9,17 +9,20 @@
  * that somebody later replaces the parse with a cast, or widens the shape test to "try harder", and
  * an extraction starts proposing whatever the model happened to emit.
  *
- * **Four cases are what stands between that and a green run, and it is worth knowing which four**,
+ * **Five cases are what stands between that and a green run, and it is worth knowing which five**,
  * because the first version of this paragraph said "every negative case below" and PR #55's review
- * measured it: with the validation replaced by a cast, six of the ten refusals still pass, because
- * they return null on the shape test before any validation is reached. The load-bearing four are
+ * measured it: with the validation replaced by a cast, seven of the twelve refusals still pass, because
+ * they return null on the shape test before any validation is reached. The load-bearing five are
  * the ones whose text is a well-formed double-encoded envelope and whose *contents* are wrong — the
- * bare inner array, the unknown `target`, the `proposed` naming `organization_id`, and the extra
- * inner key. The other six guard the shape test instead, which is a different regression and also
- * worth having.
+ * bare inner array, the unknown `target`, the `proposed` naming `organization_id`, a column on the
+ * wrong target (M2-78), and the extra inner key. Re-measured for M2-78 with the parse replaced by a
+ * cast: exactly those five FAIL. The wrong-target case is also the only one that fails when the
+ * `.pipe(PROPOSALS)` is dropped from `ANSWER`, because the list form's column enum spans every
+ * target and only `PROPOSALS` still ties a column to its table. The other seven guard the shape test
+ * instead, which is a different regression and also worth having.
  *
  * **The positive case is a capture, not a hand-written one** — verbatim but for M2-69's
- * `on_day`, below — in
+ * `on_day` and M2-78's list form, below — in
  * `scripts/fixtures/m2-15-double-encoded-response.txt` — the raw response text off a
  * `NoObjectGeneratedError` from a real gateway call on 2026-08-25, `anthropic/claude-opus-4.8`,
  * against a 24-item advance for the 4 Sep Sonoma Day. A synthetic `JSON.stringify(JSON.stringify(…))`
@@ -29,6 +32,11 @@
  * validated, and each of its 27 items had `"on_day"` inserted after `target` — the item's own
  * `day_id` handle where it has one (17), `null` otherwise. Nothing else in the text was touched, so
  * the double encoding it exists to exercise is still the model's.
+ *
+ * **A second since: M2-78 made `proposed` a list of `{column, value}` pairs**, so each item's
+ * object was rewritten as that list, in the model's own key order, by a script that parsed each
+ * one-line item and re-serialised it. Key order within items and the line breaks between them are
+ * unchanged.
  *
  * `npm run probe:repair`, gating the App job in CI through `probe:pure`, which discovers it (M2-50)
  * rather than naming it. Needs no database, no
@@ -60,7 +68,11 @@ const ONE_ITEM = {
   on_day: "day/4",
   target_id: null,
   operation: "create",
-  proposed: { day_id: "day/4", kind: "set", starts_at_local: "20:00" },
+  proposed: [
+    { column: "day_id", value: "day/4" },
+    { column: "kind", value: "set" },
+    { column: "starts_at_local", value: "20:00" },
+  ],
 };
 
 /** `items` is `n` when the repair should return null, or the number of proposals it should yield. */
@@ -137,11 +149,22 @@ const CASES: { what: string; text: string | undefined; items: number | "n"; why:
     what: "a double-encoded envelope proposing a column no target has",
     text: JSON.stringify({
       items: JSON.stringify({
-        items: [{ ...ONE_ITEM, proposed: { ...ONE_ITEM.proposed, organization_id: "org/1" } }],
+        items: [
+          {
+            ...ONE_ITEM,
+            proposed: [...ONE_ITEM.proposed, { column: "organization_id", value: "org/1" }],
+          },
+        ],
       }),
     }),
     items: "n",
-    why: "THE OTHER ONE: strictObject is what keeps a Source off the columns it may not write",
+    why: "THE OTHER ONE: the column enum is what keeps a Source off the columns it may not write",
+  },
+  {
+    what: "a double-encoded envelope putting a column on the wrong target",
+    text: JSON.stringify({ items: JSON.stringify({ items: [{ ...ONE_ITEM, target: "travel" }] }) }),
+    items: "n",
+    why: "the list form loses the target-to-column tie, so PROPOSALS' strictObject has to hold it",
   },
   {
     what: "a double-encoded envelope carrying a second key",
