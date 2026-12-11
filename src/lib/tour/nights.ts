@@ -97,11 +97,56 @@ export function coversNight(booking: NightBooking, day: NightDay): boolean {
  * The bookings covering this Day, in the order they were given.
  *
  * Order is the caller's to decide and is not sorted here: the Day Sheet draws bookings in the order
- * its query returned them and the editor sorts by `created_at`, and a sort in this file would make
- * one of those silently disagree with itself.
+ * its query returned them, and the editor picks one through `editorBookingForNight` below, whose
+ * order is its own. A sort in this function would reorder the sheet behind its back.
  */
 export function bookingsForNight<T extends NightBooking>(bookings: T[], day: NightDay): T[] {
   return bookings.filter((booking) => coversNight(booking, day));
+}
+
+/**
+ * The one booking the day editor's HOTEL card draws for this Day's night (M2-75).
+ *
+ * **The same question the Day Sheet asks, through the same function.** Until M2-75 the editor read
+ * only the bookings filed on its Day, so on the fixture Tue 1 Sep said "Nothing booked for this
+ * night" while the sheet for the same Day showed the Seaward Beach Hotel, filed on 31 Aug and
+ * running to the 2nd. The sheet had shipped that exact bug and fixed it in M2-45; the editor was
+ * left behind. So "is this night booked?" is `coversNight` here as on the sheet, and this function
+ * decides which booking the one card draws — with the one exception below.
+ *
+ * **Filed on this Day first**, because that is the one this editor may change: a booking filed on
+ * another Day is shown read-only, since a visibility flip or a guest added from here would change
+ * every other night of the stay too. Then oldest first, then id, so two loads of the same URL hang
+ * the card's controls on the same record — the reason the editor sorted before this existed.
+ *
+ * **A booking filed here is a candidate even when its dates do not cover this night**, and that is
+ * the one place the editor and the sheet answer differently, on purpose. A booking filed on the 3rd
+ * and dated 5–7 Sep is hidden on the 3rd's sheet and covers the 5th and 6th, whose editors draw it
+ * read-only and point back to the 3rd — so the 3rd's editor is the only screen that can change it,
+ * and dropping it there left a record no screen could reach. PR #52's review caught that this
+ * function did exactly that before this sentence was written; the card says the dates are
+ * elsewhere, and #51 owns whether anything else should flag the record.
+ *
+ * `npm run probe:nights` holds the check that fails when this and the sheet disagree on the
+ * fixture — measured by swapping the body for a `day_id` filter, the pre-M2-75 editor, which
+ * reddens it — and the case that fails when a booking dated away from its Day is dropped.
+ */
+export function editorBookingForNight<T extends NightBooking & { id: string; created_at: string }>(
+  bookings: T[],
+  day: NightDay,
+): T | null {
+  const filedHere = (booking: T) => (booking.day_id === day.id ? 0 : 1);
+
+  return (
+    bookings
+      .filter((booking) => booking.day_id === day.id || coversNight(booking, day))
+      .sort(
+        (a, b) =>
+          filedHere(a) - filedHere(b) ||
+          a.created_at.localeCompare(b.created_at) ||
+          a.id.localeCompare(b.id),
+      )[0] ?? null
+  );
 }
 
 /**

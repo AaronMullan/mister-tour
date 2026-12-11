@@ -15,6 +15,7 @@
 import {
   bookingsForNight,
   coversNight,
+  editorBookingForNight,
   nightsOfBooking,
   type NightBooking,
 } from "@/lib/tour/nights";
@@ -277,6 +278,94 @@ check(
   "an undated booking covers its anchor and nothing else",
   nightsOfBooking(booking("d1", null, null), tourNights).map((night) => night.id),
   ["d1"],
+);
+
+/* The day editor's HOTEL card, which has to agree with the Day Sheet (M2-75) --------------------
+ *
+ * The fixture's two bookings: the Seaward Beach Hotel, filed on 31 Aug and running to 2 Sep, and
+ * the Riverbend Cottage Inn, undated and filed on the 2nd. Before M2-75 the editor read only the
+ * bookings filed on its Day, so Tue 1 Sep's editor said "Nothing booked for this night" over a
+ * sheet showing the Seaward.
+ *
+ * **Mutated, as the issue asks**: swapping the body of `editorBookingForNight` for the pre-M2-75
+ * `bookings.find((booking) => booking.day_id === day.id) ?? null` reddens both cases below — the
+ * 1 Sep pick and the every-night agreement — and leaves the rest green.
+ */
+
+const fixtureBookings = [
+  {
+    ...booking("d31", "2026-08-31T15:00:00", "2026-09-02T11:00:00"),
+    id: "seaward",
+    created_at: "2026-11-01T00:00:00",
+  },
+  { ...booking("d2", null, null), id: "riverbend", created_at: "2026-11-01T00:00:00" },
+];
+
+const fixtureNights = [
+  ["d31", "2026-08-31"],
+  ["d1", "2026-09-01"],
+  ["d2", "2026-09-02"],
+  ["d3", "2026-09-03"],
+].map(([id, date]) => day(id!, date!));
+
+check(
+  "1 Sep's editor draws the stay filed on 31 Aug",
+  editorBookingForNight(fixtureBookings, day("d1", "2026-09-01"))?.id ?? null,
+  "seaward",
+);
+
+/**
+ * **The editor says a night is booked exactly when the sheet does**, on every night of the fixture.
+ * This is the check the issue asks for: "is this night booked?" must be one answer on both screens.
+ */
+check(
+  "editor and sheet agree on every fixture night",
+  fixtureNights.map((night) => editorBookingForNight(fixtureBookings, night) !== null),
+  fixtureNights.map((night) => bookingsForNight(fixtureBookings, night).length > 0),
+);
+
+/**
+ * **A booking filed on this Day wins over one that merely covers it**, because only the first is
+ * editable here. Aimed: the stay filed elsewhere is the OLDER of the two, so the plain oldest-first
+ * order the editor used before would pick it — mutating the sort to drop `filedHere` reddens this.
+ */
+check(
+  "a booking filed here wins over an older covering stay",
+  editorBookingForNight(
+    [
+      {
+        ...booking("d31", "2026-08-31T15:00:00", "2026-09-02T11:00:00"),
+        id: "older-stay",
+        created_at: "2026-10-01T00:00:00",
+      },
+      { ...booking("d1", null, null), id: "filed-here", created_at: "2026-11-01T00:00:00" },
+    ],
+    day("d1", "2026-09-01"),
+  )?.id ?? null,
+  "filed-here",
+);
+
+/**
+ * **A booking filed here and dated on other nights stays on its own Day's editor** — the one place
+ * the editor and the sheet answer differently, on purpose (PR #52's review). Filed on the 3rd and
+ * dated 5–7 Sep, it covers the 5th and 6th, whose editors draw it read-only and link back to the
+ * 3rd; dropping it on the 3rd left a record no screen could edit. Aimed: the sheet's
+ * `bookingsForNight` alone returns nothing here, so filtering with it before the pick — the first
+ * version of this function — reddens this case.
+ */
+check(
+  "a booking dated away from its own Day is still drawn there",
+  editorBookingForNight(
+    [
+      {
+        ...booking("d3", "2026-09-05T15:00:00", "2026-09-07T11:00:00"),
+        id: "dated-away",
+        created_at: "2026-11-01T00:00:00",
+      },
+    ],
+    day("d3", "2026-09-03"),
+  )?.id ?? null,
+  "dated-away",
 );
 
 console.log(`\n${ran - failed} passed, ${failed} failed`);

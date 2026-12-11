@@ -4,12 +4,20 @@ import { notFound, redirect } from "next/navigation";
 
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { DAY_EDITOR_COLUMNS, type EditorDay, canAdminDay, tourDays } from "@/lib/tour/day-editor";
+import {
+  DAY_EDITOR_COLUMNS,
+  EDITOR_NIGHT_BOOKING_COLUMNS,
+  type EditorDay,
+  type EditorNightBooking,
+  canAdminDay,
+  tourDays,
+} from "@/lib/tour/day-editor";
 import { tourMembers, visibleDirectory } from "@/lib/tour/people";
 import { shareLinksFor } from "@/lib/tour/share-admin";
 import { dayAndMonthLabel, fullDateLabel, parseCalendarDate, weekdayLabel } from "@/lib/tour/dates";
 import { placeOf, titleOf } from "@/lib/tour/day-list";
 import { inScheduleOrder, inTravelOrder } from "@/lib/tour/day-sheet";
+import { coversNight, editorBookingForNight } from "@/lib/tour/nights";
 
 import { ChevronLeftIcon } from "../../../icons";
 import { AssignmentList, type Candidate } from "./assignment-list";
@@ -102,7 +110,9 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
     redirect(`/day/${id}`);
   }
 
-  const [days, shareLinks, members, directory] = await Promise.all([
+  const tourId = day.tour?.id ?? null;
+
+  const [days, shareLinks, members, directory, tourBookings] = await Promise.all([
     tourDays(supabase, day.tour?.id ?? ""),
     /*
      * `new Date()` is read here, once, and passed down — rather than inside `shareLinksFor`, so the
@@ -135,7 +145,28 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
      * less than a second one conditioned on the first. The card drops it when there is no Venue.
      */
     visibleDirectory(supabase),
+    /*
+     * The bookings covering this night (M2-75), which is not the embed above: that returns the
+     * bookings FILED here, and a stay filed on the 31st covers the 1st as well. Scoped to the Tour
+     * and filtered below by the Day Sheet's own `coversNight`. Skipped rather than sent with an
+     * empty id when the `tour` embed did not come back — the sheet records what that costs.
+     */
+    tourId
+      ? supabase
+          .from("accommodation_booking")
+          .select(EDITOR_NIGHT_BOOKING_COLUMNS)
+          .eq("day.tour_id", tourId)
+          .order("created_at")
+      : Promise.resolve({ data: null, error: null }),
   ]);
+
+  if (tourBookings.error) {
+    console.error(
+      "[day-editor] could not read the tour's bookings",
+      tourBookings.error.code,
+      tourBookings.error.message,
+    );
+  }
 
   const candidates: Candidate[] = members
     .filter((member) => member.person !== null)
@@ -157,16 +188,35 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
   }));
   const date = parseCalendarDate(day.date);
   /*
-   * Oldest first, then id — not "whatever the embed returned". The card writes the STAFF ONLY
-   * toggle, and an unordered pick means two loads of the same URL can hang that toggle on
-   * different records, so an admin flips visibility on a booking they were not looking at. Not
-   * reachable on the fixture, which has one booking per Day, which is exactly why it needed
-   * catching by reading rather than by using the screen.
+   * Which booking the HOTEL card draws: `editorBookingForNight` says why, and why the order is
+   * fixed rather than whatever a query returned.
+   *
+   * **When the Tour's bookings did not come back, the bookings filed here stand in**, carried as
+   * undated so `coversNight` falls back to this Day for every one of them — the pre-M2-75 editor,
+   * which is the answer the Day Sheet gives in the same failure rather than a broken screen.
    */
-  const booking =
-    [...day.accommodation_booking].sort(
-      (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
-    )[0] ?? null;
+  const nightBookings: EditorNightBooking[] =
+    (tourBookings.data as EditorNightBooking[] | null) ??
+    day.accommodation_booking.map((booking) => ({
+      ...booking,
+      day_id: day.id,
+      check_in_local: null,
+      check_out_local: null,
+    }));
+  const booking = editorBookingForNight(nightBookings, day);
+  /* The Day a covering booking is filed on, when that is not this one — the card says which. */
+  /*
+   * A booking filed here whose dates are on other nights (PR #52's review) is still drawn and still
+   * editable — this is the only editor that owns it — but the card says so rather than drawing it
+   * as if it were tonight's. `editorBookingForNight` records why it is a candidate at all.
+   */
+  const filedOn =
+    booking && booking.day_id !== day.id
+      ? {
+          id: booking.day_id,
+          date: days.find((other) => other.id === booking.day_id)?.date ?? null,
+        }
+      : null;
 
   return (
     <div className="flex min-h-dvh flex-col md:flex-row">
@@ -256,7 +306,13 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
 
         <div className="grid gap-6 px-7 pt-4 pb-8 md:grid-cols-2">
           <VenueCard dayId={id} venue={day.venue} place={placeOf(day)} directory={contacts} />
-          <HotelCard dayId={id} booking={booking} candidates={candidates} />
+          <HotelCard
+            dayId={id}
+            booking={booking}
+            filedOn={filedOn}
+            datedElsewhere={booking !== null && filedOn === null && !coversNight(booking, day)}
+            candidates={candidates}
+          />
         </div>
 
         <div className="border-rule-soft border-t px-7 py-5">
@@ -368,30 +424,49 @@ const DAY_BAR = {
 /**
  * The HOTEL card and the STAFF ONLY switch beside its heading.
  *
- * One booking, which is what the artboard draws — and if a Day has two, this shows the first and
- * the Day Sheet shows both. Stated because it is a real limit rather than an oversight: the sheet
- * grew a rule about one heading per section for exactly that case (M1c-04), and the editor has no
- * artboard for a second card.
+ * One booking, which is what the artboard draws — and if a night has two, this shows the one
+ * `editorBookingForNight` picks and the Day Sheet shows both. Stated because it is a real limit
+ * rather than an oversight: the sheet grew a rule about one heading per section for exactly that
+ * case (M1c-04), and the editor has no artboard for a second card.
  *
- * The card is absent rather than empty when there is no booking, and absent when the reader may not
- * read one — but this route is admin-only and an admin may read every booking on their Tour, so in
- * practice here the two cannot be confused. On the Day Sheet they deliberately can (docs/adr/0002).
+ * **A booking filed on another Day is drawn read-only, with no toggle and no guest picker** (M2-75).
+ * It covers this night because the stay runs through it, and both of those controls write the
+ * booking rather than the night — so flipping it here would change every other night of the stay,
+ * from a screen that says it is editing one. The card names the Day it is filed on and links to
+ * that Day's editor, which owns it.
  */
 function HotelCard({
   dayId,
   booking,
+  filedOn,
+  datedElsewhere,
   candidates,
 }: {
   dayId: string;
-  booking: EditorDay["accommodation_booking"][number] | null;
+  booking: EditorNightBooking | null;
+  filedOn: { id: string; date: string | null } | null;
+  datedElsewhere: boolean;
   candidates: Candidate[];
 }) {
+  const editable = booking !== null && filedOn === null;
+  const filedDate = filedOn?.date ? parseCalendarDate(filedOn.date) : null;
+  const stayDates = [booking?.check_in_local, booking?.check_out_local].map((stamp) => {
+    const date = stamp ? parseCalendarDate(stamp.slice(0, 10)) : null;
+
+    return date ? dayAndMonthLabel(date) : "?";
+  });
+  const guests = (booking?.accommodation_booking_person ?? []).flatMap((guest) =>
+    guest.person
+      ? [guest.room ? `${guest.person.full_name} (${guest.room})` : guest.person.full_name]
+      : [],
+  );
+
   return (
     <section className="flex flex-col gap-2.5">
       <div className="flex items-center gap-2.5">
         <h2 className="font-label text-dim text-12 tracking-20 font-semibold uppercase">Hotel</h2>
         <span className="bg-rule h-px flex-1" />
-        {booking && (
+        {booking && editable && (
           <VisibilityToggle
             dayId={dayId}
             bookingId={booking.id}
@@ -419,37 +494,62 @@ function HotelCard({
                 .filter(Boolean)
                 .join(" · ") || "No details yet"}
             </p>
+            {datedElsewhere && (
+              <p className="text-unresolved text-14 text-pretty">
+                Filed on this day, but its dates — {stayDates[0]} to {stayDates[1]} — do not include
+                this night, so the sheet does not show it here.
+              </p>
+            )}
 
-            {/*
-              Whose room is 412 (M2-22). The card above it is still read-only — choosing an
-              Accommodation means a picker with no artboard, which is the call this file already
-              makes about ADD DAY and the VENUE block — so this is the first thing on it that
-              writes, and it writes a different table.
+            {filedOn ? (
+              <div className="border-rule-soft mt-1 flex flex-col gap-1.5 border-t pt-2.5">
+                {/* Who is in it, read-only, dropping a guest this reader cannot read — as the
+                    Day Sheet does, rather than drawing a name the screen does not have. */}
+                {guests.length > 0 && (
+                  <p className="text-ink-soft text-13 text-pretty">{guests.join(" · ")}</p>
+                )}
+                <p className="text-dim text-14 text-pretty">
+                  This stay is filed on{" "}
+                  <Link href={`/day/${filedOn.id}/edit`}>
+                    {filedDate
+                      ? `${weekdayLabel(filedDate)} ${dayAndMonthLabel(filedDate)}`
+                      : "another day"}
+                  </Link>{" "}
+                  and covers this night. Edit it there — a change to it changes every night of the
+                  stay.
+                </p>
+              </div>
+            ) : (
+              /*
+                Whose room is 412 (M2-22). The card above it is still read-only — choosing an
+                Accommodation means a picker with no artboard, which is the call this file already
+                makes about ADD DAY and the VENUE block — so this is the first thing on it that
+                writes, and it writes a different table.
 
-              `room_count` and this list are two facts and neither derives the other: six rooms with
-              four names against them is an ordinary state of an advance halfway through, and the
-              card draws both rather than picking one. Nothing here reconciles them, deliberately —
-              a screen that quietly corrected `room_count` to the number of names would be
-              overwriting what the hotel confirmed with what the tour manager has typed so far.
-            */}
-            <div className="border-rule-soft mt-1 border-t pt-2.5">
-              <AssignmentList
-                kind="booking"
-                dayId={dayId}
-                parentId={booking.id}
-                assignments={booking.accommodation_booking_person.map((guest) => ({
-                  id: guest.id,
-                  detail: guest.room,
-                  person: guest.person,
-                }))}
-                candidates={candidates}
-              />
-            </div>
+                `room_count` and this list are two facts and neither derives the other: six rooms
+                with four names against them is an ordinary state of an advance halfway through,
+                and the card draws both rather than picking one. Nothing here reconciles them,
+                deliberately — a screen that quietly corrected `room_count` to the number of names
+                would be overwriting what the hotel confirmed with what the tour manager has typed
+                so far.
+              */
+              <div className="border-rule-soft mt-1 border-t pt-2.5">
+                <AssignmentList
+                  kind="booking"
+                  dayId={dayId}
+                  parentId={booking.id}
+                  assignments={booking.accommodation_booking_person.map((guest) => ({
+                    id: guest.id,
+                    detail: guest.room,
+                    person: guest.person,
+                  }))}
+                  candidates={candidates}
+                />
+              </div>
+            )}
           </>
         ) : (
-          <p className="text-dim text-14 text-pretty">
-            Nothing booked for this night — bookings arrive from an advance (M2).
-          </p>
+          <p className="text-dim text-14 text-pretty">Nothing booked for this night.</p>
         )}
       </div>
     </section>
