@@ -37,6 +37,23 @@ export const DAY_EDITOR_COLUMNS = `
 `;
 
 /**
+ * The Tour's bookings, for the HOTEL card's "is this night booked?" (M2-75).
+ *
+ * The editor's half of `NIGHT_BOOKING_COLUMNS` on the Day Sheet, for the same reason: a stay is
+ * filed on one Day and covers several, and the `accommodation_booking` embed above can only return
+ * the ones filed here. `editorBookingForNight` in `nights.ts` filters this with the sheet's own
+ * `coversNight`. The shape is the embed's plus the three columns that question reads, so a booking
+ * filed here draws exactly what it drew before. `day!inner(tour_id)` is what scopes it.
+ */
+export const EDITOR_NIGHT_BOOKING_COLUMNS = `
+  id, day_id, check_in_local, check_out_local,
+  confirmation_code, room_count, notes, visibility, created_at,
+  accommodation(name, address),
+  accommodation_booking_person(id, room, person(id, full_name)),
+  day!inner(tour_id)
+`;
+
+/**
  * One Person on a Travel leg or in a room (M2-22).
  *
  * `person` is nullable because the embed is: `travel_person` names a Person the reader may not be
@@ -108,6 +125,13 @@ export type EditorBooking = {
   visibility: Visibility;
   accommodation: { name: string; address: string | null } | null;
   accommodation_booking_person: EditorBookingPerson[];
+};
+
+/** A booking as the HOTEL card reads it across the Tour: where it is filed, and when it runs. */
+export type EditorNightBooking = EditorBooking & {
+  day_id: string;
+  check_in_local: string | null;
+  check_out_local: string | null;
 };
 
 export type EditorDay = {
