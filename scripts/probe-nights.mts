@@ -345,6 +345,29 @@ check(
   "filed-here",
 );
 
+/**
+ * **A booking filed here and dated on other nights stays on its own Day's editor** — the one place
+ * the editor and the sheet answer differently, on purpose (PR #52's review). Filed on the 3rd and
+ * dated 5–7 Sep, it covers the 5th and 6th, whose editors draw it read-only and link back to the
+ * 3rd; dropping it on the 3rd left a record no screen could edit. Aimed: the sheet's
+ * `bookingsForNight` alone returns nothing here, so filtering with it before the pick — the first
+ * version of this function — reddens this case.
+ */
+check(
+  "a booking dated away from its own Day is still drawn there",
+  editorBookingForNight(
+    [
+      {
+        ...booking("d3", "2026-09-05T15:00:00", "2026-09-07T11:00:00"),
+        id: "dated-away",
+        created_at: "2026-11-01T00:00:00",
+      },
+    ],
+    day("d3", "2026-09-03"),
+  )?.id ?? null,
+  "dated-away",
+);
+
 console.log(`\n${ran - failed} passed, ${failed} failed`);
 
 if (failed > 0) {

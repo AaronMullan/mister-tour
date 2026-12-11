@@ -17,7 +17,7 @@ import { shareLinksFor } from "@/lib/tour/share-admin";
 import { dayAndMonthLabel, fullDateLabel, parseCalendarDate, weekdayLabel } from "@/lib/tour/dates";
 import { placeOf, titleOf } from "@/lib/tour/day-list";
 import { inScheduleOrder, inTravelOrder } from "@/lib/tour/day-sheet";
-import { editorBookingForNight } from "@/lib/tour/nights";
+import { coversNight, editorBookingForNight } from "@/lib/tour/nights";
 
 import { ChevronLeftIcon } from "../../../icons";
 import { AssignmentList, type Candidate } from "./assignment-list";
@@ -205,6 +205,11 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
     }));
   const booking = editorBookingForNight(nightBookings, day);
   /* The Day a covering booking is filed on, when that is not this one — the card says which. */
+  /*
+   * A booking filed here whose dates are on other nights (PR #52's review) is still drawn and still
+   * editable — this is the only editor that owns it — but the card says so rather than drawing it
+   * as if it were tonight's. `editorBookingForNight` records why it is a candidate at all.
+   */
   const filedOn =
     booking && booking.day_id !== day.id
       ? {
@@ -301,7 +306,13 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
 
         <div className="grid gap-6 px-7 pt-4 pb-8 md:grid-cols-2">
           <VenueCard dayId={id} venue={day.venue} place={placeOf(day)} directory={contacts} />
-          <HotelCard dayId={id} booking={booking} filedOn={filedOn} candidates={candidates} />
+          <HotelCard
+            dayId={id}
+            booking={booking}
+            filedOn={filedOn}
+            datedElsewhere={booking !== null && filedOn === null && !coversNight(booking, day)}
+            candidates={candidates}
+          />
         </div>
 
         <div className="border-rule-soft border-t px-7 py-5">
@@ -428,15 +439,22 @@ function HotelCard({
   dayId,
   booking,
   filedOn,
+  datedElsewhere,
   candidates,
 }: {
   dayId: string;
   booking: EditorNightBooking | null;
   filedOn: { id: string; date: string | null } | null;
+  datedElsewhere: boolean;
   candidates: Candidate[];
 }) {
   const editable = booking !== null && filedOn === null;
   const filedDate = filedOn?.date ? parseCalendarDate(filedOn.date) : null;
+  const stayDates = [booking?.check_in_local, booking?.check_out_local].map((stamp) => {
+    const date = stamp ? parseCalendarDate(stamp.slice(0, 10)) : null;
+
+    return date ? dayAndMonthLabel(date) : "?";
+  });
   const guests = (booking?.accommodation_booking_person ?? []).flatMap((guest) =>
     guest.person
       ? [guest.room ? `${guest.person.full_name} (${guest.room})` : guest.person.full_name]
@@ -476,6 +494,12 @@ function HotelCard({
                 .filter(Boolean)
                 .join(" · ") || "No details yet"}
             </p>
+            {datedElsewhere && (
+              <p className="text-unresolved text-14 text-pretty">
+                Filed on this day, but its dates — {stayDates[0]} to {stayDates[1]} — do not include
+                this night, so the sheet does not show it here.
+              </p>
+            )}
 
             {filedOn ? (
               <div className="border-rule-soft mt-1 flex flex-col gap-1.5 border-t pt-2.5">

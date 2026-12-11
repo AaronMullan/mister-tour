@@ -111,16 +111,25 @@ export function bookingsForNight<T extends NightBooking>(bookings: T[], day: Nig
  * only the bookings filed on its Day, so on the fixture Tue 1 Sep said "Nothing booked for this
  * night" while the sheet for the same Day showed the Seaward Beach Hotel, filed on 31 Aug and
  * running to the 2nd. The sheet had shipped that exact bug and fixed it in M2-45; the editor was
- * left behind. So "is this night booked?" is `bookingsForNight` here as there, and this function
- * decides only which of the covering bookings the one card draws.
+ * left behind. So "is this night booked?" is `coversNight` here as on the sheet, and this function
+ * decides which booking the one card draws — with the one exception below.
  *
  * **Filed on this Day first**, because that is the one this editor may change: a booking filed on
  * another Day is shown read-only, since a visibility flip or a guest added from here would change
  * every other night of the stay too. Then oldest first, then id, so two loads of the same URL hang
  * the card's controls on the same record — the reason the editor sorted before this existed.
  *
- * `npm run probe:nights` holds the check that fails when this and the sheet disagree — measured by
- * swapping the body for a `day_id` filter, the pre-M2-75 editor, which reddens it.
+ * **A booking filed here is a candidate even when its dates do not cover this night**, and that is
+ * the one place the editor and the sheet answer differently, on purpose. A booking filed on the 3rd
+ * and dated 5–7 Sep is hidden on the 3rd's sheet and covers the 5th and 6th, whose editors draw it
+ * read-only and point back to the 3rd — so the 3rd's editor is the only screen that can change it,
+ * and dropping it there left a record no screen could reach. PR #52's review caught that this
+ * function did exactly that before this sentence was written; the card says the dates are
+ * elsewhere, and #51 owns whether anything else should flag the record.
+ *
+ * `npm run probe:nights` holds the check that fails when this and the sheet disagree on the
+ * fixture — measured by swapping the body for a `day_id` filter, the pre-M2-75 editor, which
+ * reddens it — and the case that fails when a booking dated away from its Day is dropped.
  */
 export function editorBookingForNight<T extends NightBooking & { id: string; created_at: string }>(
   bookings: T[],
@@ -129,12 +138,14 @@ export function editorBookingForNight<T extends NightBooking & { id: string; cre
   const filedHere = (booking: T) => (booking.day_id === day.id ? 0 : 1);
 
   return (
-    [...bookingsForNight(bookings, day)].sort(
-      (a, b) =>
-        filedHere(a) - filedHere(b) ||
-        a.created_at.localeCompare(b.created_at) ||
-        a.id.localeCompare(b.id),
-    )[0] ?? null
+    bookings
+      .filter((booking) => booking.day_id === day.id || coversNight(booking, day))
+      .sort(
+        (a, b) =>
+          filedHere(a) - filedHere(b) ||
+          a.created_at.localeCompare(b.created_at) ||
+          a.id.localeCompare(b.id),
+      )[0] ?? null
   );
 }
 
