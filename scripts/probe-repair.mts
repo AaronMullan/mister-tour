@@ -5,7 +5,7 @@
  * the interesting half is the refusals. M2-15 measured one recoverable failure — the model answering
  * `{"items": "{\"items\": [ … ]}"}`, a JSON string where the array belongs, whose content is correct
  * and complete — and the fix unwraps that one shape and hands the result to the same
- * `PROPOSALS.safeParse` the SDK already ran. The danger is not that the unwrap is wrong today; it is
+ * `ANSWER.safeParse` the SDK already ran. The danger is not that the unwrap is wrong today; it is
  * that somebody later replaces the parse with a cast, or widens the shape test to "try harder", and
  * an extraction starts proposing whatever the model happened to emit.
  *
@@ -144,7 +144,7 @@ const CASES: { what: string; text: string | undefined; items: number | "n"; why:
       items: JSON.stringify({ items: [{ ...ONE_ITEM, target: "setlist" }] }),
     }),
     items: "n",
-    why: "THE LOAD-BEARING ONE: unwrapping must not skip the discriminated union",
+    why: "THE LOAD-BEARING ONE: unwrapping must not skip the target enum",
   },
   {
     what: "a double-encoded envelope proposing a column no target has",
@@ -186,7 +186,7 @@ let failed = 0;
 for (const { what, text, items, why } of CASES) {
   /*
    * A throw is a failing case rather than the end of the run, and that is not defensive coding for
-   * its own sake — it is what the falsification run needs. Replacing `PROPOSALS.safeParse` with a
+   * its own sake — it is what the falsification run needs. Replacing `ANSWER.safeParse` with a
    * cast, which is exactly the regression this file exists to catch, makes the function hand back a
    * bare array; reading `.items.length` off it threw, the process died on case five, and the three
    * cases that carry the argument never ran. Now the same edit prints FAIL against each of them by

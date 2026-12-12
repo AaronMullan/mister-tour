@@ -1155,7 +1155,12 @@ export type Proposal = Proposals["items"][number];
  * 68 across the ten targets, and `@ai-sdk/anthropic` uses native structured outputs only for a
  * schema with 10 or fewer optional properties. Above that it falls back to a forced tool named
  * `json`, and on that path the model wrote `"$FUNCTION_NAME":"json"` into 6 of 16 answers to a
- * one-line instruction (M2-71, #39). The API's own limits, measured one `outputFormat` call per
+ * one-line instruction (M2-71, #39). **This shape did not leave that path**: `generateText` below
+ * still asks for the forced tool, so the stray key is not ruled out by construction. UNVERIFIED:
+ * why it stopped. It was in no answer of this shape across both full `probe:eval` passes (180 runs)
+ * and 33 captured runs of that instruction, against 4 of 90 and 6 of 16 on the old shape, and if it
+ * comes back it is a `schema_violation` as before, since `repairDoubleEncodedProposals` does not
+ * handle it. The API's own limits, measured one `outputFormat` call per
  * candidate shape on 2026-12-11 and in #53's comment: **24 optional parameters, 16 union-typed
  * parameters** (a nullable field counts, so the 20 nullable `on_day`/`target_id` across ten
  * branches were already over it), **and a compiled-grammar size** that refused one typed branch
@@ -1318,11 +1323,11 @@ export const ANSWER = z
  * the caller on the path it was already on. This function itself coerces nothing. Note what
  * that sentence is and is not about — the *response* is by definition one the schema rejected, or
  * this function would never have been called; what is guaranteed is the value handed back. The one
- * thing that would break it is somebody replacing the parse with a cast, which is what four of
+ * thing that would break it is somebody replacing the parse with a cast, which is what five of
  * `npm run probe:repair`'s cases exist to catch.
  *
  * **Only the one shape.** `items` has to be a string; a violation that is anything else — a missing
- * field, a target that is not in the union, a truncated document — is the model getting the job
+ * field, a target that is not one of `CHANGESET_TARGETS`, a truncated document — is the model getting the job
  * wrong and is reported as it was before. Measured on 8 calls of a 24-item advance: one violation,
  * of exactly this shape, unwrapping to 27 items that validate. A bare array inside the string is
  * not handled because it has never been seen; it would fail validation and be reported, which is
