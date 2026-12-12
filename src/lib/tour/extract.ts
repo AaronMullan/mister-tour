@@ -1166,11 +1166,17 @@ export type Proposal = Proposals["items"][number];
  *
  * **One branch per distinct value schema, description included**, which is what keeps every
  * `.describe()` above in front of the model. Columns that share one share a branch whose `column`
- * is the enum of their names: 44 names in 12 branches today, the largest being 21 bare strings,
- * 6 handle columns and 4 wall times (`npm run probe:wire` prints the totals). What that costs is
- * the target-to-column tie, which the grammar no longer carries: a `kind` on a travel item is
- * representable, and is refused by `PROPOSALS`'s `strictObject` after the conversion, as a schema
- * violation, exactly as an unknown key always was.
+ * is the enum of their names (`npm run probe:wire` prints the totals).
+ *
+ * **Each name is qualified by its table — `person.full_name`, `venue_person.role` — and that is
+ * measured, not tidy.** The first version listed bare column names, one enum across every table,
+ * and the tie between a column and its table went with the per-target branches. On
+ * `person-not-on-file` the model then wrote `role: "Box office"` on the new Person, a column only
+ * `venue_person` has, and `PROPOSALS` refused the whole answer: 4 of 5 runs in a full
+ * `probe:eval` pass, and 2 of 2 replayed, where the per-target schema had scored 5 of 5. The prefix
+ * puts the tie back in front of the model. The grammar does not enforce it: a `venue.name` on an
+ * event item is representable and is refused after the conversion as a schema violation, which is
+ * what an unknown key always was.
  *
  * **Nothing about "not proposed" changes.** A column absent from the list is absent from the
  * object. Clearing a field is no more expressible than it was: no column above has ever been
@@ -1195,7 +1201,7 @@ const COLUMN_BRANCHES = (() => {
           : inner;
       const key = JSON.stringify(z.toJSONSchema(schema, { io: "input" }));
       const group = groups.get(key) ?? { schema, names: [] };
-      if (!group.names.includes(column)) group.names.push(column);
+      group.names.push(`${target}.${column}`);
       groups.set(key, group);
     }
   }
@@ -1233,14 +1239,24 @@ function toProposals(
     items: wire.items.map((item, index) => {
       const proposed: Record<string, unknown> = {};
       for (const pair of item.proposed as { column: string; value: unknown }[]) {
-        if (Object.hasOwn(proposed, pair.column)) {
+        const dot = pair.column.indexOf(".");
+        const table = pair.column.slice(0, dot);
+        const column = pair.column.slice(dot + 1);
+        if (table !== item.target) {
           context.addIssue({
             code: "custom",
             path: ["items", index, "proposed"],
-            message: `${pair.column} is proposed twice`,
+            message: `${pair.column} is not a column of ${item.target}`,
           });
         }
-        proposed[pair.column] = pair.value;
+        if (Object.hasOwn(proposed, column)) {
+          context.addIssue({
+            code: "custom",
+            path: ["items", index, "proposed"],
+            message: `${column} is proposed twice`,
+          });
+        }
+        proposed[column] = pair.value;
       }
       /*
        * **`day_id` from `on_day` on a create that left it out**, because on a create they are the
@@ -1456,8 +1472,9 @@ const INSTRUCTIONS = [
   "`venue/1`. The rule above stands — never invent a handle for something you are creating. To",
   "refer instead to a record proposed earlier in your own list, write `item/<n>`, counting your",
   "items from 1. A booking at an Accommodation this same Source introduces is",
-  '`{"target": "accommodation_booking", "proposed": [{"column": "day_id", "value": "day/3"},',
-  '{"column": "accommodation_id", "value": "item/1"}]}` where item 1 creates the Accommodation —',
+  '`{"target": "accommodation_booking", "proposed": [{"column": "accommodation_booking.day_id",',
+  '"value": "day/3"}, {"column": "accommodation_booking.accommodation_id", "value": "item/1"}]}`',
+  "where item 1 creates the Accommodation —",
   "the Day is an existing handle, because a",
   "booking belongs to a Day that is already above. Order your items so anything referred to comes",
   "first.",
