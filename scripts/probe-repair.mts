@@ -16,9 +16,10 @@
  * the ones whose text is a well-formed double-encoded envelope and whose *contents* are wrong — the
  * bare inner array, the unknown `target`, the `proposed` naming `organization_id`, a column on the
  * wrong target (M2-78), and the extra inner key. Re-measured for M2-78 with the parse replaced by a
- * cast: exactly those five FAIL. The wrong-target case is also the only one that fails when the
- * `.pipe(PROPOSALS)` is dropped from `ANSWER`, because the list form's column enum spans every
- * target and only `PROPOSALS` still ties a column to its table. The other seven guard the shape test
+ * cast: exactly those five FAIL. **The wrong-target case is held twice over**, by the prefix check
+ * in `toProposals` and by the `.pipe(PROPOSALS)` after it: removing either one alone leaves it
+ * refused, 15 passed both times, so neither is proven load-bearing by this file —
+ * `npm run probe:wire` aims a case at the prefix check alone. The other seven guard the shape test
  * instead, which is a different regression and also worth having.
  *
  * **The positive case is a capture, not a hand-written one** — verbatim but for M2-69's
@@ -34,8 +35,8 @@
  * the double encoding it exists to exercise is still the model's.
  *
  * **A second since: M2-78 made `proposed` a list of `{column, value}` pairs**, so each item's
- * object was rewritten as that list, in the model's own key order, by a script that parsed each
- * one-line item and re-serialised it. Key order within items and the line breaks between them are
+ * object was rewritten as that list, in the model's own key order and with each column qualified by
+ * the item's own target, by a script that parsed each one-line item and re-serialised it. Key order within items and the line breaks between them are
  * unchanged.
  *
  * `npm run probe:repair`, gating the App job in CI through `probe:pure`, which discovers it (M2-50)
@@ -69,9 +70,9 @@ const ONE_ITEM = {
   target_id: null,
   operation: "create",
   proposed: [
-    { column: "day_id", value: "day/4" },
-    { column: "kind", value: "set" },
-    { column: "starts_at_local", value: "20:00" },
+    { column: "event.day_id", value: "day/4" },
+    { column: "event.kind", value: "set" },
+    { column: "event.starts_at_local", value: "20:00" },
   ],
 };
 
@@ -152,7 +153,7 @@ const CASES: { what: string; text: string | undefined; items: number | "n"; why:
         items: [
           {
             ...ONE_ITEM,
-            proposed: [...ONE_ITEM.proposed, { column: "organization_id", value: "org/1" }],
+            proposed: [...ONE_ITEM.proposed, { column: "event.organization_id", value: "org/1" }],
           },
         ],
       }),
@@ -164,7 +165,7 @@ const CASES: { what: string; text: string | undefined; items: number | "n"; why:
     what: "a double-encoded envelope putting a column on the wrong target",
     text: JSON.stringify({ items: JSON.stringify({ items: [{ ...ONE_ITEM, target: "travel" }] }) }),
     items: "n",
-    why: "the list form loses the target-to-column tie, so PROPOSALS' strictObject has to hold it",
+    why: "the list form's column enum spans every table, so the conversion has to hold the tie",
   },
   {
     what: "a double-encoded envelope carrying a second key",

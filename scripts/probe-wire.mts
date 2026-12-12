@@ -26,6 +26,7 @@
  * - fill without checking `DAY_BOUND`: the venue case fails;
  * - fill even when `day_id` is present: the disagreeing-`day_id` case fails;
  * - drop the duplicate-column issue: the duplicate case fails;
+ * - drop the check that a column's table prefix is the item's target: the cross-table case fails;
  * - stop carrying a description written after `.optional()` across: the description case fails,
  *   naming `event.location` and `accommodation_booking.check_in_local` / `check_out_local`.
  *
@@ -105,7 +106,7 @@ for (const target of targets) {
   const name = (props.target as Node).const as string;
   for (const [column, spec] of Object.entries((props.proposed as Node).properties as Node)) {
     const want = (spec as Node).description;
-    const on = branchOf.get(column) ?? [];
+    const on = branchOf.get(`${name}.${column}`) ?? [];
     if (on.length !== 1 || on[0].description !== want) lost.push(`${name}.${column}`);
   }
 }
@@ -132,8 +133,8 @@ function wire(target: string, operation: string, onDay: string | null, proposed:
   };
 }
 const SOUNDCHECK: Pair[] = [
-  { column: "title", value: "Soundcheck" },
-  { column: "starts_at_local", value: "16:30" },
+  { column: "event.title", value: "Soundcheck" },
+  { column: "event.starts_at_local", value: "16:30" },
 ];
 
 /** The parsed `proposed` of the one item, or null when `ANSWER` refused the answer. */
@@ -144,7 +145,7 @@ function proposedOf(answer: unknown): Record<string, unknown> | null {
 
 {
   const got = proposedOf(
-    wire("event", "create", "day/5", [{ column: "day_id", value: "day/5" }, ...SOUNDCHECK]),
+    wire("event", "create", "day/5", [{ column: "event.day_id", value: "day/5" }, ...SOUNDCHECK]),
   );
   check(
     "a list becomes the object, in the order written",
@@ -163,7 +164,7 @@ function proposedOf(answer: unknown): Record<string, unknown> | null {
 }
 {
   const got = proposedOf(
-    wire("event", "update", "day/5", [{ column: "starts_at_local", value: "16:30" }]),
+    wire("event", "update", "day/5", [{ column: "event.starts_at_local", value: "16:30" }]),
   );
   check(
     "an update with no day_id is not given one — it is not moving",
@@ -180,7 +181,9 @@ function proposedOf(answer: unknown): Record<string, unknown> | null {
   );
 }
 {
-  const got = proposedOf(wire("venue", "create", "day/3", [{ column: "name", value: "The Barn" }]));
+  const got = proposedOf(
+    wire("venue", "create", "day/3", [{ column: "venue.name", value: "The Barn" }]),
+  );
   check(
     "a target with no day_id column is not given one",
     got !== null && !("day_id" in got),
@@ -189,7 +192,7 @@ function proposedOf(answer: unknown): Record<string, unknown> | null {
 }
 {
   const got = proposedOf(
-    wire("event", "create", "day/5", [{ column: "day_id", value: "day/4" }, ...SOUNDCHECK]),
+    wire("event", "create", "day/5", [{ column: "event.day_id", value: "day/4" }, ...SOUNDCHECK]),
   );
   check(
     "a day_id the model wrote is kept even where on_day disagrees — M2-73 refuses that pair",
@@ -199,7 +202,10 @@ function proposedOf(answer: unknown): Record<string, unknown> | null {
 }
 {
   const got = proposedOf(
-    wire("event", "create", "day/5", [...SOUNDCHECK, { column: "title", value: "Line check" }]),
+    wire("event", "create", "day/5", [
+      ...SOUNDCHECK,
+      { column: "event.title", value: "Line check" },
+    ]),
   );
   check(
     "a column proposed twice is refused rather than one of them kept",
@@ -208,8 +214,21 @@ function proposedOf(answer: unknown): Record<string, unknown> | null {
   );
 }
 {
-  const got = proposedOf(wire("travel", "create", "day/5", [{ column: "kind", value: "set" }]));
+  const got = proposedOf(
+    wire("travel", "create", "day/5", [{ column: "event.kind", value: "set" }]),
+  );
   check("a column its target does not have is refused", got === null, JSON.stringify(got));
+}
+
+{
+  const got = proposedOf(
+    wire("accommodation", "create", null, [{ column: "venue.name", value: "The Barn" }]),
+  );
+  check(
+    "a column named for another table is refused even where this table has one by that name",
+    got === null,
+    JSON.stringify(got),
+  );
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
