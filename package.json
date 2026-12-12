@@ -34,6 +34,7 @@
     "probe:repair": "node --import ./scripts/at-register.mjs scripts/probe-repair.mts",
     "probe:zones": "node --import ./scripts/at-register.mjs scripts/probe-zones.mts",
     "probe:on-day": "node --import ./scripts/at-register.mjs scripts/probe-on-day.mts",
+    "probe:wire": "node --import ./scripts/at-register.mjs scripts/probe-wire.mts",
     "probe:grounding": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-grounding.mts",
     "probe:resolve": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-resolve.mts",
     "probe:extract": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-extract.mts",

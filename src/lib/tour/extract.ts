@@ -50,8 +50,12 @@ import {
  * with the day-sheet fixture: see the M2-04 entry in `docs/BACKLOG.md` for the numbers rather than
  * an estimate. **Most of the input is not the tour**, which is the part that surprises: of ~7,950
  * input tokens, the grounding context is ~1,700 and these instructions ~950, so roughly 3,700 are
- * the JSON schema below — measured when it had eight branches, which M2-22 made ten, so the figure
- * is a floor now rather than a reading and the rest is the Source itself — the figure here read
+ * the JSON schema below — measured when it had eight branches, which M2-22 made ten. **M2-78's list
+ * form shrank it**: on "Soundcheck tomorrow at 4:30." against the day-sheet fixture the cached
+ * prefix (schema plus instructions) read 7,949 tokens before and 4,827 after, and the whole request
+ * 11,374 and 8,252, measured off the gateway's `usage` on 2026-12-11 before the three column
+ * descriptions `probe:wire` now guards were restored, so the after figures are a little low. The
+ * rest is the Source itself — the figure here read
  * ~5,000 until M2-12 measured the cached prefix (schema plus instructions) at 4,657 and the
  * subtraction stopped needing to swallow the pasted email — a fixed cost per call that does not grow with the tour. The
  * context does grow, so a 60-date run is roughly eight times its share and still cents, and `usage`
@@ -1090,15 +1094,17 @@ const DAY_BOUND: ReadonlySet<ChangesetTarget> = new Set(
   CHANGESET_TARGETS.filter((target) => "day_id" in REFERENCE_COLUMNS[target]),
 );
 
+const TARGET_ID = z
+  .string()
+  .nullable()
+  .describe("The handle of the record being updated; null when operation is `create`");
+
 /** One branch of the union: an operation against one target, carrying only that table's columns. */
 function proposalFor<T extends ChangesetTarget>(target: T, proposed: (typeof COLUMNS)[T]) {
   return z.strictObject({
     target: z.literal(target),
     on_day: ON_DAY,
-    target_id: z
-      .string()
-      .nullable()
-      .describe("The handle of the record being updated; null when operation is `create`"),
+    target_id: TARGET_ID,
     operation: OPERATION,
     proposed,
   });
@@ -1142,6 +1148,158 @@ export type Proposals = z.infer<typeof PROPOSALS>;
 export type Proposal = Proposals["items"][number];
 
 /**
+ * What the model is asked for: `PROPOSALS` with each `proposed` written as a list of
+ * `{column, value}` pairs, converted back into `PROPOSALS` before anything reads it (M2-78).
+ *
+ * **Why not the sparse object the model used to write.** Every column in that object is optional,
+ * 68 across the ten targets, and `@ai-sdk/anthropic` uses native structured outputs only for a
+ * schema with 10 or fewer optional properties. Above that it falls back to a forced tool named
+ * `json`, and on that path the model wrote `"$FUNCTION_NAME":"json"` into 6 of 16 answers to a
+ * one-line instruction (M2-71, #39). **This shape did not leave that path**: `generateText` below
+ * still asks for the forced tool, so the stray key is not ruled out by construction. UNVERIFIED:
+ * why it stopped. It was in no answer of this shape across both full `probe:eval` passes (180 runs)
+ * and 33 captured runs of that instruction, against 4 of 90 and 6 of 16 on the old shape, and if it
+ * comes back it is a `schema_violation` as before, since `repairDoubleEncodedProposals` does not
+ * handle it. The API's own limits, measured one `outputFormat` call per
+ * candidate shape on 2026-12-11 and in #53's comment: **24 optional parameters, 16 union-typed
+ * parameters** (a nullable field counts, so the 20 nullable `on_day`/`target_id` across ten
+ * branches were already over it), **and a compiled-grammar size** that refused one typed branch
+ * per column at 34 branches and took 20. Making every column required and nullable counts 88
+ * unions, so that candidate was out before it was tried. This list has no optional parameter at
+ * all and four union-typed ones, and it grows by a branch only when a column brings a value schema
+ * no other column has.
+ *
+ * **One branch per distinct value schema, description included**, which is what keeps every
+ * `.describe()` above in front of the model. Columns that share one share a branch whose `column`
+ * is the enum of their names (`npm run probe:wire` prints the totals).
+ *
+ * **Each name is qualified by its table — `person.full_name`, `venue_person.role` — and that is
+ * measured, not tidy.** The first version listed bare column names, one enum across every table,
+ * and the tie between a column and its table went with the per-target branches. On
+ * `person-not-on-file` the model then wrote `role: "Box office"` on the new Person, a column only
+ * `venue_person` has, and `PROPOSALS` refused the whole answer: 4 of 5 runs in a full
+ * `probe:eval` pass, and 2 of 2 replayed, where the per-target schema had scored 5 of 5. The prefix
+ * puts the tie back in front of the model. The grammar does not enforce it: a `venue.name` on an
+ * event item is representable and is refused after the conversion as a schema violation, which is
+ * what an unknown key always was.
+ *
+ * **Nothing about "not proposed" changes.** A column absent from the list is absent from the
+ * object. Clearing a field is no more expressible than it was: no column above has ever been
+ * nullable.
+ */
+const COLUMN_BRANCHES = (() => {
+  const groups = new Map<string, { schema: z.ZodType; names: string[] }>();
+  for (const target of CHANGESET_TARGETS) {
+    for (const [column, field] of Object.entries(
+      COLUMNS[target].shape as Record<string, z.ZodType>,
+    )) {
+      /*
+       * A description written after `.optional()` — `location`, `check_in_local`,
+       * `check_out_local` — sits on the wrapper `declaredSchema` removes, so it is carried across.
+       * Without this those three joined the bare-string branch and the model lost the sentence
+       * `hotel-word-leak` was measured against; `npm run probe:wire` asserts it.
+       */
+      const inner = declaredSchema(field);
+      const schema =
+        field.description !== undefined && inner.description === undefined
+          ? inner.describe(field.description)
+          : inner;
+      const key = JSON.stringify(z.toJSONSchema(schema, { io: "input" }));
+      const group = groups.get(key) ?? { schema, names: [] };
+      group.names.push(`${target}.${column}`);
+      groups.set(key, group);
+    }
+  }
+  return [...groups.values()].map(({ schema, names }) =>
+    z.strictObject({ column: z.enum(names as [string, ...string[]]), value: schema }),
+  );
+})();
+
+/** Every target, in the order `CHANGESET_TARGETS` lists them. */
+const TARGET = z.enum(CHANGESET_TARGETS as unknown as [ChangesetTarget, ...ChangesetTarget[]]);
+
+/**
+ * One item on the wire. **Property order is M2-69's mechanism and is kept**: the Day is written
+ * before the record is chosen. `target` stays first, as it was the discriminator before.
+ */
+const WIRE_ITEM = z.strictObject({
+  target: TARGET,
+  on_day: ON_DAY,
+  target_id: TARGET_ID,
+  operation: OPERATION,
+  proposed: z
+    .array(z.union(COLUMN_BRANCHES as unknown as [z.ZodType, z.ZodType, ...z.ZodType[]]))
+    .describe(
+      "The columns this item proposes, each at most once and only columns its target has; " +
+        "a column left out is not proposed",
+    ),
+});
+
+/** The list form back to the object form, or an issue. Never a cast: `PROPOSALS` judges after. */
+function toProposals(
+  wire: { items: z.infer<typeof WIRE_ITEM>[] },
+  context: z.RefinementCtx,
+): unknown {
+  return {
+    items: wire.items.map((item, index) => {
+      const proposed: Record<string, unknown> = {};
+      for (const pair of item.proposed as { column: string; value: unknown }[]) {
+        const dot = pair.column.indexOf(".");
+        const table = pair.column.slice(0, dot);
+        const column = pair.column.slice(dot + 1);
+        if (table !== item.target) {
+          context.addIssue({
+            code: "custom",
+            path: ["items", index, "proposed"],
+            message: `${pair.column} is not a column of ${item.target}`,
+          });
+        }
+        if (Object.hasOwn(proposed, column)) {
+          context.addIssue({
+            code: "custom",
+            path: ["items", index, "proposed"],
+            message: `${column} is proposed twice`,
+          });
+        }
+        proposed[column] = pair.value;
+      }
+      /*
+       * **`day_id` from `on_day` on a create that left it out**, because on a create they are the
+       * same Day by definition — `ON_DAY` says "the Day this item is on once applied", and M2-73
+       * refuses any item where the two disagree. Measured on the list shape before this line
+       * existed: 22 of 24 creates of "Soundcheck tomorrow at 4:30." named the Day in `on_day` and
+       * not in `proposed`, on both the native and the JSON-tool path (#53), so every one was
+       * refused as "a new event is missing day_id". Not on an update: an update with no `day_id`
+       * is not moving, and inventing one would move it.
+       */
+      if (
+        item.operation === "create" &&
+        DAY_BOUND.has(item.target) &&
+        !Object.hasOwn(proposed, "day_id") &&
+        item.on_day !== null
+      ) {
+        proposed.day_id = item.on_day;
+      }
+      return { ...item, proposed };
+    }),
+  };
+}
+
+/**
+ * The schema handed to the model: the list form in, `Proposals` out. The AI SDK converts a zod
+ * schema with `io: "input"` (`zod4Schema` in `@ai-sdk/provider-utils`), so the model is shown
+ * `WIRE_ITEM` and the value returned is what `PROPOSALS` admitted.
+ */
+export const ANSWER = z
+  .strictObject({
+    items: z
+      .array(WIRE_ITEM)
+      .describe("Every change this Source describes, in the order they should be applied"),
+  })
+  .transform(toProposals)
+  .pipe(PROPOSALS);
+
+/**
  * Undo one layer of double encoding, or say the answer was unusable (M2-15).
  *
  * **The defect this exists for, measured rather than described.** On a long advance the model
@@ -1160,15 +1318,16 @@ export type Proposal = Proposals["items"][number];
  *
  * **Every value it returns is one `PROPOSALS` would have admitted**, which is the whole argument
  * for it being safe, and it is a property of the code rather than a promise: the unwrapped value
- * goes through the same `PROPOSALS.safeParse` the SDK ran, and a failure returns null and leaves
- * the caller on the path it was already on. Nothing here coerces, fills in or reshapes. Note what
+ * goes through the same `ANSWER.safeParse` the SDK ran — the same list-to-object conversion and
+ * `day_id` fill, then the same `PROPOSALS` judgment (M2-78) — and a failure returns null and leaves
+ * the caller on the path it was already on. This function itself coerces nothing. Note what
  * that sentence is and is not about — the *response* is by definition one the schema rejected, or
  * this function would never have been called; what is guaranteed is the value handed back. The one
- * thing that would break it is somebody replacing the parse with a cast, which is what four of
+ * thing that would break it is somebody replacing the parse with a cast, which is what five of
  * `npm run probe:repair`'s cases exist to catch.
  *
  * **Only the one shape.** `items` has to be a string; a violation that is anything else — a missing
- * field, a target that is not in the union, a truncated document — is the model getting the job
+ * field, a target that is not one of `CHANGESET_TARGETS`, a truncated document — is the model getting the job
  * wrong and is reported as it was before. Measured on 8 calls of a 24-item advance: one violation,
  * of exactly this shape, unwrapping to 27 items that validate. A bare array inside the string is
  * not handled because it has never been seen; it would fail validation and be reported, which is
@@ -1193,7 +1352,7 @@ export function repairDoubleEncodedProposals(text: string | undefined): Proposal
   if (typeof envelope !== "object" || envelope === null || Array.isArray(envelope)) return null;
 
   /*
-   * Exactly one key, because `PROPOSALS` is a `strictObject` and the response is being judged, not
+   * Exactly one key, because `ANSWER` is a `strictObject` and the response is being judged, not
    * just its payload. Raised by PR #55's review, which measured the omission:
    * `{"items":"{\"items\":[]}","junk":1}` repaired, where the SDK had rejected the identical
    * response outright. The value handed back was still schema-valid, so nothing unsafe ever reached
@@ -1213,7 +1372,7 @@ export function repairDoubleEncodedProposals(text: string | undefined): Proposal
     return null;
   }
 
-  const validated = PROPOSALS.safeParse(unwrapped);
+  const validated = ANSWER.safeParse(unwrapped);
   return validated.success ? validated.data : null;
 }
 
@@ -1318,8 +1477,10 @@ const INSTRUCTIONS = [
   "`venue/1`. The rule above stands — never invent a handle for something you are creating. To",
   "refer instead to a record proposed earlier in your own list, write `item/<n>`, counting your",
   "items from 1. A booking at an Accommodation this same Source introduces is",
-  '`{"target": "accommodation_booking", "proposed": {"day_id": "day/3", "accommodation_id":',
-  '"item/1"}}` where item 1 creates the Accommodation — the Day is an existing handle, because a',
+  '`{"target": "accommodation_booking", "proposed": [{"column": "accommodation_booking.day_id",',
+  '"value": "day/3"}, {"column": "accommodation_booking.accommodation_id", "value": "item/1"}]}`',
+  "where item 1 creates the Accommodation —",
+  "the Day is an existing handle, because a",
   "booking belongs to a Day that is already above. Order your items so anything referred to comes",
   "first.",
   "",
@@ -1962,7 +2123,18 @@ export async function extractChangeset(
   try {
     const result = await generateText({
       model: EXTRACTION_MODEL,
-      providerOptions: EXTRACTION_ROUTING,
+      providerOptions: {
+        ...EXTRACTION_ROUTING,
+        /*
+         * **The forced JSON tool, chosen rather than defaulted to (M2-78).** `ANSWER` has no
+         * optional parameter, so `auto` would now pick native structured outputs, and native
+         * decoding put "Soundcheck tomorrow at 4:30." on the wrong night in 11 of 16 runs against
+         * 0 of 8 on this path with the same schema and the same prompt (measured 2026-12-11, #53).
+         * UNVERIFIED: why. Moving to native is a follow-up, measured against M2-74 (#45), not a
+         * flag flip.
+         */
+        anthropic: { structuredOutputMode: "jsonTool" },
+      },
       /*
        * `instructions` rather than `system`, which AI SDK 7 renamed — both work and `instructions`
        * wins where they disagree, per the bundled migration guide. It is an object here rather than
@@ -1971,7 +2143,8 @@ export async function extractChangeset(
        * **What the breakpoint buys, measured rather than estimated.** Anthropic caches by prefix in
        * the order tools, then system, then messages, so a breakpoint at the end of the system
        * message covers the JSON schema below as well — eight branches when this was measured, ten
-       * since M2-22, so the cached region is larger than the figure and the figure is not re-derived.
+       * since M2-22, and M2-78's list form since, which read 4,827 cached tokens where the ten
+       * branches read 7,949 (see the note at the top of this file). The figures below are M2-12's.
        * Two consecutive calls on the same
        * Source: the first wrote `cache_write_tokens = 4657` and read 0, the second read **4,657 of
        * its 7,769 input tokens** and wrote 0 — 60% of that request.
@@ -2023,7 +2196,7 @@ export async function extractChangeset(
       output: Output.object({
         name: "changeset",
         description: "The changes this Source proposes to the Tour above",
-        schema: PROPOSALS,
+        schema: ANSWER,
       }),
     });
 
