@@ -38,49 +38,91 @@ because a Person usually exists before anyone signs in and email can't identify 
 doesn't break that rule: its Person is created in the same transaction as the link and never
 existed without it. The new rule is narrow and goes in the function that creates the Sandbox, not in
 a comment. That function links only an anonymous account (`is_anonymous` in the JWT), and only to a
-Person it has just created in an organization it has just created. Every other account is still
-linked by an invite and by nothing else. An anonymous account can't claim an invite either.
+Person it has just created in an organization it has just created. An anonymous account can't claim
+an invite. **No invite can be minted inside a Sandbox either**: its visitor is the organization's
+admin, and `create_person_invite` admits any org admin (`20260821120000_person_invite.sql`, granted
+to `authenticated` at line 236, checked at line 197). Without that refusal a visitor could mint an
+invite, send its link to a real person, and have that person's account claimed into a stranger's
+Sandbox. With it, every account that isn't anonymous is still linked by an invite from a real
+organization, and by nothing else.
 
 ## Consequences
 
-**A Sandbox is marked as one, and a few things refuse it in the database.** The organization
-carries an expiry. `create_share_link` refuses a Sandbox, because a Share Link is a public URL
-on our domain, and in a Sandbox it would serve whatever a stranger pasted. The anonymous account
-must not attach an email address to itself. Supabase lets an anonymous user call `updateUser({
-email })`, which sends a confirmation message to any address typed in. That makes it a free mailer
-under our sending domain. UNVERIFIED: whether project settings can switch that off for anonymous
-users, or whether it has to be refused some other way. Measure it before M3-09 opens sign-ins. No
-screen in the app emails an address a user types (checked 2026-12-16: the only `signInWithOtp` is
-on sign-in, with `shouldCreateUser: false`, and invites go out only through `scripts/invite.mts`),
-so this one is the only mailer to close.
+**A Sandbox is marked as one, and some functions refuse it in the database.** The organization
+carries an expiry. `create_share_link` refuses a Sandbox, because a Share Link is a public URL on our
+domain, and in a Sandbox it would serve whatever a stranger pasted. `create_person_invite` refuses
+it for the reason above.
 
-**Spend is capped before the door opens.** M3-09 waits for M2-66 (#33), the per-Person daily cap,
-and a Sandbox's Person is capped by that same mechanism, not by a second one. On top of it goes a
-global daily cap counted over all Sandbox Persons' Model calls. Hitting it returns `/chat`'s
-`not-read` state, and the screen says why. Extraction is paid from the Max plan's $100 a month
-(M3-08). That limits a bad day but doesn't make it free, and #54 records that the gateway pool can
-still be spent through fallback. Supabase's per-IP limit on anonymous sign-ins (`anonymous_users`,
-30 an hour in `supabase/config.toml`) is the first throttle. Whether bot protection is also needed
-in front of it gets decided with numbers from the first week, not in advance.
+**Opening anonymous sign-in opens sign-up, and both are mailers.** Measured on the local stack on
+2026-12-16, by switching settings in `supabase/config.toml` for the run and restoring them after:
 
-**A Sandbox lasts 24 hours, and deleting it is a scheduled job.** That is long enough for a
-visitor to come back to the same Sandbox later in the day, and short enough that a pasted email is
-gone by tomorrow. A Vercel Schedule, next to
-`keepalive`, deletes every expired Sandbox in this order: its Sources' files through the Storage API
-(`storage.protect_delete` refuses a plain `delete`), then the organization and everything under it,
-then the anonymous authentication account. A visitor's pasted email stays stored for the life of
-the Sandbox and no longer. The start screen says so before anything is pasted.
+- Anonymous sign-in is refused (`422 signup_disabled`) unless sign-ups are on, at
+  `[auth] enable_signup`. With sign-ups on, `signInWithOtp` called with `shouldCreateUser: true`
+  creates an account and sends "Your Mister Tour sign-in link" to any address. Anyone can make that
+  call with the publishable key, which ships to every browser. The app's `shouldCreateUser: false`
+  only governs the app's own form. That is the local default today. **UNVERIFIED: production's
+  "Allow new users to sign up" setting.** If it is on, this mailer is open on production now,
+  separately from M3-09. Checking it means reading the dashboard, not calling the API, because the
+  call sends an email.
+- With email confirmations on, an anonymous account can call `updateUser({ email })` with any
+  address. Each call sent "Confirm your new email address" to that address: six mails to six
+  addresses in about 15 seconds from one session. That happened even though the local `email_sent`
+  limit is 2 an hour. **UNVERIFIED: whether production's limit applies where the local one did
+  not.**
+- With confirmations off (the local default), the first `updateUser({ email })` sent nothing. It
+  converted the anonymous account into a permanent one, confirmed at whatever unregistered address
+  it typed. That squats the address, which is a different harm from mailing it. An address already
+  registered is refused (`422 email_exists`).
 
-**Copying the Tour is a function, not the seed.** `seed.sql` and `fixtures/day-sheet.sql` hardcode
-their UUIDs, so a Sandbox is made by a `security definer` function that copies the demo
-organization's Tour and maps every id to a new one. It is in `public` for the same reason as the
-invite functions: it has to be callable over PostgREST.
+No project setting turns either of these off while leaving anonymous sign-in on. So M3-09 refuses
+them some other way, before sign-ins open. The candidates are Supabase's auth hooks: a
+before-user-created hook that admits only anonymous accounts, and a send-email hook that refuses to
+mail on behalf of an anonymous account. **UNVERIFIED: that the hooks fire on these paths.** Outside
+Supabase Auth, the app sends no email to an address a user types (checked 2026-12-16: the only
+`signInWithOtp` call is the sign-in form, and invites go out only through `scripts/invite.mts`).
+
+**Spend is capped before the door opens, and the per-Person cap is not what caps it.** M3-09 waits
+for M2-66 (#33), and a Sandbox's Person is capped by that mechanism, not by a second one. But every
+visit is a new anonymous account with a new allowance. With 30 anonymous sign-ins an hour per IP
+(`anonymous_users` in `supabase/config.toml`), one address gets 30 allowances an hour. The bound
+that holds is a global daily cap across all Sandboxes, so it can't be counted from `model_call`:
+that table's `organization_id` is `on delete cascade` (`20260824230000_model_call.sql`), so deleting
+a Sandbox deletes its Model calls, and a count over them would fall halfway through the day. Visitor
+spend goes in a record that outlives the Sandbox. Hitting the cap returns `/chat`'s `not-read` state,
+and the screen says why. Extraction is paid from the Max plan's $100 a month (M3-08). That limits a
+bad day but doesn't make it free, and #54 records that the gateway pool can still be spent through
+fallback. Whether bot protection is also needed is decided with numbers from the first week, not in
+advance.
+
+**A Sandbox lasts 24 hours, and deleting it is a scheduled job.** That is long enough for a visitor
+to come back to the same Sandbox later in the day. A Vercel Schedule, running hourly, does three
+things. It marks an expired Sandbox closed, so RLS refuses writes to it, which stops an upload from
+landing after its files are gone. It deletes the Sandbox's Sources' files through the Storage API
+(`storage.protect_delete` refuses a plain `delete`), then the organization and everything under it.
+Separately, it deletes every anonymous authentication account older than 24 hours, whether or not it
+ever made a Sandbox, so a bot or a run that failed halfway can't leave accounts behind. A pasted
+email is kept for 24 hours plus the time until the next run that succeeds, and the start screen says
+so before anything is pasted. **The job needs the secret key.** Deleting authentication accounts and
+other people's files is beyond any role a session has. No deployed code holds that key today:
+`keepalive` says "Never the secret key", and AGENTS.md keeps it out of default paths on purpose.
+Putting it in production for this one job is a change M3-09 makes knowingly, and it goes in the job
+and nowhere else.
+
+**Copying the Tour is a function, and it copies a fixed list.** `seed.sql` and
+`fixtures/day-sheet.sql` hardcode their UUIDs, so a Sandbox is made by a `security definer`
+function that copies and gives every row a new id. It is in `public` for the same reason as the
+invite functions: it has to be callable over PostgREST. It copies the Tour, its Days, Events,
+Venues, Travel, Accommodation, People and their `tour_person` rows, as the seed and fixture
+define them. It never copies `person.auth_user_id`, Sources, Changesets, Model calls, Share Links
+or invites, any of which would let the presenter account into every Sandbox or leak what the
+presenter pasted into the demo since M3-08. The new table list for this goes in `rls.sql` with the
+others.
 
 **The demo reset has to know about Sandboxes.** Its checks expect no authentication accounts, one
-organization and an empty bucket, and none of those is true while Sandboxes are live. Either
-it deletes Sandboxes first using the scheduled job's path, or it spares them. Deciding which is part
-of M3-09. `rls.sql` gains a population: a Sandbox Person reads their own organization and nothing
-from the demo or from another Sandbox.
+organization and an empty bucket, and none of those is true while Sandboxes are live. Either it
+deletes Sandboxes first using the scheduled job's path, or it spares them. Deciding which is part of
+M3-09. `rls.sql` gains a population: a Sandbox Person reads their own organization and nothing from
+the demo or from another Sandbox.
 
 **Each anonymous account has exactly one Person.** `private.current_person_id()` picks the oldest
 Person on an account. That only causes trouble when one account has Persons in several
