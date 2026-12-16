@@ -60,10 +60,15 @@ it for the reason above.
   `[auth] enable_signup`. With sign-ups on, `signInWithOtp` called with `shouldCreateUser: true`
   creates an account and sends "Your Mister Tour sign-in link" to any address. Anyone can make that
   call with the publishable key, which ships to every browser. The app's `shouldCreateUser: false`
-  only governs the app's own form. That is the local default today. **UNVERIFIED: production's
-  "Allow new users to sign up" setting.** If it is on, this mailer is open on production now,
-  separately from M3-09. Checking it means reading the dashboard, not calling the API, because the
-  call sends an email.
+  only governs the app's own form. That is the local default today, and production's too:
+  `GET /auth/v1/settings` with the publishable key, which is read-only and answered the local stack
+  in line with its config, returned `disable_signup: false` and `mailer_autoconfirm: false` for
+  production on 2026-12-16. So the call is very likely a mailer on production now, separately from
+  M3-09. That is inferred from the local measurement and the matching settings; production wasn't
+  called, because the call sends an email. Sign-ups can be off until M3-09 opens the door. With
+  them off locally, an admin invite was sent, accepted and re-sent, and a confirmed account got its
+  sign-in link. The one path refused was a sign-in link to an invited account that hadn't yet
+  accepted its invite.
 - With email confirmations on, an anonymous account can call `updateUser({ email })` with any
   address. Each call sent "Confirm your new email address" to that address: six mails to six
   addresses in about 15 seconds from one session. That happened even though the local `email_sent`
