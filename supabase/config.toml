@@ -180,8 +180,8 @@ refresh_token_reuse_interval = 10
 # Allow/disallow new user signups to your project.
 # Off (M3-17): with it on, anyone holding the publishable key can call signInWithOtp with
 # shouldCreateUser: true and have this project email any address. Admin invites work with it off.
-# Production's dashboard setting is turned off once M3-17 deploys. Anonymous sign-in (M3-09,
-# ADR 0007) needs it back on.
+# Production's is a dashboard switch, turned off after M3-17 deploys (#62). Anonymous sign-in
+# (M3-09, #9) needs it back on, and was measured to be refused without it.
 enable_signup = false
 # Allow/disallow anonymous sign-ins to your project.
 enable_anonymous_sign_ins = false

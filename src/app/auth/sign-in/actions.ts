@@ -39,8 +39,7 @@ export async function sendMagicLink(
        * invited gets no email and no account — which is exactly what the screen promises: "if
        * your address isn't on a tour yet, the link won't sign you in."
        *
-       * The account is created by the invite, and the invite is M1c-02. Until it exists, the only
-       * accounts that can sign in are ones made by hand — see "Signing in" in AGENTS.md.
+       * The account is created by the invite (M1c-02, `npm run invite`).
        */
       shouldCreateUser: false,
     },
@@ -64,8 +63,10 @@ export async function sendMagicLink(
    * client this action uses: an unknown address returned `otp_disabled`, a confirmed account was sent
    * its link, and an invitee who had not accepted returned `422 signup_disabled`. With sign-ups on,
    * the same invitee was sent a link. So with sign-ups off that person is told "check your email" and
-   * gets nothing. Their invite email is still their way in, and re-running the invite sends a fresh
-   * one. Sign-ups are off because with them on, anyone holding the publishable key can call
+   * gets nothing. Their invite email is their way in only while its link is live — an hour for the
+   * sign-in half locally (`otp_expiry`), or less if a mail scanner opens it — and a dead invite link
+   * lands on `?error=invite`, which tells them to ask for the invite again rather than to use this
+   * form; re-running the invite sends a fresh one. Sign-ups are off because with them on, anyone holding the publishable key can call
    * `signInWithOtp` with `shouldCreateUser: true` themselves and have us email any address — this
    * option governs only this form.
    *

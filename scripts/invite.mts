@@ -24,8 +24,8 @@
  *      working the moment a corrected one is sent.
  *   3. Mints a new invite and gets its plaintext token back exactly once.
  *   4. Brings the authentication account into being and mails the link. Sign-in creates no
- *      accounts (`shouldCreateUser: false`), and the project's sign-ups are off (M3-17), so this
- *      is the only thing that can. `inviteUserByEmail` is an admin call and works with sign-ups
+ *      accounts (`shouldCreateUser: false`), and once the project's sign-ups are off (M3-17,
+ *      #62) this is the only thing that can. `inviteUserByEmail` is an admin call and works with sign-ups
  *      off, measured on the local stack.
  *
  * The account may already exist — someone re-invited, or made by hand while following AGENTS.md.

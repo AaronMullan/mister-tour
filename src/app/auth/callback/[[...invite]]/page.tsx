@@ -90,9 +90,12 @@ export default async function CallbackPage({
   );
 
   // The auth server appends `?error=...&error_code=otp_expired` when it rejects a link itself,
-  // before it ever reaches us — so there is nothing to offer to confirm.
+  // before it ever reaches us — so there is nothing to offer to confirm. A dead INVITE link is told
+  // apart (M3-17): a sign-in link requested in its place cannot claim the Person, and with the
+  // project's sign-ups off it is not even sent to an account that has not accepted an invite.
   if (query.get("error")) {
-    redirect("/auth/sign-in?error=link");
+    const { invite } = await params;
+    redirect(invite?.length === 1 ? "/auth/sign-in?error=invite" : "/auth/sign-in?error=link");
   }
 
   const link = readSignInLink(query);
