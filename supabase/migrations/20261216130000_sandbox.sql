@@ -59,9 +59,18 @@ comment on function private.is_sandbox(uuid) is
 
 -- 1 and 2: no Share Link and no invite in a Sandbox ------------------------------------------------
 
+-- Security definer, and it has to be. A `security invoker` trigger function runs as whoever wrote the
+-- row, and neither `authenticated` nor `service_role` has usage on `private`, so its call to
+-- `private.is_sandbox` raised `42501 permission denied for schema private` on EVERY write to these
+-- tables, in every organization: revoking a Share Link and `npm run invite` withdrawing an invite
+-- both broke. That was this file's first draft, found by PR #67's review and reproduced on the local
+-- stack. `rls.sql` missed it because PL/pgSQL plans a trigger once per session and the fixtures had
+-- fired it as `postgres` first; it now asserts the class instead (every trigger function in `private`
+-- that reaches `private` is `security definer`).
 create or replace function private.refuse_in_sandbox()
 returns trigger
 language plpgsql
+security definer
 set search_path = ''
 as $$
 begin
@@ -122,6 +131,15 @@ begin
   end if;
 
   if private.is_sandbox(new.organization_id) then
+    -- The one change allowed: `on delete set null` when the account itself is deleted, which is what
+    -- the hourly cleanup does to an anonymous account older than 24 hours whether or not its Sandbox
+    -- has expired yet. By the time the referential action runs, the `auth.users` row is gone. Without
+    -- this, deleting such an account was refused (PR #67's review, reproduced).
+    if tg_op = 'UPDATE' and new.auth_user_id is null
+       and not exists (select 1 from auth.users u where u.id = old.auth_user_id) then
+      return new;
+    end if;
+
     if tg_op = 'UPDATE' then
       raise exception 'A Sandbox''s Person keeps the account it was made with'
         using errcode = 'insufficient_privilege';
@@ -158,6 +176,35 @@ comment on function private.guard_person_link() is
 create trigger person_link_guard
   before insert or update on public.person
   for each row execute function private.guard_person_link();
+
+-- And the visitor's Person is not deleted while their Sandbox is. `person_delete_org_admin` lets an
+-- organization admin delete a Person, and the copied demo has a second Tour admin, so
+-- `tour_keeps_an_admin` does not object. Without this a visitor deletes themselves, and
+-- `create_sandbox` makes them a second Sandbox with a fresh Person and a fresh 30 calls, as often as
+-- they like (PR #67's review, reproduced). A Person deleted because their organization was is let
+-- through: the cascade runs after the `organization` row is gone, so `is_sandbox` is false by then.
+create or replace function private.keep_sandbox_visitor()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if old.auth_user_id is not null and private.is_sandbox(old.organization_id) then
+    raise exception 'A Sandbox keeps its visitor'
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  return old;
+end;
+$$;
+
+comment on function private.keep_sandbox_visitor() is
+  'Refuses deleting the Person a Sandbox was made for while the Sandbox exists (ADR 0007).';
+
+create trigger person_keeps_sandbox_visitor
+  before delete on public.person
+  for each row execute function private.keep_sandbox_visitor();
 
 -- The global cap ----------------------------------------------------------------------------------
 

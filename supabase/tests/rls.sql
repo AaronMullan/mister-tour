@@ -2109,7 +2109,10 @@ begin
   begin
     perform public.create_sandbox();
     outcome := 'made';
-  exception when insufficient_privilege then outcome := 'refused';
+  exception when insufficient_privilege then
+    -- 42501 is also what a broken trigger raises (`permission denied for schema private`), so the
+    -- message decides whether this was the rule refusing or the rule failing (PR #67's review).
+    outcome := case when sqlerrm like 'permission denied%' then 'error: ' || sqlerrm else 'refused' end;
   end;
   execute 'set local role none';
   insert into _writes values ('a named account asks for a Sandbox', 'refused', outcome);
@@ -2131,7 +2134,10 @@ begin
   begin
     perform public.create_share_link(sb_day, 'visitor tried this');
     outcome := 'minted';
-  exception when insufficient_privilege then outcome := 'refused';
+  exception when insufficient_privilege then
+    -- 42501 is also what a broken trigger raises (`permission denied for schema private`), so the
+    -- message decides whether this was the rule refusing or the rule failing (PR #67's review).
+    outcome := case when sqlerrm like 'permission denied%' then 'error: ' || sqlerrm else 'refused' end;
   end;
   execute 'set local role none';
   insert into _writes values ('a visitor mints a Share Link', 'refused', outcome);
@@ -2143,7 +2149,10 @@ begin
     insert into public.share_link (organization_id, day_id, token_hash, expires_at)
     values (sandbox, sb_day, encode(sha256('chosen'::bytea), 'hex'), now() + interval '1 day');
     outcome := 'inserted';
-  exception when insufficient_privilege then outcome := 'refused';
+  exception when insufficient_privilege then
+    -- 42501 is also what a broken trigger raises (`permission denied for schema private`), so the
+    -- message decides whether this was the rule refusing or the rule failing (PR #67's review).
+    outcome := case when sqlerrm like 'permission denied%' then 'error: ' || sqlerrm else 'refused' end;
   end;
   execute 'set local role none';
   insert into _writes values ('a visitor writes a Share Link row', 'refused', outcome);
@@ -2152,7 +2161,10 @@ begin
   begin
     perform public.create_person_invite(sb_person, 'somebody@example.test');
     outcome := 'minted';
-  exception when insufficient_privilege then outcome := 'refused';
+  exception when insufficient_privilege then
+    -- 42501 is also what a broken trigger raises (`permission denied for schema private`), so the
+    -- message decides whether this was the rule refusing or the rule failing (PR #67's review).
+    outcome := case when sqlerrm like 'permission denied%' then 'error: ' || sqlerrm else 'refused' end;
   end;
   execute 'set local role none';
   insert into _writes values ('a visitor mints an invite', 'refused', outcome);
@@ -2163,7 +2175,10 @@ begin
     values (sandbox, sb_person, 'somebody@example.test',
             encode(sha256('chosen-invite'::bytea), 'hex'), now() + interval '1 day');
     outcome := 'inserted';
-  exception when insufficient_privilege then outcome := 'refused';
+  exception when insufficient_privilege then
+    -- 42501 is also what a broken trigger raises (`permission denied for schema private`), so the
+    -- message decides whether this was the rule refusing or the rule failing (PR #67's review).
+    outcome := case when sqlerrm like 'permission denied%' then 'error: ' || sqlerrm else 'refused' end;
   end;
   execute 'set local role none';
   insert into _writes values ('a visitor writes an invite row', 'refused', outcome);
@@ -2176,7 +2191,10 @@ begin
     update public.person set auth_user_id = au_lurker where id = sb_person;
     get diagnostics n = row_count;
     outcome := n || ' linked';
-  exception when insufficient_privilege then outcome := 'refused';
+  exception when insufficient_privilege then
+    -- 42501 is also what a broken trigger raises (`permission denied for schema private`), so the
+    -- message decides whether this was the rule refusing or the rule failing (PR #67's review).
+    outcome := case when sqlerrm like 'permission denied%' then 'error: ' || sqlerrm else 'refused' end;
   end;
   execute 'set local role none';
   insert into _writes values ('a visitor links another account in their Sandbox', 'refused', outcome);
@@ -2188,7 +2206,10 @@ begin
     insert into public.person (organization_id, full_name, auth_user_id)
     values (sandbox, 'Planted', au_visitor2);
     outcome := 'inserted';
-  exception when insufficient_privilege then outcome := 'refused';
+  exception when insufficient_privilege then
+    -- 42501 is also what a broken trigger raises (`permission denied for schema private`), so the
+    -- message decides whether this was the rule refusing or the rule failing (PR #67's review).
+    outcome := case when sqlerrm like 'permission denied%' then 'error: ' || sqlerrm else 'refused' end;
   end;
   execute 'set local role none';
   insert into _writes values ('a visitor adds a Person with an account', 'refused', outcome);
@@ -2198,7 +2219,10 @@ begin
   begin
     insert into public.person (organization_id, full_name) values (sandbox, 'Added by a visitor');
     outcome := 'inserted';
-  exception when insufficient_privilege then outcome := 'refused';
+  exception when insufficient_privilege then
+    -- 42501 is also what a broken trigger raises (`permission denied for schema private`), so the
+    -- message decides whether this was the rule refusing or the rule failing (PR #67's review).
+    outcome := case when sqlerrm like 'permission denied%' then 'error: ' || sqlerrm else 'refused' end;
   end;
   execute 'set local role none';
   insert into _writes values ('a visitor adds a Person with no account', 'inserted', outcome);
@@ -2212,7 +2236,10 @@ begin
     update public.person set auth_user_id = au_lurker where id = p_crew;
     get diagnostics n = row_count;
     outcome := n || ' linked';
-  exception when insufficient_privilege then outcome := 'refused';
+  exception when insufficient_privilege then
+    -- 42501 is also what a broken trigger raises (`permission denied for schema private`), so the
+    -- message decides whether this was the rule refusing or the rule failing (PR #67's review).
+    outcome := case when sqlerrm like 'permission denied%' then 'error: ' || sqlerrm else 'refused' end;
   end;
   execute 'set local role none';
   insert into _writes values ('an admin links an anonymous account to a Person', 'refused', outcome);
@@ -2233,7 +2260,10 @@ begin
   begin
     outcome := coalesce(
       case when public.claim_person_invite(inv_token) = p_claimable then 'linked' end, 'null');
-  exception when insufficient_privilege then outcome := 'refused';
+  exception when insufficient_privilege then
+    -- 42501 is also what a broken trigger raises (`permission denied for schema private`), so the
+    -- message decides whether this was the rule refusing or the rule failing (PR #67's review).
+    outcome := case when sqlerrm like 'permission denied%' then 'error: ' || sqlerrm else 'refused' end;
   end;
   execute 'set local role none';
   insert into _writes values ('an anonymous account claims an invite', 'refused', outcome);
@@ -2321,20 +2351,74 @@ begin
     update public.person set auth_user_id = null where auth_user_id = au_visitor;
     get diagnostics n = row_count;
     outcome := n || ' unlinked';
-  exception when insufficient_privilege then outcome := 'refused';
+  exception when insufficient_privilege then
+    -- 42501 is also what a broken trigger raises (`permission denied for schema private`), so the
+    -- message decides whether this was the rule refusing or the rule failing (PR #67's review).
+    outcome := case when sqlerrm like 'permission denied%' then 'error: ' || sqlerrm else 'refused' end;
   end;
   execute 'set local role none';
   insert into _writes values ('a visitor unlinks their own account', 'refused', outcome);
+
+  -- Nor do they delete themselves, which would let `create_sandbox` make them another Sandbox with a
+  -- fresh Person and a fresh per-Person cap (PR #67's review).
+  set local role authenticated;
+  begin
+    delete from public.person where auth_user_id = au_visitor;
+    get diagnostics n = row_count;
+    outcome := n || ' deleted';
+  exception when insufficient_privilege then
+    outcome := case when sqlerrm like 'permission denied%' then 'error: ' || sqlerrm else 'refused' end;
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor deletes their own Person', 'refused', outcome);
+
+  -- The hourly cleanup deletes anonymous accounts older than 24 hours whether or not their Sandbox
+  -- has expired, and `on delete set null` is an update the link guard has to let through.
+  perform set_config('request.jwt.claims', '', true);
+  begin
+    delete from auth.users where id = au_visitor;
+    get diagnostics n = row_count;
+    outcome := n || ' deleted';
+  exception when others then outcome := 'error: ' || sqlerrm;
+  end;
+  insert into _writes values ('the cleanup deletes a live Sandbox''s account', '1 deleted', outcome);
 
   -- Deleting a Sandbox, which the hourly cleanup will do, takes its `model_call` rows and leaves the
   -- global count where it was. That is the whole reason the count is not taken from `model_call`.
   select count(*) into ledger_used from private.sandbox_model_call
    where created_at > now() - interval '24 hours';
   delete from public.organization where id = sandbox;
+  -- The second Sandbox still has its visitor linked, so this is the cascade that has to get past
+  -- `keep_sandbox_visitor`: it runs after the organization row is gone.
+  begin
+    delete from public.organization where id = (select v from _fx where k = 'sandbox2');
+    get diagnostics n = row_count;
+    outcome := n || ' deleted';
+  exception when others then outcome := 'error: ' || sqlerrm;
+  end;
+  insert into _writes values ('deleting a Sandbox deletes its visitor too', '1 deleted', outcome);
   select count(*) into n from private.sandbox_model_call
    where created_at > now() - interval '24 hours';
   insert into _writes values ('deleting a Sandbox leaves its calls counted',
                               ledger_used::text, n::text);
+
+  -- Trigger functions that reach `private` -------------------------------------------------------
+  -- A `security invoker` trigger function runs as whoever wrote the row, and no session role has
+  -- usage on `private`, so one that calls into it fails every write to its table. This suite cannot
+  -- catch that by writing: PL/pgSQL plans a trigger once per session, and once the fixtures have
+  -- fired it as `postgres` the plan is reused for every role after (PR #67's review, which is how
+  -- `refuse_in_sandbox` first shipped). So it asserts the class from the catalog.
+  insert into _writes
+  select 'invoker trigger functions that call into private', '(none)',
+         coalesce(string_agg(distinct p.proname, ', '), '(none)')
+  from pg_trigger t
+  join pg_proc p on p.oid = t.tgfoid
+  join pg_namespace n on n.oid = p.pronamespace
+  where not t.tgisinternal
+    and t.tgrelid in (select c.oid from pg_class c
+                      join pg_namespace cn on cn.oid = c.relnamespace where cn.nspname = 'public')
+    and not p.prosecdef
+    and p.prosrc ~* 'private\.';
 
   -- The copy's column lists -------------------------------------------------------------------------
   -- `create_sandbox` names every column it copies, so a column added to one of these tables later is
