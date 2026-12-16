@@ -52,12 +52,24 @@ export async function sendMagicLink(
    * for this tour, one address at a time, and the answer to that question is nobody's business
    * from a logged-out page.
    *
-   * Two error codes are swallowed to hold that line, and the second one is the interesting one.
+   * Three error codes are swallowed to hold that line, and the last two are the interesting ones.
    *
    * `otp_disabled` is what `shouldCreateUser: false` returns for an address Supabase has never
    * seen — the obvious half.
    *
-   * `over_email_send_rate_limit` is the half that is easy to miss, and it made an earlier version
+   * `signup_disabled` is what an invited account that has not yet accepted its invite gets once
+   * the project's sign-ups are off (M3-17). It is the same leak in a narrower shape: reporting it
+   * would tell a logged-out page which addresses hold a pending invite. Measured on the local stack
+   * on 2026-12-16, with `[auth] enable_signup` set to false for the run, through the publishable
+   * client this action uses: an unknown address returned `otp_disabled`, a confirmed account was sent
+   * its link, and an invitee who had not accepted returned `422 signup_disabled`. With sign-ups on,
+   * the same invitee was sent a link. So with sign-ups off that person is told "check your email" and
+   * gets nothing. Their invite email is still their way in, and re-running the invite sends a fresh
+   * one. Sign-ups are off because with them on, anyone holding the publishable key can call
+   * `signInWithOtp` with `shouldCreateUser: true` themselves and have us email any address — this
+   * option governs only this form.
+   *
+   * `over_email_send_rate_limit` is the one that is easy to miss, and it made an earlier version
    * of this file an enumeration oracle despite the paragraph above. Supabase's send limiter is
    * *per user*, so it can only ever fire for an address that has an account. Reporting it — even
    * as a neutral-sounding "too many links requested" — meant two submits of the same address
@@ -70,7 +82,12 @@ export async function sendMagicLink(
    * left. `AuthError` carries only a message, a code and a status, so nothing logged here names
    * the address.
    */
-  if (error && error.code !== "otp_disabled" && error.code !== "over_email_send_rate_limit") {
+  if (
+    error &&
+    error.code !== "otp_disabled" &&
+    error.code !== "signup_disabled" &&
+    error.code !== "over_email_send_rate_limit"
+  ) {
     console.error("[sign-in] signInWithOtp failed", error);
     return {
       status: "error",
