@@ -755,7 +755,13 @@ because the invite token rides as a path segment) and `supabase/migrations/*_per
   who was written to.
 - **Sign-in creates no accounts** (`shouldCreateUser: false`). An address nobody has invited gets
   no email — and the same "check your email" back, because the alternative is a logged-out form
-  that answers whether a given person works for this tour.
+  that answers whether a given person works for this tour. **That option governs the form and
+  nothing else**: the publishable key ships to every browser, and with the project's sign-ups on,
+  anyone can call `signInWithOtp` with `shouldCreateUser: true` themselves and have us mail any
+  address (measured locally, M3-17). So sign-ups belong off: `[auth] enable_signup` in
+  `supabase/config.toml` is, and production's "Allow new users to sign up" is a dashboard switch
+  that M3-17 (#62) turns off after it deploys — until that issue is closed, assume it is on. The
+  admin invite works with them off. Read production's value with `GET /auth/v1/settings` and the publishable key; it is read-only and reports `disable_signup`.
 - **The two invite functions are `security definer` in `public`, not `private`.** They have to be
   callable over PostgREST and `private` is not an exposed schema, exactly as `create_share_link` is.
   The rule about who may invite still lives in the database, so the admin screen that turns up

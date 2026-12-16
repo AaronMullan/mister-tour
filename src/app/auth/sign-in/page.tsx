@@ -21,8 +21,10 @@ export const metadata: Metadata = {
 export default async function SignInPage({ searchParams }: PageProps<"/auth/sign-in">) {
   // Set by the callback when a link could not be verified: expired, already used, or opened by a
   // mail scanner before its owner got to it.
+  // `invite` when the dead link was an invite (M3-17), whose repair is a fresh invite.
   const { error } = await searchParams;
   const hasLinkError = error === "link";
+  const hasInviteError = error === "invite";
 
   return (
     <>
@@ -44,8 +46,14 @@ export default async function SignInPage({ searchParams }: PageProps<"/auth/sign
           That link has expired or has already been used. Request another one below.
         </AuthNotice>
       )}
+      {hasInviteError && (
+        <AuthNotice live={false}>
+          That invite link has expired or has already been used. Ask your tour manager to send the
+          invite again. If you have signed in before, request a link below.
+        </AuthNotice>
+      )}
 
-      <SignInForm deferFocus={hasLinkError} />
+      <SignInForm deferFocus={hasLinkError || hasInviteError} />
 
       <div className="border-rule-soft flex items-start gap-2.5 border-t pt-3">
         <InfoIcon />
