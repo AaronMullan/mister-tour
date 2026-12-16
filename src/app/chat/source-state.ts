@@ -1,3 +1,4 @@
+import type { ModelCallCap } from "@/lib/tour/model-call";
 import type { UploadProblem } from "@/lib/tour/upload";
 import { MAX_IMAGE_BYTES, MAX_PDF_BYTES, fileSizeLabel } from "@/lib/tour/upload";
 
@@ -136,18 +137,31 @@ export function uploadMessage(problem: UploadProblem, size: number): string {
 /**
  * The cap was reached, so the Source is saved and nothing read it (M2-66). It is `not-read` and says
  * why, as ADR 0007 asks. It names a wait rather than "try again", because trying again before then
- * gets this same answer.
+ * gets this same answer. Which cap matters to the reader: their own is something they spent, and the
+ * Sandboxes' is the demo's for the day, spent by everybody trying it (M3-09).
  *
  * Relative, not a clock time. The server does not know the reader's zone, and the Day's zone would be
  * the wrong one for somebody who is not on that Day. Rounded up, so "in about 2 hours" is never
  * earlier than the truth.
  */
-export function capReachedMessage(cap: number, freesAt: Date, now: Date): string {
+export function capReachedMessage(
+  cap: number,
+  freesAt: Date,
+  now: Date,
+  whose: ModelCallCap,
+): string {
   const minutes = Math.max(1, Math.ceil((freesAt.getTime() - now.getTime()) / 60_000));
   const wait =
     minutes < 60
       ? `in ${minutes} minute${minutes === 1 ? "" : "s"}`
       : `in about ${Math.ceil(minutes / 60)} hour${Math.ceil(minutes / 60) === 1 ? "" : "s"}`;
+
+  if (whose === "sandboxes") {
+    return (
+      `It's saved, but the demo has used all ${cap} reads it gets in 24 hours, across everybody ` +
+      `trying it, so nothing read it. Send it again ${wait}.`
+    );
+  }
 
   return (
     `It's saved, but you've used all ${cap} reads you get in 24 hours, so nothing read it. ` +

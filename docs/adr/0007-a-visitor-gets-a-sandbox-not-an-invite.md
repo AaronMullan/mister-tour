@@ -48,10 +48,18 @@ organization, and by nothing else.
 
 ## Consequences
 
-**A Sandbox is marked as one, and some functions refuse it in the database.** The organization
+**A Sandbox is marked as one, and some writes refuse it in the database.** The organization
 carries an expiry. `create_share_link` refuses a Sandbox, because a Share Link is a public URL on our
 domain, and in a Sandbox it would serve whatever a stranger pasted. `create_person_invite` refuses
-it for the reason above.
+it for the reason above. **The refusal is on the tables, not only in those functions**, which is
+what the first draft of this paragraph said: `share_link_insert_admin` and
+`person_invite_insert_org_admin` admit an admin's own insert, with a token hash they chose, so a
+function-only refusal leaves both open (found building it, `20261216130000_sandbox.sql`). The same
+goes for `person.auth_user_id`, which `person_update_org_admin` lets an organization admin write by
+hand. Every visitor is an organization admin, so a trigger holds the account links: a Sandbox has
+one account, the anonymous one it was made for, set when its Person is inserted and never changed,
+and an anonymous account is never linked outside its Sandbox. `supabase/tests/rls.sql` asserts each,
+and each assertion was seen to fail with its rule removed.
 
 **Opening anonymous sign-in opens sign-up, and both are mailers.** Measured on the local stack on
 2026-12-16, by switching settings in `supabase/config.toml` for the run and restoring them after:
@@ -169,7 +177,11 @@ and nowhere else.
 function that copies and gives every row a new id. It is in `public` for the same reason as the
 invite functions: it has to be callable over PostgREST. It copies the Tour, its Days, Events,
 Venues, Travel, Accommodation, People and their `tour_person` rows, as the seed and fixture
-define them. It never copies `person.auth_user_id`, Sources, Changesets, Model calls, Share Links
+define them. As built, it copies every row of the demo organization in
+those tables plus the Act, venue contacts and who is on which Travel and booking: the organization
+is what every composite key is closed over, so the copy cannot point outside itself, and the demo's
+venue contact is on no Tour. The visitor becomes the copy of the demo's tour manager, the Person the
+presenter account is linked to. It never copies `person.auth_user_id`, Sources, Changesets, Model calls, Share Links
 or invites, any of which would let the presenter account into every Sandbox or leak what the
 presenter pasted into the demo since M3-08. The new table list for this goes in `rls.sql` with the
 others.

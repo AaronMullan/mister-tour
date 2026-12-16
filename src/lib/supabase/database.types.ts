@@ -661,18 +661,21 @@ export type Database = {
           created_at: string
           id: string
           name: string
+          sandbox_expires_at: string | null
           updated_at: string
         }
         Insert: {
           created_at?: string
           id?: string
           name: string
+          sandbox_expires_at?: string | null
           updated_at?: string
         }
         Update: {
           created_at?: string
           id?: string
           name?: string
+          sandbox_expires_at?: string | null
           updated_at?: string
         }
         Relationships: []
@@ -1337,6 +1340,7 @@ export type Database = {
           invite_token: string
         }[]
       }
+      create_sandbox: { Args: never; Returns: string }
       create_share_link: {
         Args: { p_day_id: string; p_expires_in?: string; p_label?: string }
         Returns: {

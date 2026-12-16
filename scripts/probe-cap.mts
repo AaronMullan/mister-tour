@@ -126,6 +126,15 @@ try {
       capped ? `cap ${thrown.cap}, frees ${thrown.freesAt.toISOString()}` : String(thrown),
     );
 
+    // The message arrives as the function raised it, which is how the two caps are told apart
+    // (M3-09). The Sandboxes' cap cannot be reached from here, since the probe's account is not
+    // anonymous; `rls.sql` asserts its message in the database.
+    check(
+      "it is the caller's own cap, not the Sandboxes'",
+      capped && thrown.whose === "person",
+      capped ? thrown.whose : String(thrown),
+    );
+
     if (capped) {
       const hours = (thrown.freesAt.getTime() - Date.now()) / 3600_000;
       check(
@@ -154,8 +163,20 @@ for (const [minutes, wait] of [
   [61, "in about 2 hours."],
   [23 * 60 + 59, "in about 24 hours."],
 ] as const) {
-  const message = capReachedMessage(30, at(minutes), now);
+  const message = capReachedMessage(30, at(minutes), now, "person");
   check(`${minutes} minutes reads "${wait}"`, message.endsWith(wait), message);
+}
+
+// Whose cap it was is in the sentence, since only one of the two is the reader's own doing.
+{
+  const own = capReachedMessage(30, at(90), now, "person");
+  const demo = capReachedMessage(60, at(90), now, "sandboxes");
+  check("the reader's own cap says it is theirs", own.includes("you've used all 30"), own);
+  check(
+    "the Sandboxes' cap says it is the demo's",
+    demo.includes("the demo has used all 60") && demo.endsWith("in about 2 hours."),
+    demo,
+  );
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

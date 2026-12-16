@@ -21,6 +21,7 @@
 --   share_link_expired  logged out, holding a Share Link whose expires_at has passed
 --   share_link_revoked  logged out, holding a Share Link with revoked_at set
 --   anon                logged out with no token at all
+--   visitor             an anonymous account with a Sandbox of its own (M3-09, ADR 0007)
 --
 -- `person_invite` (M1c-02) joins them as a thirteenth table, and the claim itself is exercised in
 -- the write block: a valid token links an account to the Person it names, and an expired, revoked,
@@ -42,6 +43,16 @@
 -- the point of keeping them is that the next tour benefits from the last one's notes. What
 -- stranger does not see is any Tour, Day, Event, booking or Travel. And `share_link` sees exactly
 -- one Day — not the Day after it, and not one booking or one Travel row on the Day it does see.
+--
+-- `visitor` (M3-09) is measured differently from everyone else, because what it reads is a copy of
+-- the demo and the demo is not the same database to database: CI has `seed.sql` and not the Day
+-- Sheet fixture, production has both and whatever the presenter approved since. So the measure loop
+-- counts, for `visitor`, every organization EXCEPT their own Sandbox (the two fixture organizations,
+-- the demo, and a second visitor's Sandbox) and expects zero everywhere. What they read of their own
+-- is asserted in the Sandbox block near the end, against counts taken from the demo at run time.
+-- Every other population counts the demo and both Sandboxes too, so a policy that let a named
+-- account into one would move a number above. THE SUITE NEEDS THE DEMO: `create_sandbox` copies it,
+-- so a database without `seed.sql` fails at the fixtures with "There is no demo Tour to copy".
 
 begin;
 
@@ -257,6 +268,55 @@ begin
 end;
 $$;
 
+-- Sandboxes (M3-09) ------------------------------------------------------------------------------
+-- Made the way a visitor makes one, through `create_sandbox` as the anonymous account, and not
+-- written as `postgres`, so the measure loop reads what the function really produced. Three
+-- anonymous accounts: two with a Sandbox each, and `lurker`, who signed in and made none, which is
+-- every visit's state for the moment between the two calls and what a stray account looks like.
+-- Anonymous accounts carry no email, as Supabase's do.
+
+do $$
+declare
+  au_visitor  uuid := gen_random_uuid();
+  au_visitor2 uuid := gen_random_uuid();
+  au_lurker   uuid := gen_random_uuid();
+  au_presenter uuid := gen_random_uuid();
+  t1 uuid;
+  t2 uuid;
+begin
+  insert into auth.users (id, is_anonymous) values
+    (au_visitor, true), (au_visitor2, true), (au_lurker, true);
+
+  -- A named account on one of the demo's People, the way the presenter account is on production, so
+  -- that "a Sandbox's accounts" below can fail in CI, whose demo has nobody signed in. Marisol Vance,
+  -- the seed's other admin, and not Rae Okafor: Rae's copy is the visitor's own. No address, so it
+  -- cannot collide with one somebody invited (see AGENTS.md on the addresses this suite owns).
+  insert into auth.users (id, is_anonymous) values (au_presenter, false);
+  update public.person set auth_user_id = au_presenter
+   where id = 'b1a5e000-0000-4000-8000-000000000006' and auth_user_id is null;
+
+  perform set_config('request.jwt.claims', json_build_object(
+    'sub', au_visitor, 'role', 'authenticated', 'is_anonymous', true)::text, true);
+  set local role authenticated;
+  t1 := public.create_sandbox();
+  execute 'set local role none';
+
+  perform set_config('request.jwt.claims', json_build_object(
+    'sub', au_visitor2, 'role', 'authenticated', 'is_anonymous', true)::text, true);
+  set local role authenticated;
+  t2 := public.create_sandbox();
+  execute 'set local role none';
+  perform set_config('request.jwt.claims', '', true);
+
+  insert into _fx values
+    ('au_visitor', au_visitor), ('au_visitor2', au_visitor2), ('au_lurker', au_lurker),
+    ('sandbox_tour', t1), ('sandbox2_tour', t2),
+    ('sandbox', (select organization_id from public.tour where id = t1)),
+    ('sandbox2', (select organization_id from public.tour where id = t2)),
+    ('demo', 'b1a5e000-0000-4000-8000-000000000001');
+end;
+$$;
+
 -- Expected read counts ---------------------------------------------------------------------------
 
 create temporary table _expected (population text, subject text, expected bigint) on commit drop;
@@ -357,10 +417,11 @@ insert into _expected (population, subject, expected) values
   -- no grant on either table either, which the catalog assertion below is what actually pins.
   ('share_link', 'travel_person', 0), ('share_link', 'accommodation_booking_person', 0);
 
--- Expired, revoked and tokenless all see nothing anywhere.
+-- Expired, revoked and tokenless all see nothing anywhere. So does a visitor, of everything the
+-- loop counts for them, which is every organization but their own Sandbox (see the header).
 insert into _expected (population, subject, expected)
 select p, s, 0
-from unnest(array['share_link_expired', 'share_link_revoked', 'anon']) p
+from unnest(array['share_link_expired', 'share_link_revoked', 'anon', 'visitor']) p
 cross join unnest(array[
   'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
   'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite', 'source',
@@ -375,7 +436,11 @@ create temporary table _actual (population text, subject text, actual bigint, no
 
 do $$
 declare
-  orgs uuid[] := array[(select v from _fx where k = 'org_a'), (select v from _fx where k = 'org_b')];
+  -- The demo and both Sandboxes as well as the two fixture organizations, so that a named account
+  -- reading into either would move a number. `visitor` counts all of these but their own.
+  all_orgs uuid[] := array(select v from _fx
+                           where k in ('org_a', 'org_b', 'demo', 'sandbox', 'sandbox2'));
+  orgs uuid[];
   tables text[] := array[
     'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
     'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite',
@@ -384,7 +449,7 @@ declare
   ];
   pops text[] := array[
     'admin', 'crew', 'stranger', 'outsider',
-    'share_link', 'share_link_expired', 'share_link_revoked', 'anon'
+    'share_link', 'share_link_expired', 'share_link_revoked', 'anon', 'visitor'
   ];
   pop text;
   tbl text;
@@ -407,7 +472,12 @@ begin
       when 'crew'     then json_build_object('sub', (select v from _fx where k = 'au_crew'),     'role', 'authenticated')::text
       when 'stranger' then json_build_object('sub', (select v from _fx where k = 'au_stranger'), 'role', 'authenticated')::text
       when 'outsider' then json_build_object('sub', (select v from _fx where k = 'au_outsider'), 'role', 'authenticated')::text
+      when 'visitor'  then json_build_object('sub', (select v from _fx where k = 'au_visitor'),  'role', 'authenticated', 'is_anonymous', true)::text
       else '' end;
+
+    orgs := case when pop = 'visitor'
+                 then array_remove(all_orgs, (select v from _fx where k = 'sandbox'))
+                 else all_orgs end;
 
     -- Exactly the shape PostgREST puts in request.headers, so the suite exercises the real path.
     headers := case pop
@@ -1431,7 +1501,7 @@ begin
   ) c;
 
   insert into _writes
-  select 'public routines granting service_role execute', '11 of 11',
+  select 'public routines granting service_role execute', '12 of 12',
          count(*) filter (where granted)::text || ' of ' || count(*)::text
          || coalesce(', missing: ' || string_agg(proname, ', ') filter (where not granted), '')
   from (
@@ -1922,6 +1992,380 @@ begin
 
   perform set_config('request.jwt.claims', '', true);
   perform set_config('storage.allow_delete_query', 'false', true);
+end;
+$$;
+
+-- Sandboxes (M3-09, ADR 0007) ----------------------------------------------------------------------
+-- What a visitor reads of their own Sandbox, what `create_sandbox` copied and did not, the things an
+-- organization admin may do that a visitor may not, and the global cap. The reads of everything else
+-- are the `visitor` zeroes in the measure loop.
+--
+-- Copy counts are taken from the demo at run time, not written down, for the reason the header
+-- gives: the demo differs between CI, a local stack and production.
+
+do $$
+declare
+  demo        uuid := (select v from _fx where k = 'demo');
+  sandbox     uuid := (select v from _fx where k = 'sandbox');
+  sb_tour     uuid := (select v from _fx where k = 'sandbox_tour');
+  au_visitor  uuid := (select v from _fx where k = 'au_visitor');
+  au_lurker   uuid := (select v from _fx where k = 'au_lurker');
+  au_visitor2 uuid := (select v from _fx where k = 'au_visitor2');
+  au_admin    uuid := (select v from _fx where k = 'au_admin');
+  org_a       uuid := (select v from _fx where k = 'org_a');
+  p_crew      uuid := (select v from _fx where k = 'p_crew');
+  tour        uuid := (select v from _fx where k = 'tour');
+  visitor_claims text := json_build_object(
+    'sub', au_visitor, 'role', 'authenticated', 'is_anonymous', true)::text;
+  copied text[] := array[
+    'act', 'tour', 'day', 'event', 'venue', 'venue_person', 'accommodation',
+    'accommodation_booking', 'accommodation_booking_person', 'travel', 'travel_person',
+    'person', 'tour_person'
+  ];
+  not_copied text[] := array[
+    'source', 'changeset', 'changeset_item', 'model_call', 'share_link', 'person_invite', 'day_view'
+  ];
+  tbl text;
+  n_demo bigint;
+  n_sandbox bigint;
+  n bigint;
+  outcome text;
+  sb_day uuid;
+  sb_person uuid;
+  p_claimable uuid;
+  inv_token text := 'test-invite-anon-' || gen_random_uuid();
+  ledger_cap int := private.sandbox_model_call_daily_cap();
+  ledger_used int;
+  ledger_oldest timestamptz;
+  ledger_frees text;
+  ledger_message text;
+  call_id uuid;
+begin
+  -- The copy ---------------------------------------------------------------------------------------
+  -- Every row of the thirteen tables, and none of the seven. Counted as `postgres`, so this is what
+  -- the function wrote and not what a policy lets anybody see.
+  foreach tbl in array copied loop
+    execute format('select count(*) from public.%I where organization_id = $1', tbl)
+      into n_demo using demo;
+    execute format('select count(*) from public.%I where organization_id = $1', tbl)
+      into n_sandbox using sandbox;
+    insert into _writes values ('a Sandbox copies the demo''s ' || tbl, n_demo::text, n_sandbox::text);
+  end loop;
+
+  foreach tbl in array not_copied loop
+    execute format('select count(*) from public.%I where organization_id = $1', tbl)
+      into n_sandbox using sandbox;
+    insert into _writes values ('a Sandbox copies no ' || tbl, '0', n_sandbox::text);
+  end loop;
+
+  -- The demo has at least one of what matters, or the equalities above prove nothing. `seed.sql`
+  -- alone gives a Tour, Days and two People.
+  select count(*) into n from public.day where organization_id = demo;
+  insert into _writes values ('the demo a Sandbox is copied from has Days', 'yes',
+                              case when n > 0 then 'yes' else 'no' end);
+
+  -- One account in the Sandbox, the visitor's, on the copy of the demo's tour manager. The
+  -- presenter's link is not copied, whether or not this database has one.
+  insert into _writes
+  select 'a Sandbox''s accounts', au_visitor::text,
+         coalesce(string_agg(p.auth_user_id::text, ', '), '(none)')
+  from public.person p where p.organization_id = sandbox and p.auth_user_id is not null;
+
+  insert into _writes
+  select 'a Sandbox''s visitor is its Tour''s admin', 'admin', coalesce(min(tp.access::text), '(none)')
+  from public.tour_person tp
+  join public.person p on p.id = tp.person_id
+  where tp.tour_id = sb_tour and p.auth_user_id = au_visitor;
+
+  insert into _writes
+  select 'a Sandbox expires in a day', 'yes',
+         case when o.sandbox_expires_at between now() + interval '23 hours 59 minutes'
+                                            and now() + interval '24 hours'
+              then 'yes' else coalesce(o.sandbox_expires_at::text, '(null)') end
+  from public.organization o where o.id = sandbox;
+
+  -- What the visitor reads of their own: all of it, since they are its admin. The measure loop's
+  -- zeroes are the other half.
+  perform set_config('request.jwt.claims', visitor_claims, true);
+  set local role authenticated;
+  select count(*) into n from public.day where organization_id = sandbox;
+  execute 'set local role none';
+  select count(*) into n_sandbox from public.day where organization_id = sandbox;
+  insert into _writes values ('a visitor reads their Sandbox''s Days', n_sandbox::text, n::text);
+
+  -- Making one -------------------------------------------------------------------------------------
+
+  perform set_config('request.jwt.claims', visitor_claims, true);
+  set local role authenticated;
+  outcome := case when public.create_sandbox() = sb_tour then 'the same one' else 'another' end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor asks for a second Sandbox', 'the same one', outcome);
+
+  -- A named account never gets one: a Sandbox links an account to a Person without an invite, and
+  -- ADR 0007 allows that for an anonymous account only.
+  perform set_config('request.jwt.claims', json_build_object(
+    'sub', au_admin, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin
+    perform public.create_sandbox();
+    outcome := 'made';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a named account asks for a Sandbox', 'refused', outcome);
+
+  insert into _writes values ('anon may run create_sandbox', 'false',
+    has_function_privilege('anon', 'public.create_sandbox()', 'execute')::text);
+
+  -- What an admin may do and a visitor may not ------------------------------------------------------
+  -- Each of these succeeds for `admin` on their own Tour, which the blocks above assert. Here the
+  -- caller is the admin of their own Sandbox, so the only thing refusing is the Sandbox rule.
+
+  select d.id into sb_day from public.day d where d.tour_id = sb_tour order by d.date limit 1;
+  select p.id into sb_person from public.person p
+   where p.organization_id = sandbox and p.auth_user_id is null order by p.id limit 1;
+
+  perform set_config('request.jwt.claims', visitor_claims, true);
+
+  set local role authenticated;
+  begin
+    perform public.create_share_link(sb_day, 'visitor tried this');
+    outcome := 'minted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor mints a Share Link', 'refused', outcome);
+
+  -- The door `create_share_link` does not use: `share_link_insert_admin` admits a Tour admin's own
+  -- insert, with a hash of a token they chose.
+  set local role authenticated;
+  begin
+    insert into public.share_link (organization_id, day_id, token_hash, expires_at)
+    values (sandbox, sb_day, encode(sha256('chosen'::bytea), 'hex'), now() + interval '1 day');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor writes a Share Link row', 'refused', outcome);
+
+  set local role authenticated;
+  begin
+    perform public.create_person_invite(sb_person, 'somebody@example.test');
+    outcome := 'minted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor mints an invite', 'refused', outcome);
+
+  set local role authenticated;
+  begin
+    insert into public.person_invite (organization_id, person_id, email, token_hash, expires_at)
+    values (sandbox, sb_person, 'somebody@example.test',
+            encode(sha256('chosen-invite'::bytea), 'hex'), now() + interval '1 day');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor writes an invite row', 'refused', outcome);
+
+  -- Linking accounts. `lurker` is anonymous and has no Person, so a rule that only asked "is it
+  -- anonymous?" would let each of these through. What refuses them is that the Sandbox already has
+  -- its one account, and that a link, once made, does not change.
+  set local role authenticated;
+  begin
+    update public.person set auth_user_id = au_lurker where id = sb_person;
+    get diagnostics n = row_count;
+    outcome := n || ' linked';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor links another account in their Sandbox', 'refused', outcome);
+
+  set local role authenticated;
+  begin
+    -- The second visitor's account, not lurker's: should the update above have linked lurker, this
+    -- would fail on the unique key instead and say nothing about the rule.
+    insert into public.person (organization_id, full_name, auth_user_id)
+    values (sandbox, 'Planted', au_visitor2);
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor adds a Person with an account', 'refused', outcome);
+
+  -- A Person with no account, made by a visitor, is ordinary data and still allowed.
+  set local role authenticated;
+  begin
+    insert into public.person (organization_id, full_name) values (sandbox, 'Added by a visitor');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor adds a Person with no account', 'inserted', outcome);
+
+  -- Outside a Sandbox an anonymous account is never linked: not by a real organization's admin
+  -- writing the column, which `person_update_org_admin` otherwise allows...
+  perform set_config('request.jwt.claims', json_build_object(
+    'sub', au_admin, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin
+    update public.person set auth_user_id = au_lurker where id = p_crew;
+    get diagnostics n = row_count;
+    outcome := n || ' linked';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('an admin links an anonymous account to a Person', 'refused', outcome);
+
+  -- ...and not by an invite. A live invite for a Person nobody holds, so that without the rule the
+  -- claim would link and return the Person. Written as `postgres`; the claim is the second
+  -- visitor's, not lurker's, so it does not depend on the case above having refused: had that linked
+  -- lurker into org_a, the claim would answer null for holding a Person there already.
+  insert into public.person (organization_id, full_name, email)
+  values (org_a, 'Fixture Claimable', 'claimable@example.test') returning id into p_claimable;
+  insert into public.person_invite (organization_id, person_id, email, token_hash, expires_at)
+  values (org_a, p_claimable, 'claimable@example.test', private.hash_invite_token(inv_token),
+          now() + interval '1 day');
+
+  perform set_config('request.jwt.claims', json_build_object(
+    'sub', au_visitor2, 'role', 'authenticated', 'is_anonymous', true)::text, true);
+  set local role authenticated;
+  begin
+    outcome := coalesce(
+      case when public.claim_person_invite(inv_token) = p_claimable then 'linked' end, 'null');
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('an anonymous account claims an invite', 'refused', outcome);
+
+  -- The global cap ---------------------------------------------------------------------------------
+  -- Filled to one short across all Sandboxes, counting what is already there, since on production
+  -- real visitors' rows are. One row 25 hours old, which would make the FIRST reservation fail if the
+  -- window were ignored. Written as `postgres`, as `private` is not reachable otherwise.
+  insert into private.sandbox_model_call (id, created_at)
+  values (gen_random_uuid(), now() - interval '25 hours');
+
+  select count(*) into ledger_used from private.sandbox_model_call
+   where created_at > now() - interval '24 hours';
+
+  insert into private.sandbox_model_call (id, created_at)
+  select gen_random_uuid(), now() - interval '1 hour'
+  from generate_series(1, ledger_cap - ledger_used - 1);
+
+  perform set_config('request.jwt.claims', visitor_claims, true);
+  set local role authenticated;
+  begin
+    call_id := public.begin_model_call(sb_tour, 'question', 'anthropic/claude-opus-5');
+    outcome := 'reserved';
+  exception
+    when sqlstate 'PT429' then outcome := 'capped';
+    -- Any other refusal is reported rather than ending the suite: a mutation of a rule above (an
+    -- unlinked visitor is no Person) otherwise stops the run here and hides which case it broke.
+    when others then outcome := 'error: ' || sqlerrm;
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor reserves the Sandboxes'' last call', 'reserved', outcome);
+
+  select case when count(*) = 1 then 'counted' else 'not counted' end into outcome
+  from private.sandbox_model_call where id = call_id;
+  insert into _writes values ('a Sandbox''s call is counted globally', 'counted', outcome);
+
+  select min(created_at) into ledger_oldest from private.sandbox_model_call
+   where created_at > now() - interval '24 hours';
+
+  set local role authenticated;
+  begin
+    perform public.begin_model_call(sb_tour, 'question', 'anthropic/claude-opus-5');
+    outcome := 'reserved';
+  exception when sqlstate 'PT429' then
+    get stacked diagnostics ledger_frees = pg_exception_detail, ledger_message = message_text;
+    outcome := 'capped';
+  when others then outcome := 'error: ' || sqlerrm;
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor reserves past the Sandboxes'' cap', 'capped', outcome);
+  -- The message is the contract `src/lib/tour/model-call.ts` reads to tell this cap from the
+  -- visitor's own, so it is asserted word for word.
+  insert into _writes values ('the Sandboxes'' cap says which cap',
+                              'Sandbox model call cap reached', coalesce(ledger_message, '(none)'));
+  insert into _writes values ('the Sandboxes'' cap says when the oldest call ages out',
+                              to_json(ledger_oldest + interval '24 hours') #>> '{}',
+                              coalesce(ledger_frees, '(no detail)'));
+
+  -- The cap is the Sandboxes', not everybody's: a real organization's admin is not counted in it or
+  -- stopped by it.
+  perform set_config('request.jwt.claims', json_build_object(
+    'sub', au_admin, 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin
+    call_id := public.begin_model_call(tour, 'question', 'anthropic/claude-opus-5');
+    outcome := 'reserved';
+  exception
+    when sqlstate 'PT429' then outcome := 'capped';
+    -- Any other refusal is reported rather than ending the suite: a mutation of a rule above (an
+    -- unlinked visitor is no Person) otherwise stops the run here and hides which case it broke.
+    when others then outcome := 'error: ' || sqlerrm;
+  end;
+  execute 'set local role none';
+  insert into _writes values ('an admin reserves while the Sandboxes are capped', 'reserved', outcome);
+
+  select case when count(*) = 0 then 'not counted' else 'counted' end into outcome
+  from private.sandbox_model_call where id = call_id;
+  insert into _writes values ('a real organization''s call is not counted globally', 'not counted', outcome);
+
+  -- Last of the link cases, because if it were let through the visitor would be nobody and every
+  -- case after it would fail for that reason instead of its own.
+  perform set_config('request.jwt.claims', visitor_claims, true);
+  set local role authenticated;
+  begin
+    update public.person set auth_user_id = null where auth_user_id = au_visitor;
+    get diagnostics n = row_count;
+    outcome := n || ' unlinked';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor unlinks their own account', 'refused', outcome);
+
+  -- Deleting a Sandbox, which the hourly cleanup will do, takes its `model_call` rows and leaves the
+  -- global count where it was. That is the whole reason the count is not taken from `model_call`.
+  select count(*) into ledger_used from private.sandbox_model_call
+   where created_at > now() - interval '24 hours';
+  delete from public.organization where id = sandbox;
+  select count(*) into n from private.sandbox_model_call
+   where created_at > now() - interval '24 hours';
+  insert into _writes values ('deleting a Sandbox leaves its calls counted',
+                              ledger_used::text, n::text);
+
+  -- The copy's column lists -------------------------------------------------------------------------
+  -- `create_sandbox` names every column it copies, so a column added to one of these tables later is
+  -- silently left at its default in every Sandbox. This is the list the function handles, and a
+  -- column missing from it fails here until somebody decides whether a Sandbox copies it. The ids,
+  -- `organization_id`, the timestamps and `source_id` are handled by not copying them.
+  insert into _writes
+  select 'create_sandbox handles every column of ' || c.table_name, '(all)',
+         coalesce(string_agg(c.column_name, ', ' order by c.column_name)
+                  filter (where not (c.column_name = any (h.cols || array[
+                    'id', 'organization_id', 'created_at', 'updated_at', 'source_id']))), '(all)')
+  from information_schema.columns c
+  join (values
+    ('act',                          array['name']),
+    ('tour',                         array['act_id', 'name', 'starts_on', 'ends_on', 'archived_at', 'notes']),
+    ('day',                          array['tour_id', 'date', 'day_type', 'leg', 'venue_id', 'city', 'country', 'timezone', 'notes']),
+    ('event',                        array['day_id', 'title', 'kind', 'starts_at_local', 'ends_at_local', 'day_offset', 'timezone', 'location', 'notes', 'sort_order']),
+    ('venue',                        array['name', 'address', 'city', 'country', 'timezone', 'capacity', 'notes']),
+    ('venue_person',                 array['venue_id', 'person_id', 'role', 'notes']),
+    ('accommodation',                array['name', 'address', 'city', 'country', 'timezone', 'notes']),
+    ('accommodation_booking',        array['day_id', 'accommodation_id', 'check_in_local', 'check_out_local', 'confirmation_code', 'room_count', 'notes', 'visibility']),
+    ('accommodation_booking_person', array['accommodation_booking_id', 'person_id', 'room', 'notes']),
+    ('travel',                       array['day_id', 'mode', 'reference', 'carrier', 'origin', 'destination', 'depart_at_local', 'depart_timezone', 'arrive_at_local', 'arrive_day_offset', 'arrive_timezone', 'notes', 'visibility']),
+    ('travel_person',                array['travel_id', 'person_id', 'seat', 'notes']),
+    ('person',                       array['auth_user_id', 'full_name', 'email', 'phone', 'notes']),
+    ('tour_person',                  array['tour_id', 'person_id', 'role', 'access'])
+  ) as h (table_name, cols) on h.table_name = c.table_name
+  where c.table_schema = 'public'
+  group by c.table_name;
+
+  perform set_config('request.jwt.claims', '', true);
 end;
 $$;
 
