@@ -37,7 +37,11 @@
 -- The number, in one place. 30 calls in any 24 hours, chosen by the owner on 2026-12-16 with no
 -- real-use figures to set it from: production is the demo, and the dogfood tour's rows went with
 -- M3-07's reset. At M2-17's measured $0.0256 a warm call and M2-12's $0.049 a cold one, a Person at
--- the cap has spent about $0.75 to $1.50. A function and not a GUC or a table so that changing it is a
+-- the cap has spent about $0.75 to $1.50. **One row is up to three gateway requests, not one**:
+-- `generateText` in `extract.ts` sets no `maxRetries`, so the AI SDK's default of two retries applies
+-- (`maxRetriesArg ?? 2` in `ai/dist/index.js`). It retries only after a retryable failure (a 429, a
+-- 5xx), which has usually produced no tokens, so the figure above should roughly hold.
+-- UNVERIFIED: whether a retried attempt is ever billed. Raised by PR #64's review. A function and not a GUC or a table so that changing it is a
 -- migration, which leaves the history of the number in this directory.
 create or replace function private.model_call_daily_cap()
 returns integer
