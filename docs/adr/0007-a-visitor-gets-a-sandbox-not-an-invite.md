@@ -119,8 +119,7 @@ with sign-ups, anonymous sign-in and confirmations switched on for the run and r
   live, and M3-09's mailer has to limit itself.
 - **With confirmations off, an anonymous `updateUser({ email })` sends no mail, so the send-email
   hook never sees it.** It fired no hook and made the account permanent and confirmed at the
-  address it typed. So confirmations have to stay on. Production's are on: `mailer_autoconfirm:
-false`, read through `GET /auth/v1/settings` and the Management API on 2026-12-16 (#62).
+  address it typed. So confirmations have to stay on. Production's are on, read through `GET /auth/v1/settings` and the Management API on 2026-12-16 as `mailer_autoconfirm: false` (#62).
 
 Outside Supabase Auth, the app sends no email to an address a user types (checked 2026-12-16: the
 only `signInWithOtp` call is the sign-in form, and invites go out only through
