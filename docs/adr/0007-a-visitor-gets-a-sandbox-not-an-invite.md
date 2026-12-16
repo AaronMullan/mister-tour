@@ -75,7 +75,8 @@ it for the reason above.
   but that is not what the local stack runs: the CLI passes it to the auth server only when
   `[auth.email.smtp]` is enabled ("Requires auth.email.smtp to be enabled"), and otherwise sets
   `GOTRUE_RATE_LIMIT_EMAIL_SENT=360000`. That figure was read from the auth container's environment
-  (`docker inspect supabase_auth_mister-tour`). Local mail does go over SMTP, to Mailpit on port 1025. **Production's limit is 30 emails an hour**, and its sign-in links last 3,600 seconds
+  (`docker inspect supabase_auth_mister-tour`). Local mail does go over SMTP, to Mailpit on its
+  port 1025. **Production's limit is 30 emails an hour**, and its sign-in links last 3,600 seconds
   (`rate_limit_email_sent: 30`, `mailer_otp_exp: 3600`). Both were read on 2026-12-16 from the
   Management API's `GET /v1/projects/{ref}/config/auth`, and the dashboard shows them too. As far as
   Supabase's docs say, that limit is one budget for the whole project, so a mailer left open would
@@ -116,10 +117,19 @@ with sign-ups, anonymous sign-in and confirmations switched on for the run and r
   templates in `supabase/config.toml` and the dashboard stop applying. That is a mailer M3-09
   builds, not a setting it flips. **UNVERIFIED: whether the 30-an-hour `email_sent` limit still
   counts mail the hook sends.** If it doesn't, the limit above stops existing when the hook goes
-  live, and M3-09's mailer has to limit itself.
+  live, and M3-09's mailer has to limit itself. **UNVERIFIED: that an HTTP hook behaves like the
+  Postgres-function ones measured here.** A Postgres function can't send through Resend and report
+  a failed send in the same call, because `pg_net` is asynchronous, so M3-09 will probably deploy an
+  HTTP hook. That hook was never run. **A failed send must answer the same for every address.** The
+  sign-in form (`src/app/auth/sign-in/actions.ts`) reports any auth error except three codes as
+  "could not be sent". An address with no account gets `otp_disabled` and never reaches the hook,
+  so if the hook or Resend fails, only addresses that have accounts would see the error. That is
+  the enumeration oracle M1c-01 closed, reopened.
 - **With confirmations off, an anonymous `updateUser({ email })` sends no mail, so the send-email
   hook never sees it.** It fired no hook and made the account permanent and confirmed at the
-  address it typed. So confirmations have to stay on. Production's are on, read through
+  address it typed. So confirmations have to stay on, and that includes the local stack: its
+  `[auth.email] enable_confirmations` is false, the setting under which neither defence is tested,
+  so M3-09 sets it to true when it turns anonymous sign-in on. Production's are on, read through
   `GET /auth/v1/settings` and the Management API on 2026-12-16 as `mailer_autoconfirm: false`
   (#62).
 
