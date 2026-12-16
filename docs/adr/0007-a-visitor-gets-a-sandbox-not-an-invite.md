@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # A visitor gets a Sandbox, not an invite
@@ -63,7 +63,9 @@ still be spent through fallback. Supabase's per-IP limit on anonymous sign-ins (
 30 an hour in `supabase/config.toml`) is the first throttle. Whether bot protection is also needed
 in front of it gets decided with numbers from the first week, not in advance.
 
-**A Sandbox is temporary, and deleting it is a scheduled job.** A Vercel Schedule, next to
+**A Sandbox lasts 24 hours, and deleting it is a scheduled job.** That is long enough for a
+visitor to come back to the same Sandbox later in the day, and short enough that a pasted email is
+gone by tomorrow. A Vercel Schedule, next to
 `keepalive`, deletes every expired Sandbox in this order: its Sources' files through the Storage API
 (`storage.protect_delete` refuses a plain `delete`), then the organization and everything under it,
 then the anonymous authentication account. A visitor's pasted email stays stored for the life of
