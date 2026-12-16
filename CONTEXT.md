@@ -71,6 +71,12 @@ _Avoid_: Permission, privacy setting, access level
 An expiring URL granting a logged-out outsider read access to exactly one Day.
 _Avoid_: Public link, guest access, invite
 
+**Sandbox**:
+An organization of one anonymous visitor's own, holding a temporary copy of the demo Tour so they
+can try the app without being invited. It expires and is deleted, along with everything dropped
+into it.
+_Avoid_: Trial, guest account, playground, demo account
+
 ### Ingestion
 
 **Thread**:

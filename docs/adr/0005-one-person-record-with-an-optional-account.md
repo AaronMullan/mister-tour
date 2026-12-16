@@ -1,5 +1,9 @@
 # A Person and their login are one record
 
+_Amended by [ADR 0007](./0007-a-visitor-gets-a-sandbox-not-an-invite.md): an anonymous account is
+linked to a Person by creating a Sandbox, and by nothing else. Every other account is still linked
+by an invite._
+
 The same human is both a line on a Day Sheet with a phone number and someone who signs in to read
 it. We hold that as a single Person record carrying an optional link to an authentication account,
 rather than as separate contact and user records joined where they coincide.
