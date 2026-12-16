@@ -572,6 +572,7 @@ export type Database = {
           model: string
           organization_id: string
           output_tokens: number | null
+          person_id: string | null
           purpose: Database["public"]["Enums"]["model_call_purpose"]
           reasoning_tokens: number | null
           source_id: string | null
@@ -590,6 +591,7 @@ export type Database = {
           model: string
           organization_id: string
           output_tokens?: number | null
+          person_id?: string | null
           purpose: Database["public"]["Enums"]["model_call_purpose"]
           reasoning_tokens?: number | null
           source_id?: string | null
@@ -608,6 +610,7 @@ export type Database = {
           model?: string
           organization_id?: string
           output_tokens?: number | null
+          person_id?: string | null
           purpose?: Database["public"]["Enums"]["model_call_purpose"]
           reasoning_tokens?: number | null
           source_id?: string | null
@@ -629,6 +632,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "organization"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "model_call_person_id_fkey"
+            columns: ["person_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "person"
+            referencedColumns: ["id", "organization_id"]
           },
           {
             foreignKeyName: "model_call_source_id_fkey"
@@ -1303,6 +1313,15 @@ export type Database = {
           applied_target: Database["public"]["Enums"]["changeset_target"]
         }[]
       }
+      begin_model_call: {
+        Args: {
+          p_model: string
+          p_purpose: Database["public"]["Enums"]["model_call_purpose"]
+          p_source_id?: string
+          p_tour_id: string
+        }
+        Returns: string
+      }
       can_admin_day: { Args: { p_day_id: string }; Returns: boolean }
       can_admin_tour: { Args: { p_tour_id: string }; Returns: boolean }
       claim_person_invite: { Args: { p_token: string }; Returns: string }
@@ -1325,6 +1344,21 @@ export type Database = {
           share_link_id: string
           share_token: string
         }[]
+      }
+      finish_model_call: {
+        Args: {
+          p_cache_read_tokens?: number
+          p_cache_write_tokens?: number
+          p_call: string
+          p_changeset_id?: string
+          p_input_tokens?: number
+          p_latency_ms: number
+          p_output_tokens?: number
+          p_reasoning_tokens?: number
+          p_status: Database["public"]["Enums"]["model_call_status"]
+          p_total_tokens?: number
+        }
+        Returns: undefined
       }
       mark_day_viewed: {
         Args: { p_day_id: string; p_viewed_at?: string }
@@ -1349,13 +1383,14 @@ export type Database = {
         | "accommodation_booking_person"
       day_type: "show" | "travel" | "off" | "press" | "rehearsal"
       event_kind: "set" | "van_call"
-      model_call_purpose: "extraction"
+      model_call_purpose: "extraction" | "correction" | "question"
       model_call_status:
         | "ok"
         | "repaired"
         | "schema_violation"
         | "truncated"
         | "error"
+        | "started"
       source_kind: "text" | "image" | "pdf"
       tour_access: "admin" | "member"
       travel_mode: "flight" | "drive" | "bus" | "train" | "ferry" | "other"
@@ -1504,13 +1539,14 @@ export const Constants = {
       ],
       day_type: ["show", "travel", "off", "press", "rehearsal"],
       event_kind: ["set", "van_call"],
-      model_call_purpose: ["extraction"],
+      model_call_purpose: ["extraction", "correction", "question"],
       model_call_status: [
         "ok",
         "repaired",
         "schema_violation",
         "truncated",
         "error",
+        "started",
       ],
       source_kind: ["text", "image", "pdf"],
       tour_access: ["admin", "member"],

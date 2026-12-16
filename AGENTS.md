@@ -367,9 +367,10 @@ model_call_status`, because the Supabase CLI runs a file in one transaction and 
   is the half worth knowing because the check is cheap and the symptom would not be: measured by
   inserting a `repaired` row through a session client straight after the migration locally, and
   confirmed on production without writing anything, by reading the enum back out of PostgREST's own
-  OpenAPI document. That matters because `recordModelCall` swallows its own failures by
-  construction (M2-11), so a rejection there is a meter that quietly stops counting rather than an
-  extraction that fails.
+  OpenAPI document. That matters because the meter's write swallows its own failures by
+  construction (M2-11; `finishModelCall` since M2-66), so a rejection there is a meter that quietly
+  stops recording rather than an extraction that fails. Since M2-66 the row is reserved first, so it
+  is the token counts that go missing and not the call.
   **The OpenAPI root is the read-only way to ask what PostgREST currently believes**, and the one
   thing to know is that it takes the **secret** key — `GET /rest/v1/` with a publishable key answers
   `{"message":"Secret API key required"}`, which reads as a broken URL rather than as a wrong

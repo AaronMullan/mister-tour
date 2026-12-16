@@ -132,3 +132,25 @@ export function uploadMessage(problem: UploadProblem, size: number): string {
       );
   }
 }
+
+/**
+ * The cap was reached, so the Source is saved and nothing read it (M2-66). It is `not-read` and says
+ * why, as ADR 0007 asks. It names a wait rather than "try again", because trying again before then
+ * gets this same answer.
+ *
+ * Relative, not a clock time. The server does not know the reader's zone, and the Day's zone would be
+ * the wrong one for somebody who is not on that Day. Rounded up, so "in about 2 hours" is never
+ * earlier than the truth.
+ */
+export function capReachedMessage(cap: number, freesAt: Date, now: Date): string {
+  const minutes = Math.max(1, Math.ceil((freesAt.getTime() - now.getTime()) / 60_000));
+  const wait =
+    minutes < 60
+      ? `in ${minutes} minute${minutes === 1 ? "" : "s"}`
+      : `in about ${Math.ceil(minutes / 60)} hour${Math.ceil(minutes / 60) === 1 ? "" : "s"}`;
+
+  return (
+    `It's saved, but you've used all ${cap} reads you get in 24 hours, so nothing read it. ` +
+    `Send it again ${wait}.`
+  );
+}
