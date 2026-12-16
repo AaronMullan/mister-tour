@@ -60,31 +60,82 @@ it for the reason above.
   `[auth] enable_signup`. With sign-ups on, `signInWithOtp` called with `shouldCreateUser: true`
   creates an account and sends "Your Mister Tour sign-in link" to any address. Anyone can make that
   call with the publishable key, which ships to every browser. The app's `shouldCreateUser: false`
-  only governs the app's own form. That is the local default today, and production's too:
-  `GET /auth/v1/settings` with the publishable key, which is read-only and answered the local stack
-  in line with its config, returned `disable_signup: false` and `mailer_autoconfirm: false` for
-  production on 2026-12-16. So the call is very likely a mailer on production now, separately from
-  M3-09. That is inferred from the local measurement and the matching settings; production wasn't
-  called, because the call sends an email. Sign-ups can be off until M3-09 opens the door. With
+  only governs the app's own form. When this was written, that was the local default and
+  production's too: `GET /auth/v1/settings` with the publishable key, which is read-only and
+  answered the local stack in line with its config, returned `disable_signup: false` and
+  `mailer_autoconfirm: false` for production on 2026-12-16. M3-17 (#62) turned sign-ups off on
+  both the same day (`disable_signup: true`, and `[auth] enable_signup = false` in
+  `supabase/config.toml`), so the door is shut until M3-09 opens it. With
   them off locally, an admin invite was sent, accepted and re-sent, and a confirmed account got its
   sign-in link. The one path refused was a sign-in link to an invited account that hadn't yet
   accepted its invite.
 - With email confirmations on, an anonymous account can call `updateUser({ email })` with any
   address. Each call sent "Confirm your new email address" to that address: six mails to six
-  addresses in about 15 seconds from one session. That happened even though the local `email_sent`
-  limit is 2 an hour. **UNVERIFIED: whether production's limit applies where the local one did
-  not.**
+  addresses in about 15 seconds from one session. `supabase/config.toml` says `email_sent = 2`,
+  but that is not what the local stack runs: the CLI passes it to the auth server only when
+  `[auth.email.smtp]` is enabled ("Requires auth.email.smtp to be enabled"), and otherwise sets
+  `GOTRUE_RATE_LIMIT_EMAIL_SENT=360000`. That figure was read from the auth container's environment
+  (`docker inspect supabase_auth_mister-tour`). Local mail does go over SMTP, to Mailpit on its
+  port 1025. **Production's limit is 30 emails an hour**, and its sign-in links last 3,600 seconds
+  (`rate_limit_email_sent: 30`, `mailer_otp_exp: 3600`). Both were read on 2026-12-16 from the
+  Management API's `GET /v1/projects/{ref}/config/auth`, and the dashboard shows them too. As far as
+  Supabase's docs say, that limit is one budget for the whole project, so a mailer left open would
+  also starve real sign-in links for the hour.
 - With confirmations off (the local default), the first `updateUser({ email })` sent nothing. It
   converted the anonymous account into a permanent one, confirmed at whatever unregistered address
   it typed. That squats the address, which is a different harm from mailing it. An address already
   registered is refused (`422 email_exists`).
 
 No project setting turns either of these off while leaving anonymous sign-in on. So M3-09 refuses
-them some other way, before sign-ins open. The candidates are Supabase's auth hooks: a
-before-user-created hook that admits only anonymous accounts, and a send-email hook that refuses to
-mail on behalf of an anonymous account. **UNVERIFIED: that the hooks fire on these paths.** Outside
-Supabase Auth, the app sends no email to an address a user types (checked 2026-12-16: the only
-`signInWithOtp` call is the sign-in form, and invites go out only through `scripts/invite.mts`).
+them with Supabase's auth hooks, before sign-ins open. Both were measured on the local stack on
+2026-12-16, as Postgres-function hooks that logged every event and refused what M3-09 would refuse,
+with sign-ups, anonymous sign-in and confirmations switched on for the run and restored afterwards:
+
+- **The before-user-created hook closes the sign-up path measured, and it catches invites too.** It
+  fired on `signInWithOtp` with `shouldCreateUser: true` and refused with a 403, creating no
+  account. **UNVERIFIED: the password sign-up path** (`auth.signUp`, `POST /auth/v1/signup`), which
+  `[auth.email] enable_signup = true` leaves open once `[auth] enable_signup` is on. The docs say
+  the hook runs "before a new user is created", so it is likely covered. It also
+  fired on `admin.inviteUserByEmail`, whose event cannot be told apart from a public sign-up: the
+  same metadata, provider `email`, `is_anonymous: false`. It did not fire on
+  `admin.createUser`, in one measurement the docs neither confirm nor deny. So a hook that admits
+  only anonymous accounts breaks `npm run invite`, and M3-09 has to choose a fix. One is to invite
+  through `admin.createUser` plus a link. The other is to have the hook also admit an address with a
+  live `person_invite` row (`create_person_invite` runs before `inviteUserByEmail` in
+  `scripts/invite.mts`). That second fix widens the door: while an invite is live, a public
+  `signInWithOtp` creating an account at that address is admitted too. The harm is low, because the
+  mail goes to the invitee and nothing is granted without the token. It also needs
+  `supabase_auth_admin` to read `person_invite`, a table of token hashes, which is a grant
+  `rls.sql` would have to assert.
+- **The send-email hook closes the anonymous email-change mailer.** Three `updateUser({ email })`
+  calls from one anonymous session each got a 403. No pending `email_change` was left on the
+  account, and no mail was sent.
+- **The send-email hook replaces Supabase's mailer, it doesn't filter it.** With the hook on, an
+  ordinary sign-in link for an existing account went to the hook and nowhere else: Mailpit received
+  nothing. Supabase's docs say the same ("Auth Hook handles email sending (SMTP not used)"). So
+  using it means the hook sends every sign-in and invite email itself, through Resend, and the
+  templates in `supabase/config.toml` and the dashboard stop applying. That is a mailer M3-09
+  builds, not a setting it flips. **UNVERIFIED: whether the 30-an-hour `email_sent` limit still
+  counts mail the hook sends.** If it doesn't, the limit above stops existing when the hook goes
+  live, and M3-09's mailer has to limit itself. **UNVERIFIED: that an HTTP hook behaves like the
+  Postgres-function ones measured here.** A Postgres function can't send through Resend and report
+  a failed send in the same call, because `pg_net` is asynchronous, so M3-09 will probably deploy an
+  HTTP hook. That hook was never run. **A failed send must answer the same for every address.** The
+  sign-in form (`src/app/auth/sign-in/actions.ts`) reports any auth error except three codes as
+  "could not be sent". An address with no account gets `otp_disabled` and never reaches the hook,
+  so if the hook or Resend fails, only addresses that have accounts would see the error. That is
+  the enumeration oracle M1c-01 closed, reopened.
+- **With confirmations off, an anonymous `updateUser({ email })` sends no mail, so the send-email
+  hook never sees it.** It fired no hook and made the account permanent and confirmed at the
+  address it typed. So confirmations have to stay on, and that includes the local stack: its
+  `[auth.email] enable_confirmations` is false, the setting under which neither defence is tested,
+  so M3-09 sets it to true when it turns anonymous sign-in on. Production's are on, read through
+  `GET /auth/v1/settings` and the Management API on 2026-12-16 as `mailer_autoconfirm: false`
+  (#62).
+
+Outside Supabase Auth, the app sends no email to an address a user types (checked 2026-12-16: the
+only `signInWithOtp` call is the sign-in form, and invites go out only through
+`scripts/invite.mts`).
 
 **Spend is capped before the door opens, and the per-Person cap is not what caps it.** M3-09 waits
 for M2-66 (#33), and a Sandbox's Person is capped by that mechanism, not by a second one. But every
