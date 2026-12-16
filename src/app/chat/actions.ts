@@ -4,13 +4,14 @@ import { redirect } from "next/navigation";
 
 import { requireSignedInPerson } from "@/lib/auth/person";
 import { extractChangeset } from "@/lib/tour/extract";
+import { ModelCallCapReached } from "@/lib/tour/model-call";
 import { MAX_SOURCE_CHARACTERS, checkPaste } from "@/lib/tour/paste";
 import type { SourceCreation } from "@/lib/tour/source";
 import { createFileSource, createTextSource } from "@/lib/tour/source";
 import { checkUpload } from "@/lib/tour/upload";
 
 import type { SourceState } from "./source-state";
-import { ONE_AT_A_TIME, uploadMessage } from "./source-state";
+import { ONE_AT_A_TIME, capReachedMessage, uploadMessage } from "./source-state";
 
 /**
  * Drop a Source in, and get a proposal back — a pasted email (M2-07), an image (M2-08) or a PDF
@@ -256,6 +257,16 @@ export async function readSource(_previous: SourceState, formData: FormData): Pr
 
     changesetId = extraction.changesetId;
   } catch (thrown) {
+    // The cap is not a failure: no call was made and nothing went wrong, so it is not logged as one
+    // and the reader is told when, not "try again" (M2-66).
+    if (thrown instanceof ModelCallCapReached) {
+      return {
+        status: "not-read",
+        message: capReachedMessage(thrown.cap, thrown.freesAt, new Date()),
+        text: raw,
+      };
+    }
+
     console.error("[chat] extraction failed", thrown);
 
     return {

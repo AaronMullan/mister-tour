@@ -55,6 +55,7 @@
  */
 import { NoObjectGeneratedError, NoOutputGeneratedError } from "ai";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@supabase/supabase-js";
 
 import type { Database } from "@/lib/supabase/database.types";
 import { extractChangeset, type ServedBy } from "@/lib/tour/extract";
@@ -74,6 +75,41 @@ import { seededTourId, signedInClient } from "./probe-session";
  * failure it exists to detect.
  */
 const LABEL = "eval:";
+
+/**
+ * **A pass is ninety calls and the cap is thirty (M2-66), so on the local stack this takes its calls
+ * back off the cap as it goes.** After each extraction it sets `person_id` to null on that Source's
+ * `model_call` rows, with the secret key. The rows and their token counts stay, so the report still
+ * reads them. Only the attribution goes, and the cap counts rows that carry a Person.
+ *
+ * **Local only, by the URL and not by a flag.** On any other stack this is null and nothing is
+ * detached, so a replay with `PROBE_ALLOW_REMOTE=1` stops at the cap and says so, rather than
+ * rewriting the meter of a deployed project. Chosen by the owner on 2026-12-16 over a per-Person
+ * override, which would be new schema, and over letting a pass stop at 30.
+ */
+const capReleaser: SupabaseClient<Database> | null =
+  /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?\/?$/.test(
+    process.env.NEXT_PUBLIC_SUPABASE_URL ?? "",
+  )
+    ? createClient<Database>(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SECRET_KEY!,
+        { auth: { autoRefreshToken: false, persistSession: false } },
+      )
+    : null;
+
+async function releaseTheCap(sourceId: string): Promise<void> {
+  if (!capReleaser) return;
+
+  const { error } = await capReleaser
+    .from("model_call")
+    .update({ person_id: null })
+    .eq("source_id", sourceId);
+
+  // Loud, because the symptom of this failing is the thirty-first call refused, which reads as the
+  // model rather than as this.
+  if (error) console.error("[eval] could not take a call back off the cap", error.message);
+}
 
 /**
  * **Five, up from three, and the number is the smaller half of what M2-14 changed here.**
@@ -518,6 +554,8 @@ async function runOnce(
       broke: badOutput || afterTheAnswer ? null : said,
       unusable: badOutput || afterTheAnswer ? said : null,
     };
+  } finally {
+    await releaseTheCap(source.data.id);
   }
 
   const ms = Date.now() - started;
@@ -526,9 +564,9 @@ async function runOnce(
   // the prompt-cache change is argued from (M2-11 handed that to this task).
   /*
    * `model_call_select_org_admin` gates reading this on ORGANIZATION admin while
-   * `model_call_insert_tour_admin` gates writing it on TOUR admin (M2-11, and the two sit apart on
-   * purpose). So a `PROBE_EMAIL` who administers the Tour and not the organization writes the meter
-   * and cannot read it back — `maybeSingle()` answers `{data: null, error: null}` and every token
+   * `begin_model_call` gates writing it on TOUR admin (M2-66; until then the insert policy did, and
+   * the two sit apart on purpose). So a `PROBE_EMAIL` who administers the Tour and not the
+   * organization writes the meter and cannot read it back — `maybeSingle()` answers `{data: null, error: null}` and every token
    * figure below silently becomes zero. The seeded Person is both, so this is latent; it is said out
    * loud because the symptom is a report full of zeroes rather than an error. Raised by review.
    */
@@ -605,7 +643,7 @@ async function main(): Promise<void> {
   let cacheReadTotal = 0;
   /*
    * Counted, because `?? 0` cannot tell a measured zero from a row that was not read — and
-   * `recordModelCall`'s own comment is explicit that it writes `?? null` rather than `?? 0` for
+   * `finishModelCall`'s own comment is explicit that it leaves a count unset rather than `?? 0` for
    * exactly this reason: "a zero written where the gateway said nothing is a figure somebody would
    * later have to explain". The cache figure is the headline the prompt-cache change will be argued
    * against, so "0 across 48 calls" has to mean 48 calls each said zero. Raised by review.

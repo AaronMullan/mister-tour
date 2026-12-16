@@ -495,6 +495,13 @@ declare
   p_contact_id uuid := (select id from public.person
                          where organization_id = (select v from _fx where k = 'org_a')
                            and full_name = 'Fixture Production');
+  -- Read here, before any `set local role`, for the reason the comment above gives: `private` grants
+  -- `authenticated` no USAGE (M2-66).
+  p_admin_id uuid := (select v from _fx where k = 'p_admin');
+  call_cap int := private.model_call_daily_cap();
+  call_id uuid;
+  call_used int;
+  call_frees text;
   affected int;
   outcome text;
   marked boolean;
@@ -717,8 +724,8 @@ begin
   execute 'set local role none';
   insert into _writes values ('crew opens a Changeset', 'refused', outcome);
 
-  -- Crew hold `insert` on `model_call` the same way they hold it on `source`, so this is the policy
-  -- refusing and not the grant (M2-11).
+  -- Nobody holds `insert` on `model_call` since M2-66, so this is the grant refusing. Until then it
+  -- was the policy, with crew holding the grant as they hold it on `source` (M2-11).
   set local role authenticated;
   begin
     insert into public.model_call
@@ -729,6 +736,36 @@ begin
   end;
   execute 'set local role none';
   insert into _writes values ('crew records a model call', 'refused', outcome);
+
+  -- The cap's own door (M2-66). Extraction is admin-only, as Sources are, so crew cannot spend a call
+  -- on one, even on a Source they name correctly. A question is the purpose crew may spend on, and
+  -- both halves are here so that a function refusing everybody fails the second.
+  set local role authenticated;
+  begin
+    perform public.begin_model_call(tour, 'extraction', 'anthropic/claude-opus-5', v_source);
+    outcome := 'reserved';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew reserves an extraction', 'refused', outcome);
+
+  set local role authenticated;
+  begin
+    perform public.begin_model_call(tour, 'question', 'anthropic/claude-opus-5');
+    outcome := 'reserved';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew reserves a question on their Tour', 'reserved', outcome);
+
+  set local role authenticated;
+  begin
+    perform public.begin_model_call(tour_other, 'question', 'anthropic/claude-opus-5');
+    outcome := 'reserved';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew reserves a question on a Tour they are not on', 'refused', outcome);
 
   -- The private schema is not reachable by a signed-in caller, only by the policies.
   set local role authenticated;
@@ -791,12 +828,9 @@ begin
   execute 'set local role none';
   insert into _writes values ('admin drops a Source', 'inserted', outcome);
 
-  -- The meter, all four verbs (M2-11). The insert is what `extractChangeset` does; the other three
-  -- are the shape of the table rather than a caution, and the two refusals are the ones that would
-  -- go quietly wrong. `model_call` holds no update or delete grant for either role, in this
-  -- migration or any other, because a correction to a meter cannot be told apart from an erasure —
-  -- and a later `grant update` added to make some screen easier would leave every row count in this
-  -- suite green.
+  -- The meter (M2-11, rewritten by M2-66). The direct insert is what `extractChangeset` did until
+  -- M2-66 and is now refused to everybody. The way in is `begin_model_call`, and the way out is
+  -- `finish_model_call`, once.
   set local role authenticated;
   begin
     insert into public.model_call
@@ -806,26 +840,111 @@ begin
   exception when insufficient_privilege then outcome := 'refused';
   end;
   execute 'set local role none';
-  insert into _writes values ('admin records a model call', 'inserted', outcome);
+  insert into _writes values ('admin records a model call directly', 'refused', outcome);
 
-  -- `tour_id` is nullable so that deleting a Tour cannot zero the meter, so the insert policy has
-  -- to say `tour_id is not null` as well as `is_tour_admin(tour_id)`.
-  --
-  -- The clause is belt-and-braces rather than the thing that closes this, and the first version of
-  -- this comment claimed otherwise: `select private.is_tour_admin(null)` returns `f` — the `exists`
-  -- sees no rows — so the policy would refuse a null `tour_id` either way, and the suite passes
-  -- identically with the clause removed (measured, PR #45). The assertion below is worth keeping
-  -- and is not evidence for the clause.
+  set local role authenticated;
+  call_id := public.begin_model_call(tour, 'extraction', 'anthropic/claude-opus-5', v_source);
+  execute 'set local role none';
+  insert into _writes
+  select 'admin reserves an extraction, as themselves', p_admin_id::text || ' started',
+         coalesce((select m.person_id::text || ' ' || m.status
+                   from public.model_call m where m.id = call_id), '(no row)');
+
+  -- A Source has to be on the Tour the call is charged to. `v_source_other` is on `tour_other`, in
+  -- the same organization, so only the function's check refuses it; the foreign keys would not.
   set local role authenticated;
   begin
-    insert into public.model_call
-      (organization_id, tour_id, purpose, status, model)
-    values (org_a, null, 'extraction', 'ok', 'anthropic/claude-opus-5');
-    outcome := 'inserted';
-  exception when insufficient_privilege then outcome := 'refused';
+    perform public.begin_model_call(tour, 'extraction', 'anthropic/claude-opus-5', v_source_other);
+    outcome := 'reserved';
+  exception when no_data_found then outcome := 'refused';
   end;
   execute 'set local role none';
-  insert into _writes values ('admin records a model call with no Tour', 'refused', outcome);
+  insert into _writes values ('admin reserves a call against another Tour''s Source', 'refused', outcome);
+
+  -- Crew cannot finish the admin's call. The same refusal as a finished or missing id, so this is
+  -- not an oracle for which ids exist.
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_crew'), 'role', 'authenticated')::text, true);
+  set local role authenticated;
+  begin
+    perform public.finish_model_call(call_id, 'ok', 10);
+    outcome := 'finished';
+  exception when no_data_found then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew finishes the admin''s call', 'refused', outcome);
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_admin'), 'role', 'authenticated')::text, true);
+
+  set local role authenticated;
+  perform public.finish_model_call(call_id, 'truncated', 41000,
+    p_input_tokens => 3800, p_output_tokens => 16000);
+  execute 'set local role none';
+  insert into _writes
+  select 'admin finishes their call', 'truncated 16000 41000',
+         (select m.status || ' ' || m.output_tokens || ' ' || m.latency_ms
+          from public.model_call m where m.id = call_id);
+
+  -- Once. A second finish is the rewrite of a meter M2-11 refuses, arriving through the one door
+  -- that can write.
+  set local role authenticated;
+  begin
+    perform public.finish_model_call(call_id, 'ok', 10, p_output_tokens => 0);
+    outcome := 'finished';
+  exception when no_data_found then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin finishes a call twice', 'refused', outcome);
+
+  /*
+   * THE CAP (M2-66). Filled to one short, then two reservations: the first is admitted and the
+   * second refused with `PT429`. Two rows are written as `postgres` to make the test discriminate:
+   *
+   *   - one 25 hours old. If the window were ignored it would count, and the FIRST reservation
+   *     would be refused rather than the second.
+   *   - the oldest row inside the window at a known time, so `detail` can be checked to be that time
+   *     plus 24 hours. That is the "when can I go again" the screen shows.
+   *
+   * The rows are the admin's, so the count is made from what is already there (the reservation
+   * above), not assumed to start at zero.
+   */
+  insert into public.model_call (organization_id, tour_id, person_id, purpose, status, model, created_at)
+  values (org_a, tour, p_admin_id, 'extraction', 'ok', 'fixture', now() - interval '25 hours'),
+         (org_a, tour, p_admin_id, 'extraction', 'ok', 'fixture', now() - interval '23 hours');
+
+  select count(*) into call_used from public.model_call
+   where person_id = p_admin_id and created_at > now() - interval '24 hours';
+
+  insert into public.model_call (organization_id, tour_id, person_id, purpose, status, model, created_at)
+  select org_a, tour, p_admin_id, 'question', 'ok', 'fixture', now() - interval '1 hour'
+  from generate_series(1, call_cap - call_used - 1);
+
+  set local role authenticated;
+  begin
+    perform public.begin_model_call(tour, 'question', 'anthropic/claude-opus-5');
+    outcome := 'reserved';
+  exception when sqlstate 'PT429' then outcome := 'capped';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin reserves the last call under the cap', 'reserved', outcome);
+
+  set local role authenticated;
+  begin
+    perform public.begin_model_call(tour, 'question', 'anthropic/claude-opus-5');
+    outcome := 'reserved';
+  exception when sqlstate 'PT429' then
+    get stacked diagnostics call_frees = pg_exception_detail;
+    outcome := 'capped';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin reserves one call past the cap', 'capped', outcome);
+  insert into _writes values (
+    'the cap says when the oldest counted call ages out',
+    to_json(now() - interval '23 hours' + interval '24 hours') #>> '{}',
+    coalesce(call_frees, '(no detail)'));
+
+  -- The fixture's own calls go, so nothing after this reads a Person at the cap.
+  delete from public.model_call where person_id = p_admin_id and model = 'fixture';
 
   set local role authenticated;
   begin
@@ -1259,14 +1378,15 @@ begin
     'anon may select public.day_view', 'no',
     case when has_table_privilege('anon', 'public.day_view', 'select') then 'yes' else 'no' end);
 
-  -- The same shape for `model_call` (M2-11), and the same reason: the four attempts above prove
-  -- what happens to a caller, and these prove what the table is. Both directions, so a migration
-  -- that granted nothing at all fails here rather than by breaking a screen nobody has built yet.
+  -- The same shape for `model_call` (M2-11), and the same reason: the attempts above prove what
+  -- happens to a caller, and these prove what the table is. `insert` is `no` since M2-66: a call is
+  -- written by `begin_model_call` and nothing else, so a grant put back would let a caller spend a
+  -- call the cap never counted, and every row count here would stay green.
   insert into _writes
   select 'authenticated may ' || priv || ' public.model_call', expected,
          case when has_table_privilege('authenticated', 'public.model_call', priv)
               then 'yes' else 'no' end
-  from (values ('select', 'yes'), ('insert', 'yes'), ('update', 'no'), ('delete', 'no'))
+  from (values ('select', 'yes'), ('insert', 'no'), ('update', 'no'), ('delete', 'no'))
     as g(priv, expected);
 
   /*
@@ -1311,7 +1431,7 @@ begin
   ) c;
 
   insert into _writes
-  select 'public routines granting service_role execute', '9 of 9',
+  select 'public routines granting service_role execute', '11 of 11',
          count(*) filter (where granted)::text || ' of ' || count(*)::text
          || coalesce(', missing: ' || string_agg(proname, ', ') filter (where not granted), '')
   from (
@@ -1338,6 +1458,15 @@ begin
          coalesce(string_agg(p.proname, ',' order by p.proname), '(none)')
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute');
+
+  -- M2-66's two, both directions, for the reason `can_admin_tour` gives below.
+  insert into _writes
+  select 'authenticated may execute ' || f, 'yes',
+         case when has_function_privilege('authenticated', f, 'execute') then 'yes' else 'no' end
+  from unnest(array[
+    'public.begin_model_call(uuid, public.model_call_purpose, text, uuid)',
+    'public.finish_model_call(uuid, public.model_call_status, integer, uuid, integer, integer, integer, integer, integer, integer)'
+  ]) f;
 
   insert into _writes values (
     'authenticated may execute mark_day_viewed', 'yes',

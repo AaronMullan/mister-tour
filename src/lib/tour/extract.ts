@@ -9,6 +9,7 @@ import { CHANGESET_TARGETS } from "@/lib/supabase/types";
 import { resolveTimeZone } from "@/lib/tour/dates";
 import type { GroundingIndex } from "@/lib/tour/grounding";
 import { groundingContext, groundingRows } from "@/lib/tour/grounding";
+import { beginModelCall, finishModelCall } from "@/lib/tour/model-call";
 import {
   SOURCE_BUCKET,
   fileSizeLabel,
@@ -1942,6 +1943,19 @@ export async function extractChangeset(
   const context = groundingContext(rows, now);
   const content = await sourceAsPrompt(supabase, source, context.text);
 
+  /*
+   * The cap, before anything is spent (M2-66). Reserved after the reads and before the gateway, so
+   * a Source that cannot be read or grounded costs the reader nothing against it. It throws
+   * `ModelCallCapReached` at the cap and throws on any other failure as well. A call with no row is
+   * one the cap never counted, so no reservation means no call.
+   */
+  const callId = await beginModelCall(supabase, {
+    tourId: source.tour_id,
+    purpose: "extraction",
+    model: EXTRACTION_MODEL,
+    sourceId: source.id,
+  });
+
   let proposals: Proposals;
   let usage: LanguageModelUsage | undefined;
   let served: ServedBy | null = null;
@@ -1952,7 +1966,7 @@ export async function extractChangeset(
    * is a paid call the approver sees the result of and is not the same fact as a clean one
    * (M2-15). Read by the `finally` at the bottom, which used to hardcode `"ok"`.
    */
-  let answered: ModelCallStatus = "ok";
+  let answered: Exclude<ModelCallStatus, "started"> = "ok";
 
   // Around the gateway request and nothing else, so this stays comparable between a call that
   // answered in four seconds and one that did after a retry. It is not around `groundingRows`,
@@ -2015,8 +2029,9 @@ export async function extractChangeset(
        * optional and was unused until M2-07, whose Server Function passes one on a 60-second
        * deadline — a hung gateway request otherwise never returns and the reader watches a button
        * say READING until the platform gives up. Raised by PR #43's review. Measured with the
-       * deadline temporarily set to 1.5s: the call aborted at 1,476ms, `recordModelCall` wrote its
-       * `error` row with no tokens and no Changeset, and the screen said so.
+       * deadline temporarily set to 1.5s: the call aborted at 1,476ms, the meter wrote its `error`
+       * row with no tokens and no Changeset, and the screen said so. That was `recordModelCall`,
+       * before M2-66 replaced it with `finishModelCall`.
        */
       maxOutputTokens: 16000,
       abortSignal: signal,
@@ -2056,7 +2071,7 @@ export async function extractChangeset(
      * below this block is the failure path and stays exactly as it was — a repair that does not
      * apply returns null and falls straight through it.
      *
-     * `answeredUsage` is the ternary the `recordModelCall` below used to spell out inline, hoisted
+     * `answeredUsage` is the ternary the meter call below used to spell out inline, hoisted
      * because both paths now want it and for the reason that comment gives: on a schema violation
      * the promise rejected, so nothing was ever assigned to `usage` and the tokens are on the
      * error. Reading the local instead would report a call this file knows the cost of as free.
@@ -2075,7 +2090,7 @@ export async function extractChangeset(
        * hang the figure off. `NoObjectGeneratedError` carries its own usage and it is preferred over
        * the local, which is undefined on that path because the promise itself rejected.
        */
-      await recordModelCall(supabase, source, {
+      await finishModelCall(supabase, callId, {
         status: schemaViolation ? "schema_violation" : truncated ? "truncated" : "error",
         usage: answeredUsage,
         latencyMs: Date.now() - startedAt,
@@ -2125,70 +2140,16 @@ export async function extractChangeset(
      * `changeset_id` and a null one. The migration's `model_call_changeset_only_when_ok` allows
      * that pairing and refuses the reverse.
      *
-     * Safe to await here only because `recordModelCall` cannot throw — a rejection raised in a
+     * Safe to await here only because `finishModelCall` cannot throw — a rejection raised in a
      * `finally` replaces the error the caller was about to be given, which would turn a failed
      * Changeset write into a report about the meter.
      */
-    await recordModelCall(supabase, source, {
+    await finishModelCall(supabase, callId, {
       status: answered,
       usage,
       latencyMs,
       changesetId,
     });
-  }
-}
-
-/**
- * Write what the call cost, and never fail because of it (M2-11).
- *
- * Best-effort by construction. Everything else in this file throws rather than degrading, and this
- * is the one place where that would be the wrong trade: the meter is bookkeeping, the Changeset is
- * the work, and losing a row here must not lose an extraction a human is waiting on. A missing row
- * is visible in the log and in the gap between Changesets and calls.
- *
- * Written by the caller's own session client, so RLS decides — `model_call_insert_tour_admin`
- * requires the writer to administer the Tour, which the same caller had to for `groundingRows` to
- * have returned anything at all. The consequence, spelled out in the migration and not repeated
- * here: this row is forgeable by the admin it bills, which is safe only while nothing reads the
- * table to make a decision.
- */
-async function recordModelCall(
-  supabase: SupabaseClient<Database>,
-  source: SourceRow,
-  {
-    status,
-    usage,
-    latencyMs,
-    changesetId,
-  }: {
-    status: ModelCallStatus;
-    usage: LanguageModelUsage | undefined;
-    latencyMs: number;
-    changesetId: string | null;
-  },
-): Promise<void> {
-  // `?? null` on every one, and not `?? 0`. Each field of `LanguageModelUsage` is
-  // `number | undefined` because what a provider reports is the provider's business, and a zero
-  // written where the gateway said nothing is a figure somebody would later have to explain.
-  const { error } = await supabase.from("model_call").insert({
-    organization_id: source.organization_id,
-    tour_id: source.tour_id,
-    source_id: source.id,
-    changeset_id: changesetId,
-    purpose: "extraction",
-    status,
-    model: EXTRACTION_MODEL,
-    input_tokens: usage?.inputTokens ?? null,
-    cache_read_tokens: usage?.inputTokenDetails?.cacheReadTokens ?? null,
-    cache_write_tokens: usage?.inputTokenDetails?.cacheWriteTokens ?? null,
-    output_tokens: usage?.outputTokens ?? null,
-    reasoning_tokens: usage?.outputTokenDetails?.reasoningTokens ?? null,
-    total_tokens: usage?.totalTokens ?? null,
-    latency_ms: latencyMs,
-  });
-
-  if (error) {
-    console.error("[extract] could not record the model call", error.code, error.message);
   }
 }
 
