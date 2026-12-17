@@ -184,9 +184,10 @@ const RETRY_MS = 15_000;
  * A deadline on one call, for the reason `src/app/chat/actions.ts` has one: a gateway that accepts a
  * request and never answers hangs the caller, and nothing rejects, so no retry ever fires. On a
  * screen that costs somebody eight seconds of staring; here it strands an unattended two-dozen-call
- * pass with most of a dollar already spent. Longer than the Server Function's sixty seconds because
- * nobody is watching this one, and `extractChangeset` takes the signal for exactly these two callers.
- * Raised by review.
+ * pass with most of a dollar already spent. It was set longer than the Server Function's sixty
+ * seconds because nobody is watching this one; M2-79 raised the Server Function's to the same 120,
+ * so an eval case and a reader now get the same time. `extractChangeset` takes the signal for exactly
+ * these two callers. Raised by review.
  */
 const CALL_TIMEOUT_MS = 120_000;
 

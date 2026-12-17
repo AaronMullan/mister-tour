@@ -47,24 +47,33 @@ import { ONE_AT_A_TIME, capReachedMessage, uploadMessage } from "./source-state"
  *
  * Bounded because a Server Function holding a hung gateway request returns nothing to anybody:
  * `extractChangeset` takes an `abortSignal` for exactly this caller and M2-04 threaded it through
- * for exactly this reason. Sixty seconds is roughly seven times the 7.4s and 8.4s that PR #43 and
- * M2-11 measured on real extractions, which leaves room for a slow one without leaving somebody
- * watching a spinner for the length of a phone call.
+ * for exactly this reason. It was sixty seconds until M2-79, chosen as roughly seven times the 7.4s
+ * and 8.4s that PR #43 and M2-11 measured on short extractions.
+ *
+ * **It is 120 seconds because a long advance was timed and sixty was too close** (M2-79, #56).
+ * Latency is linear in output tokens — 1.27s plus 8.2ms a token, fitted on 324 eval calls and then
+ * predicting three runs of a 4,660-character, 27-to-30-item venue advance to within a second each:
+ * 35.3s, 40.4s and 43.9s, at 4,044 to 5,118 output tokens. The slowest used 73% of sixty, so an
+ * advance about 40% longer would have timed out (extrapolated, not run). 120 seconds is reached at about 14,500 output tokens, just
+ * inside `maxOutputTokens` (16,000 in `extract.ts`), so the two ceilings now bind at nearly the same
+ * size of answer rather than the deadline cutting off one the model would have finished.
+ *
+ * **What holds this up on Vercel is the function limit, which is 300 seconds.** Read out of the
+ * project's settings through the API on 2026-12-17: no override, `defaultResourceConfig.
+ * functionDefaultTimeout: 300`, Fluid on. Raising this past that would be cut by the platform first,
+ * and the reader would get `error.tsx` instead of `not-read`.
  *
  * **An image is a bigger request and this number did not move for it** (M2-08). The bytes are
  * uploaded before the clock starts — the deadline is around the gateway call and nothing else — and
- * what an image adds to that call is visual tokens rather than round trips. If a photograph turns
- * out to run past sixty seconds, that is a measurement and this is the line to change.
+ * what an image adds to that call is visual tokens rather than round trips.
  *
- * **A PDF is the case most likely to make that measurement** (M2-09), and it did not move the number
- * either. Every page of one is read as text *and* as an image, so a twenty-page advance is twenty
- * times the visual work of a photograph in a single call. What was measured is below sixty seconds
- * — see the backlog entry — and a long document is the shape that would run past it, so a raised
- * deadline here should follow a timing rather than a worry.
+ * **A PDF is the case most likely to need more** (M2-09). Every page of one is read as text *and* as
+ * an image, so a twenty-page advance is twenty times the visual work of a photograph in a single
+ * call. UNVERIFIED: how long a long PDF takes. M2-09 measured short ones, below sixty seconds.
  *
  * The abort does not un-write the Source. See `not-read` below.
  */
-const EXTRACTION_TIMEOUT_MS = 60_000;
+const EXTRACTION_TIMEOUT_MS = 120_000;
 
 const EMPTY =
   "There's nothing to read yet. Paste an email, type a change, or choose an image or a PDF of a " +
