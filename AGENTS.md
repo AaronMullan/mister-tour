@@ -29,10 +29,15 @@ Read these three before doing anything, in this order:
    task is an issue titled with its stable ID (`M2-19 — …`), in a milestone
    (`M2 — Chat ingestion`, `M3 — Go public`); ideas deliberately not scheduled carry the `parked`
    label. Read the issue for your task in full, and link the PR with `Closes #n`. A new task takes
-   the next free ID in its milestone. **This tracker started empty on 2026-12-07 (Pacific), when
-   the repository was published.** Work open before that lives in the tracker of the private
-   repository it was published from — the `private issue N` in `docs/BACKLOG.md` and
-   `docs/pull-requests/`. When somebody picks one up, it is re-filed here, scrubbed of real data,
+   the next free ID in its milestone. **The order work is done in is the
+   [roadmap board](https://github.com/users/AaronMullan/projects/2), not the milestones**, which
+   only carry the IDs. Every open issue is on it with a Track (its theme) and a Rank (one order
+   across the whole board): take the lowest Rank not already In Progress, and add a new issue with
+   both when you file it. The board is private to the owner's account and answers 404 signed out;
+   read it with `gh project item-list 2 --owner AaronMullan`, which uses the owner's token. **This
+   tracker started empty on 2026-12-07 (Pacific), when the repository was published.** Work open
+   before that lives in the tracker of the private repository it was published from — the
+   `private issue N` in `docs/BACKLOG.md` and `docs/pull-requests/`. When somebody picks one up, it is re-filed here, scrubbed of real data,
    into a milestone of the same name (create it if this tracker lacks it), and the private one is
    closed with a pointer — so a task ID can be older than its issue number. A finding deferred to
    such a task gets the same treatment: re-file the task, then comment on it here. IDs carry on
