@@ -101,20 +101,21 @@ with sign-ups, anonymous sign-in and confirmations switched on for the run and r
 
 - **The before-user-created hook closes the sign-up path measured, and it catches invites too.** It
   fired on `signInWithOtp` with `shouldCreateUser: true` and refused with a 403, creating no
-  account. **UNVERIFIED: the password sign-up path** (`auth.signUp`, `POST /auth/v1/signup`), which
-  `[auth.email] enable_signup = true` leaves open once `[auth] enable_signup` is on. The docs say
-  the hook runs "before a new user is created", so it is likely covered. It also
+  account. **The password sign-up path is covered too**: `auth.signUp`, which
+  `[auth.email] enable_signup = true` leaves open once `[auth] enable_signup` is on, got the same 403
+  and made no account (measured 2026-12-17, below). It also
   fired on `admin.inviteUserByEmail`, whose event cannot be told apart from a public sign-up: the
   same metadata, provider `email`, `is_anonymous: false`. It did not fire on
-  `admin.createUser`, in one measurement the docs neither confirm nor deny. So a hook that admits
-  only anonymous accounts breaks `npm run invite`, and M3-09 has to choose a fix. One is to invite
+  `admin.createUser`, in one measurement the docs neither confirm nor deny, and did not again on
+  2026-12-17, for a confirmed and an unconfirmed account. So a hook that admits only anonymous
+  accounts breaks `npm run invite`, and M3-09 had to choose a fix. One is to invite
   through `admin.createUser` plus a link. The other is to have the hook also admit an address with a
   live `person_invite` row (`create_person_invite` runs before `inviteUserByEmail` in
   `scripts/invite.mts`). That second fix widens the door: while an invite is live, a public
   `signInWithOtp` creating an account at that address is admitted too. The harm is low, because the
   mail goes to the invitee and nothing is granted without the token. It also needs
   `supabase_auth_admin` to read `person_invite`, a table of token hashes, which is a grant
-  `rls.sql` would have to assert.
+  `rls.sql` would have to assert. **M3-09 chose the first**, below.
 - **The send-email hook closes the anonymous email-change mailer.** Three `updateUser({ email })`
   calls from one anonymous session each got a 403. No pending `email_change` was left on the
   account, and no mail was sent.
@@ -123,16 +124,18 @@ with sign-ups, anonymous sign-in and confirmations switched on for the run and r
   nothing. Supabase's docs say the same ("Auth Hook handles email sending (SMTP not used)"). So
   using it means the hook sends every sign-in and invite email itself, through Resend, and the
   templates in `supabase/config.toml` and the dashboard stop applying. That is a mailer M3-09
-  builds, not a setting it flips. **UNVERIFIED: whether the 30-an-hour `email_sent` limit still
-  counts mail the hook sends.** If it doesn't, the limit above stops existing when the hook goes
-  live, and M3-09's mailer has to limit itself. **UNVERIFIED: that an HTTP hook behaves like the
-  Postgres-function ones measured here.** A Postgres function can't send through Resend and report
-  a failed send in the same call, because `pg_net` is asynchronous, so M3-09 will probably deploy an
-  HTTP hook. That hook was never run. **A failed send must answer the same for every address.** The
+  builds, not a setting it flips. **The `email_sent` limit does count mail the hook sends**, so
+  production's 30 an hour still holds with the hook live and the mailer needs no limit of its own
+  (measured 2026-12-17, below). **An HTTP hook behaves like the Postgres-function ones, with one
+  difference in how it refuses** (below). A Postgres function can't send through Resend and report a
+  failed send in the same call, because `pg_net` is asynchronous, so the send-email hook is HTTP.
+  **A failed send must answer the same for every address.** The
   sign-in form (`src/app/auth/sign-in/actions.ts`) reports any auth error except three codes as
   "could not be sent". An address with no account gets `otp_disabled` and never reaches the hook,
   so if the hook or Resend fails, only addresses that have accounts would see the error. That is
-  the enumeration oracle M1c-01 closed, reopened.
+  the enumeration oracle M1c-01 closed, reopened. The hook being unreachable does exactly that:
+  measured 2026-12-17, a confirmed account got `422 hook_timeout_after_retry` and an unknown address
+  `otp_disabled`.
 - **With confirmations off, an anonymous `updateUser({ email })` sends no mail, so the send-email
   hook never sees it.** It fired no hook and made the account permanent and confirmed at the
   address it typed. So confirmations have to stay on, and that includes the local stack: its
@@ -140,6 +143,74 @@ with sign-ups, anonymous sign-in and confirmations switched on for the run and r
   so M3-09 sets it to true when it turns anonymous sign-in on. Production's are on, read through
   `GET /auth/v1/settings` and the Management API on 2026-12-16 as `mailer_autoconfirm: false`
   (#62).
+
+**As built (M3-09's auth half).** Measured on the local stack on 2026-12-17, with this
+repository's `supabase/config.toml` (sign-ups, anonymous sign-in, confirmations and both hooks on)
+and `next dev` serving the send-email route. `npm run probe:auth-hooks` re-runs these as
+assertions.
+
+- **The before-user-created hook is a Postgres function** (`public.before_user_created`,
+  `20261219120000_before_user_created.sql`), admitting an account whose event has `is_anonymous`
+  the JSON boolean `true` and refusing everything else with a 403. It reads nothing, so there is
+  nothing for an HTTP hop to add. Through the publishable key, `signInWithOtp` with
+  `shouldCreateUser: true` and a password `signUp` were both refused with a 403 and made no account;
+  `signInAnonymously` was admitted.
+- **Invites go through `admin.createUser`, confirmed, then a sign-in link to the claim URL.**
+  `inviteUserByEmail` was refused by the hook, as before, and `createUser` was not. This keeps the
+  hook's rule to one line with no table to read, where admitting live `person_invite` addresses
+  would have let a stranger's public sign-up through while an invite is live and given
+  `supabase_auth_admin` a table of token hashes. The account is created confirmed because a sign-in
+  link asked for by an unconfirmed account reaches the send-email hook as a `signup` confirmation,
+  which the hook drops, so the invitee would get nothing (measured). Confirming grants nothing: the
+  account signs in only through a link mailed to the address, and resolves to no Person until the
+  invite token in that link is claimed. A re-invite of an account made before this confirms it
+  first. Measured end to end: `scripts/invite.mts` created the account, the hook delivered "You're
+  on the tour" to Mailpit, and the link in it verified and claimed the Person.
+- **The send-email hook is the app's own route**, `/api/hooks/send-email`, verifying the Standard
+  Webhooks signature before reading the body. It sends a sign-in link to an account that is not
+  anonymous and nothing else; it refuses anything for an anonymous account, and an email change or
+  reauthentication for any account; and it drops every other action (a password reset, a sign-up
+  confirmation) answered as sent, because Supabase answers those the same for an address with no
+  account and a refusal would not (`src/lib/auth/auth-email.ts`). It delivers through Resend only
+  where `VERCEL_ENV` is `production`, and to the local Mailpit otherwise.
+- **An HTTP hook refuses with an error body on a 200, not with the error's status.** Answering the
+  anonymous email change with HTTP 403 and the error body reached the caller as `500 Unexpected
+status code returned from hook: 403`. The same body on a 200 reached it as the 403 the body
+  names, with no pending `email_change` left on the account and no mail sent, which is how the
+  Postgres hooks behaved.
+- **`email_sent` counts the hook's mail.** With the limit set to 2 for the run (the local stack
+  passes it to the auth server only with `[auth.email.smtp]` enabled, so that was enabled too,
+  pointing at Mailpit) and four new confirmed accounts each asking for a sign-in link, the first two
+  were sent by the hook and the third and fourth were refused with `429
+over_email_send_rate_limit` before reaching it. The settings were restored afterwards.
+- **A failed send answers like a sent one, in two places.** The route answers a Resend failure as
+  sent and logs it without the address. The sign-in form now reports an error only when the request
+  never reached Supabase (`status` 0); every other error is answered as sent and logged, because
+  every other error turned out to be one only an address with an account can get. A hook answering
+  500 reached the form as `500` with no code, which supabase-js raises as the same retryable class as
+  a dropped connection, so a deny-list of codes would have had to name each way a hook can fail.
+  The price is that a mailer outage reads as "check your email"; the function logs are where it
+  shows.
+- **The auth API itself tells addresses apart, and that is accepted rather than fixed.** PR #77's
+  review measured it through the publishable key: with sign-ups on, a password `signUp` answers a
+  registered address `422 user_already_exists` and anything else the hook's 403; `signInWithOtp`
+  with `create_user: true` answers `200` against `403`; an anonymous `updateUser({ email })` answers
+  `422 email_exists` before the hook is called. With sign-ups off it already did: `create_user:
+false` answers a registered address `200` and anything else `otp_disabled`. So the guarantee
+  M1c-01 made was always the app's form and never the API, and the form also differs in how long
+  it takes, because only a registered address waits on the hook and Resend. Neither is closed: the
+  API answers the same question faster and more plainly than the form's timing does, so padding the
+  form would cost every sign-in seconds and close nothing.
+- **UNVERIFIED on production: that `admin.createUser` does not fire the before-user-created hook
+  there.** Measured twice on the local stack only. If it does, `npm run invite` fails loudly at the
+  create step rather than silently, so the first invite after the hook goes live is the check.
+  **UNVERIFIED: what the auth server does with a send-email hook that is slow and succeeds** — a
+  cold start plus up to three seconds of Resend — whether it retries into a second email or times
+  out into an error the form now hides.
+- **Production is not switched by this PR.** The function arrives with `supabase db push`, the two
+  hooks are configured in the dashboard, and `SEND_EMAIL_HOOK_SECRET` and `RESEND_API_KEY` are set on
+  Vercel's Production environment, in an order the PR spells out: the send-email hook only once the
+  deployment serving its route is live, and sign-ups and anonymous sign-in only after both hooks.
 
 Outside Supabase Auth, the app sends no email to an address a user types (checked 2026-12-16: the
 only `signInWithOtp` call is the sign-in form, and invites go out only through

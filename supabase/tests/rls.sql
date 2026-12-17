@@ -1512,7 +1512,7 @@ begin
   ) c;
 
   insert into _writes
-  select 'public routines granting service_role execute', '14 of 14',
+  select 'public routines granting service_role execute', '15 of 15',
          count(*) filter (where granted)::text || ' of ' || count(*)::text
          || coalesce(', missing: ' || string_agg(proname, ', ') filter (where not granted), '')
   from (
@@ -1539,6 +1539,32 @@ begin
          coalesce(string_agg(p.proname, ',' order by p.proname), '(none)')
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute');
+
+  /*
+   * The before-user-created auth hook (M3-09, `20261219120000_before_user_created.sql`). Only the
+   * auth server calls it, so `supabase_auth_admin` may and no session role may. Its answers are
+   * asserted here and its wiring by `npm run probe:auth-hooks`, which needs a running auth server.
+   * The last two cases are the fail-closed half: a missing or non-boolean `is_anonymous` is refused.
+   * Each refusal case was seen to fail with the function changed to admit everybody, and the
+   * string case with the comparison loosened to `->>`.
+   */
+  insert into _writes
+  select 'supabase_auth_admin may execute before_user_created', 'yes',
+         case when has_function_privilege('supabase_auth_admin', 'public.before_user_created(jsonb)', 'execute')
+              then 'yes' else 'no' end;
+  insert into _writes
+  select 'authenticated may execute before_user_created', 'no',
+         case when has_function_privilege('authenticated', 'public.before_user_created(jsonb)', 'execute')
+              then 'yes' else 'no' end;
+  insert into _writes
+  select 'before_user_created: ' || label, expected,
+         coalesce(public.before_user_created(ev) -> 'error' ->> 'http_code', 'admitted')
+  from (values
+    ('an anonymous account', 'admitted', '{"user":{"is_anonymous":true,"email":""}}'::jsonb),
+    ('an account with an address', '403', '{"user":{"is_anonymous":false,"email":"x@example.test"}}'::jsonb),
+    ('no is_anonymous', '403', '{"user":{"email":"x@example.test"}}'::jsonb),
+    ('is_anonymous as a string', '403', '{"user":{"is_anonymous":"true"}}'::jsonb)
+  ) cases(label, expected, ev);
 
   -- M2-66's two, both directions, for the reason `can_admin_tour` gives below.
   insert into _writes

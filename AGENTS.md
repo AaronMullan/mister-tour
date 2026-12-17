@@ -777,10 +777,14 @@ because the invite token rides as a path segment) and `supabase/migrations/*_per
   that answers whether a given person works for this tour. **That option governs the form and
   nothing else**: the publishable key ships to every browser, and with the project's sign-ups on,
   anyone can call `signInWithOtp` with `shouldCreateUser: true` themselves and have us mail any
-  address (measured locally, M3-17). So sign-ups belong off: `[auth] enable_signup` in
-  `supabase/config.toml` is, and production's "Allow new users to sign up" is a dashboard switch
-  that M3-17 (#62) turns off after it deploys — until that issue is closed, assume it is on. The
-  admin invite works with them off. Read production's value with `GET /auth/v1/settings` and the publishable key; it is read-only and reports `disable_signup`.
+  address (measured locally, M3-17). So sign-ups were turned off (M3-17, #62), and M3-09 turned
+  them back on locally because anonymous sign-in needs them: **what keeps the door shut since then
+  is the before-user-created hook**, which admits an anonymous account and refuses every other
+  sign-up, password included, and the send-email hook, which mails nothing an anonymous account
+  asks for. Production's sign-ups stay off until both hooks are live there. The hook refuses
+  `inviteUserByEmail` too, which is why `npm run invite` uses `admin.createUser` (ADR 0007, "As
+  built"). Read production's value with `GET /auth/v1/settings` and the publishable key; it is
+  read-only and reports `disable_signup`.
 - **The two invite functions are `security definer` in `public`, not `private`.** They have to be
   callable over PostgREST and `private` is not an exposed schema, exactly as `create_share_link` is.
   The rule about who may invite still lives in the database, so the admin screen that turns up
@@ -815,8 +819,12 @@ supabase start && supabase db reset       # keys are printed by `supabase status
 npm run invite -- b1a5e000-0000-4000-8000-000000000004 you@example.com
 ```
 
-That is the seeded Person, who is the tour admin. Read the mail at http://127.0.0.1:54324 and open
-the link; you are signed in and claimed in one click. Re-running the invite withdraws whatever was
+That is the seeded Person, who is the tour admin. **`next dev` must be running on port 3000 first**:
+since M3-09 every auth email is sent by the app's own send-email hook, which the auth container
+reaches at `host.docker.internal:3000`, so with no server there the invite reports that the link
+could not be sent and the sign-in form says "check your email" over nothing. `.env.local` needs
+`SEND_EMAIL_HOOK_SECRET` and `MAILPIT_URL` from `.env.example`. Read the mail at
+http://127.0.0.1:54324 and open the link; you are signed in and claimed in one click. Re-running the invite withdraws whatever was
 outstanding for that Person and sends a fresh one, which is also the answer to a link that expired
 in somebody's inbox — the sign-in half is good for an hour, the invite for a week.
 
