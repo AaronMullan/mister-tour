@@ -32,7 +32,8 @@
 --
 -- WHAT THIS DOES NOT BOUND. Each Person gets 30 calls. ADR 0007 gives every anonymous visitor a new
 -- Person, so this caps a visit, not a visitor. The global cap M3-09 needs is counted from a record that
--- outlives a Sandbox, and its check belongs inside `begin_model_call`, beside this one.
+-- outlives a Sandbox, and its check is inside `begin_model_call`, beside this one, since
+-- `20261216130000_sandbox.sql`.
 
 -- The number, in one place. 30 calls in any 24 hours, chosen by the owner on 2026-12-16 with no
 -- real-use figures to set it from: production is the demo, and the dogfood tour's rows went with

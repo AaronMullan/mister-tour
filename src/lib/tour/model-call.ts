@@ -17,23 +17,39 @@ import type { ModelCallPurpose, ModelCallStatus } from "@/lib/supabase/types";
  */
 
 /**
- * The caller has started as many calls in the last 24 hours as they may. Not a failure of the call:
- * no call was made and nothing was billed, so the screen says when they can go again instead of
- * "try again".
+ * Whose cap was reached: the caller's own (M2-66), or the one every Sandbox shares (M3-09,
+ * ADR 0007). Both are `PT429` with the same detail and hint, and the database's message is what
+ * tells them apart. These are its two messages word for word; `supabase/tests/rls.sql` asserts the
+ * Sandboxes' one, and `npm run probe:cap` fails if the caller's own stops arriving as written.
+ */
+const CAP_MESSAGES = {
+  "Model call cap reached": "person",
+  "Sandbox model call cap reached": "sandboxes",
+} as const;
+
+export type ModelCallCap = (typeof CAP_MESSAGES)[keyof typeof CAP_MESSAGES];
+
+/**
+ * The caller has started as many calls in the last 24 hours as they may, or every Sandbox together
+ * has. Not a failure of the call: no call was made and nothing was billed, so the screen says when
+ * they can go again instead of "try again".
  */
 export class ModelCallCapReached extends Error {
   /** How many calls in 24 hours, as the database counted it. */
   readonly cap: number;
   /** When one of them ages out of the window, so the next call would be admitted. */
   readonly freesAt: Date;
+  /** The caller's own cap, or the Sandboxes' shared one. */
+  readonly whose: ModelCallCap;
 
   // Fields declared and assigned rather than constructor parameter properties, which Node's type
   // stripping refuses (`ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`), and `npm run probe:cap` imports this.
-  constructor(cap: number, freesAt: Date) {
-    super(`[model-call] cap of ${cap} reached; frees at ${freesAt.toISOString()}`);
+  constructor(cap: number, freesAt: Date, whose: ModelCallCap) {
+    super(`[model-call] ${whose} cap of ${cap} reached; frees at ${freesAt.toISOString()}`);
     this.name = "ModelCallCapReached";
     this.cap = cap;
     this.freesAt = freesAt;
+    this.whose = whose;
   }
 }
 
@@ -65,12 +81,13 @@ export async function beginModelCall(
   });
 
   if (error) {
-    if (error.code === "PT429") {
+    if (error.code === "PT429" && Object.hasOwn(CAP_MESSAGES, error.message)) {
       const cap = Number(error.hint);
       const freesAt = new Date(error.details ?? "");
+      const whose = CAP_MESSAGES[error.message as keyof typeof CAP_MESSAGES];
 
       if (Number.isInteger(cap) && !Number.isNaN(freesAt.getTime())) {
-        throw new ModelCallCapReached(cap, freesAt);
+        throw new ModelCallCapReached(cap, freesAt, whose);
       }
     }
 

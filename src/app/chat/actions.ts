@@ -262,7 +262,7 @@ export async function readSource(_previous: SourceState, formData: FormData): Pr
     if (thrown instanceof ModelCallCapReached) {
       return {
         status: "not-read",
-        message: capReachedMessage(thrown.cap, thrown.freesAt, new Date()),
+        message: capReachedMessage(thrown.cap, thrown.freesAt, new Date(), thrown.whose),
         text: raw,
       };
     }
