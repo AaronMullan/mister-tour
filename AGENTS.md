@@ -37,9 +37,16 @@ Read these three before doing anything, in this order:
    Done and keeps its Rank. The board is private and answers 404 signed out, and gh's default
    table shows no Rank, Track or Status, so read it as JSON, whose keys are `rank`, `track` and
    `status`, and past the default limit of 30:
-   `gh project item-list 2 --owner AaronMullan --format json --limit 200`. File a new issue onto
-   it with `gh project item-add`, then set both fields with `gh project item-edit`, which takes
-   the IDs `gh project field-list 2 --owner AaronMullan --format json` prints. **This tracker
+   `gh project item-list 2 --owner AaronMullan --format json --limit 200`. **Filing an issue
+   re-triages the board; it does not append to it.** Rank it against what is already there: what
+   it blocks or waits on, which Track it belongs to, and whether it should overtake something —
+   a bug in shipped work usually does. Then shift the items below it so no two open items share a
+   Rank, and say in the issue, in one line, where it went and why. That holds for an issue
+   deferred out of a review's triage too. **Moving a whole Track, or putting a new issue in
+   `0 In flight` or ahead of an In Progress item in its own Track, is the owner's call: ask rather
+   than do it.** The `file-issue` skill in `.claude/skills/` is
+   the whole procedure — ID, body, board, renumbering — so use it rather than doing this by hand.
+   **This tracker
    started empty on 2026-12-07 (Pacific), when the repository was published.** Work open before
    that lives in the tracker of the private repository it was published from — the
    `private issue N` in `docs/BACKLOG.md` and `docs/pull-requests/`. When somebody picks one up,
