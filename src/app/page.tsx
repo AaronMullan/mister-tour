@@ -1,4 +1,5 @@
 import type { PostgrestError } from "@supabase/supabase-js";
+import { redirect } from "next/navigation";
 import { Fragment } from "react";
 
 import { PanelButton } from "@/components/panel-button";
@@ -94,6 +95,14 @@ export default async function TourPage() {
   const tour = tourToOpen(tours, await chosenTourId(), todayEverywhere(now));
 
   if (!tour) {
+    // A demo visitor on no Tour is one whose Sandbox was never made (M3-09); the start screen makes
+    // it, and its own check sends anybody with a Person straight back here. Asked only on this
+    // branch, so a reader with a Tour pays nothing for it.
+    const { data: auth } = await supabase.auth.getClaims();
+    if (auth?.claims?.is_anonymous === true) {
+      redirect("/auth/demo");
+    }
+
     return (
       <Message title="Not on a tour yet" action={<SignOutButton />}>
         <p className="text-dim text-15 text-pretty">

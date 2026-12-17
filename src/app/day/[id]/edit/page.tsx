@@ -13,6 +13,7 @@ import {
   tourDays,
 } from "@/lib/tour/day-editor";
 import { tourMembers, visibleDirectory } from "@/lib/tour/people";
+import { sandboxExpiresAt } from "@/lib/sandbox/visitor";
 import { shareLinksFor } from "@/lib/tour/share-admin";
 import { dayAndMonthLabel, fullDateLabel, parseCalendarDate, weekdayLabel } from "@/lib/tour/dates";
 import { placeOf, titleOf } from "@/lib/tour/day-list";
@@ -112,7 +113,7 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
 
   const tourId = day.tour?.id ?? null;
 
-  const [days, shareLinks, members, directory, tourBookings] = await Promise.all([
+  const [days, shareLinks, members, directory, tourBookings, sandbox] = await Promise.all([
     tourDays(supabase, day.tour?.id ?? ""),
     /*
      * `new Date()` is read here, once, and passed down — rather than inside `shareLinksFor`, so the
@@ -158,6 +159,8 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
           .eq("day.tour_id", tourId)
           .order("created_at")
       : Promise.resolve({ data: null, error: null }),
+    // In a Sandbox the database refuses a Share Link (ADR 0007), so the block is not offered.
+    sandboxExpiresAt(supabase),
   ]);
 
   if (tourBookings.error) {
@@ -325,7 +328,14 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
           to look. `src/lib/tour/share-admin.ts` records why it is on this route and not the sheet.
         */}
         <div className="border-rule-soft border-t px-7 py-5">
-          <ShareLinks dayId={id} links={shareLinks} />
+          {sandbox ? (
+            <p className="text-dim text-14 max-w-125 text-pretty">
+              Share Links are off in the demo. One is a public link on this site, and in the demo it
+              would serve whatever was pasted to anybody holding it.
+            </p>
+          ) : (
+            <ShareLinks dayId={id} links={shareLinks} />
+          )}
         </div>
       </div>
     </div>

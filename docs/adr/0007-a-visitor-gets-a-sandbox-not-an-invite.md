@@ -212,6 +212,19 @@ false` answers a registered address `200` and anything else `otp_disabled`. So t
   Vercel's Production environment, in an order the PR spells out: the send-email hook only once the
   deployment serving its route is live, and sign-ups and anonymous sign-in only after both hooks.
 
+**As built (M3-09's start screen).** `/auth/demo`, linked from the sign-in form, which is where
+every signed-out request lands. It says what is kept and for how long before the button, and the
+button signs in anonymously **from the browser** and then calls `create_sandbox`. The browser and
+not a Server Action because `anonymous_users` limits per IP address and Supabase sees whoever sent
+the request: from a Server Action that is Vercel's, so every visitor would share one allowance, and
+forwarding the visitor's address (`Sb-Forwarded-For`) is honoured only with the secret key. The
+price is that the demo needs JavaScript. Inside, the Tour header carries a "Demo" line with the time
+left, and the day editor offers no Share Link. Measured on the local stack on 2026-12-17: the button
+made a Sandbox and landed on `/chat`, one extraction there was approved and wrote four Events to the
+Sandbox's Day and none to the demo's or the template's, and an anonymous account with no Sandbox was
+sent from `/` and `/auth/no-access` to the start screen, where the button made one on the account it
+already had.
+
 Outside Supabase Auth, the app sends no email to an address a user types (checked 2026-12-16: the
 only `signInWithOtp` call is the sign-in form, and invites go out only through
 `scripts/invite.mts`).

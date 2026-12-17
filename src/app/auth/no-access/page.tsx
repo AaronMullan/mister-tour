@@ -54,6 +54,12 @@ export default async function NoAccessPage() {
     redirect("/");
   }
 
+  // An anonymous account with no Person is a visitor whose Sandbox was never made (M3-09). Nobody
+  // will invite it, so this page's advice is wrong for it; the start screen makes the Sandbox.
+  if (claims.is_anonymous === true) {
+    redirect("/auth/demo");
+  }
+
   const email = typeof claims.email === "string" ? claims.email : null;
 
   return (

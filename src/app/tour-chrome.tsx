@@ -1,6 +1,8 @@
 import Link from "next/link";
 
 import { cn } from "@/lib/cn";
+import { sandboxExpiresAt, sandboxTimeLeft } from "@/lib/sandbox/visitor";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
 
 import { CalendarIcon, ChatIcon, PersonIcon } from "./icons";
 
@@ -34,16 +36,42 @@ import { CalendarIcon, ChatIcon, PersonIcon } from "./icons";
  * properly is a screen, and it is not this one.
  */
 
-export function TourHeader() {
+/**
+ * The top bar, and in a Sandbox the line under it that says so (M3-09).
+ *
+ * A visitor is reading a copy that will be deleted, and the start screen said when; this is where
+ * they can still see it once they are inside. It is asked for here, once, rather than threaded
+ * through every page that draws the header. The cost is one small read per render for everybody
+ * (`sandboxExpiresAt`, which answers a real account with no row), and it is a round trip AFTER the
+ * page's own: a page awaits its reads before it returns the JSX this sits in (read, not measured).
+ * The offline worker's stored copy of a page carries the strip as it was when stored.
+ *
+ * Still no sign-out, for the reason above and one more: a visitor who signs out cannot get back to
+ * their Sandbox, because the anonymous account is the only key to it. Closing the tab leaves it to
+ * expire, which is the ending the start screen describes.
+ */
+export async function TourHeader() {
+  const expiresAt = await sandboxExpiresAt(await createServerSupabaseClient());
+
   return (
-    <header className="border-rule bg-panel px-gutter flex items-center justify-between border-b pt-3.5 pb-3">
-      <span className="font-label text-blue text-13 tracking-22 font-bold uppercase">
-        Mister Tour
-      </span>
-      <span className="border-rule text-blue flex h-8 w-8 items-center justify-center border">
-        <PersonIcon size={16} />
-      </span>
-    </header>
+    <>
+      <header className="border-rule bg-panel px-gutter flex items-center justify-between border-b pt-3.5 pb-3">
+        <span className="font-label text-blue text-13 tracking-22 font-bold uppercase">
+          Mister Tour
+        </span>
+        <span className="border-rule text-blue flex h-8 w-8 items-center justify-center border">
+          <PersonIcon size={16} />
+        </span>
+      </header>
+      {expiresAt && (
+        <p className="border-rule-soft bg-card px-gutter text-dim text-13 border-b py-2 text-pretty">
+          <span className="font-label text-blue tracking-20 font-semibold uppercase">Demo</span>
+          {" · "}
+          Your own copy, {sandboxTimeLeft(expiresAt, new Date())}. Then it is deleted, with
+          everything you pasted.
+        </p>
+      )}
+    </>
   );
 }
 
