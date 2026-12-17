@@ -32,8 +32,9 @@ import { SourceBox } from "./source-box";
  * the gateway is told not to serve it on another provider, which would bypass that key — measured
  * with one call per credential, none from a production deployment. That is still a bound and not a
  * hard cap: Vercel's docs say a failed BYOK call is retried on the gateway's own keys and billed to
- * its credits, and whether the pin prevents that, or whether running out of plan credits counts as
- * such a failure, is UNVERIFIED. AGENTS.md, "Extraction credentials", has the rest.
+ * its credits, and the pin does not prevent that — measured as a `byok` attempt then a `system` one
+ * (M2-71, #39), and left on by decision (M3-16, #54). Whether running out of plan credits counts as
+ * such a failure is UNVERIFIED. AGENTS.md, "Extraction credentials", has the rest.
  *
  * **There is no artboard for this screen.** `design/Changeset.dc.html` draws the box, in the footer
  * of the Source pane on a screen that by definition already has a Source in it, and no approved

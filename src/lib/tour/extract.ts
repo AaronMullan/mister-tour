@@ -126,15 +126,16 @@ export const EXTRACTION_MODEL = "anthropic/claude-opus-4.8";
  * pinned, it lands in `/chat`'s `not-read` state, which keeps the Source and proposes nothing. For
  * a demo used rarely, a bill that goes where it is expected to is worth more.
  *
- * **UNVERIFIED: whether this also stops Vercel's "Fallback to Vercel Keys"**, which retries a
- * failed BYOK call on Vercel's own keys and bills the gateway's credits. `only` is documented as a
- * list of provider slugs, and the likely reading is that a retry on Vercel's Anthropic key is still
- * provider `anthropic` and so not prevented — but nothing here has seen a BYOK call fail. AGENTS.md
- * ("Extraction credentials") has that switch and what turning it off costs. If it happens during
- * `npm run probe:eval`, that pass should fail: the probe reads `servedBy` and requires `anthropic`
- * on a `byok` credential (M3-11). **UNVERIFIED: that such a retry reads `system`.** The only
- * `system` seen is `bedrock` on `system`, from M3-11's mutation run; the SDK's own spend-report
- * types offer `byok` and `system` and nothing else.
+ * **This does not stop Vercel's "Fallback to Vercel Keys"**, which retries a failed BYOK call on
+ * Vercel's own keys and, per Vercel's docs, bills the gateway's credits. Measured 2026-12-11 (M2-71,
+ * #39) on this object plus `anthropic.structuredOutputMode: "outputFormat"`, which this file does
+ * not set and which drew a 400: the call was attempted twice, both on provider `anthropic`, first
+ * on `credentialType: "byok"` and then on `"system"`. The fallback is left on by the owner's
+ * decision (M3-16, #54); AGENTS.md ("Extraction credentials") has the switch and the trade. A pass
+ * of `npm run probe:eval` served that way fails, since the probe requires `anthropic` on `byok`
+ * (M3-11): `servedBy` handed that measured shape, with the model attempt and the `system` provider
+ * attempt both marked successful, returns `anthropic` on `system`. The success is constructed —
+ * both measured attempts 400'd.
  *
  * The `satisfies` is what stops a typo here compiling: `providerOptions` takes any JSON record, so
  * a misspelt `gateway` or `only` would be ignored by the gateway and quietly unpin every call.
@@ -149,7 +150,7 @@ export const EXTRACTION_ROUTING = { gateway: { only: ["anthropic"] } } satisfies
  *
  * Both fields come from **one** provider attempt, the first successful one inside a successful
  * model attempt, so they describe the same request. `credentialType` is the half the pin cannot
- * promise (see `EXTRACTION_ROUTING`'s UNVERIFIED note on Vercel's fallback).
+ * promise (see `EXTRACTION_ROUTING`'s note on Vercel's fallback).
  *
  * **Null unless both were read**, never a pair of nulls. A pair of nulls looked like a reading to
  * `probe:eval`, which then reported a renamed metadata field as the call having been billed to the

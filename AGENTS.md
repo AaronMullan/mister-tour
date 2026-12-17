@@ -907,9 +907,22 @@ api-keys inspect <id>` prints `budget none` for a key that has one, so it reads 
   `src/lib/tour/extract.ts`), because a call the gateway serves on another provider does not use
   this key and bills the gateway's credits. Unpinned, `fallbacksAvailable` read `bedrock`,
   `claudeaws` and `vertexAnthropic`; pinned, empty (one call per credential, issue #18). **It costs
-  failover**, and **UNVERIFIED: whether it also stops "Fallback to Vercel Keys"** below — `only` is
-  a list of provider slugs, and a retry on Vercel's own Anthropic key may well still count as
-  `anthropic`.
+  failover, and it does not stop "Fallback to Vercel Keys"** below. Measured 2026-12-11 (M2-71,
+  #39) on a **modified** call — `EXTRACTION_ROUTING` plus `anthropic.structuredOutputMode:
+"outputFormat"`, which shipped extraction does not set and which is what drew the 400 — so this
+  is not a failure production extraction meets. `routing.modelAttempts[0].providerAttempts` listed
+  two attempts, both `provider: "anthropic"` and both 400: the first on `credentialType: "byok"`,
+  the second on `"system"`. It retried even a non-retryable 400. That `system` is Vercel's own key,
+  billed to the gateway's credits, is what Vercel's docs say rather than a reading.
+  **UNVERIFIED: what that retry cost** — no balance was read before or after; the reasoning is that
+  a 400 is refused before inference, and that a failure reaching inference would be paid from the
+  pool. **The fallback is left on, by the owner's decision (M3-16, #54)**: when the BYOK call fails,
+  extraction can still be answered at the pool's expense if the `system` retry succeeds — in the
+  one measured case it did not, and whether an exhausted Console organization falls back at all is
+  the UNVERIFIED a few lines below. `npm run probe:eval` fails a pass served on `system`, because
+  `servedBy` reads the attempt that succeeded — checked by handing it the measured shape with the
+  model attempt and the second provider attempt both marked successful, which reads `anthropic` on
+  `system`. Production has no such check; the gateway's `/v1/credits` balance is the place to look.
   **What Vercel's BYOK page says, read 2026-12-02's edition on 2026-12-08, and not measured here:**
   BYOK keys are team-scoped, so every project on the team calling Anthropic through the gateway
   shares the same $100; spend through them is "metered separately" and not counted in budgets, so
