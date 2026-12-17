@@ -907,9 +907,17 @@ api-keys inspect <id>` prints `budget none` for a key that has one, so it reads 
   `src/lib/tour/extract.ts`), because a call the gateway serves on another provider does not use
   this key and bills the gateway's credits. Unpinned, `fallbacksAvailable` read `bedrock`,
   `claudeaws` and `vertexAnthropic`; pinned, empty (one call per credential, issue #18). **It costs
-  failover**, and **UNVERIFIED: whether it also stops "Fallback to Vercel Keys"** below — `only` is
-  a list of provider slugs, and a retry on Vercel's own Anthropic key may well still count as
-  `anthropic`.
+  failover, and it does not stop "Fallback to Vercel Keys"** below. Measured 2026-12-11 (M2-71,
+  #39): one pinned extraction the API refused with a 400 listed two provider attempts in
+  `routing.modelAttempts[0].providerAttempts`, both `provider: "anthropic"` and both 400, the first
+  on `credentialType: "byok"` and the second on `"system"` — Vercel's own key, billed to the
+  gateway's credits. It retried even a non-retryable 400. That one cost nothing, because a 400 is
+  refused before inference; a failure that reaches inference would be paid from the pool.
+  **The fallback is left on, by the owner's decision (M3-16, #54)**: when the BYOK key fails,
+  extraction keeps working at the pool's expense instead of stopping. `npm run probe:eval` fails a
+  pass served on `system`, because `servedBy` reads the attempt that succeeded — checked by handing
+  it the measured shape with the second attempt marked successful, which reads `anthropic` on
+  `system`. Production has no such check; the gateway's `/v1/credits` balance is the place to look.
   **What Vercel's BYOK page says, read 2026-12-02's edition on 2026-12-08, and not measured here:**
   BYOK keys are team-scoped, so every project on the team calling Anthropic through the gateway
   shares the same $100; spend through them is "metered separately" and not counted in budgets, so
