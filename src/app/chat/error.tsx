@@ -17,7 +17,7 @@ import { PanelButton } from "@/components/panel-button";
  * file it was Next's full-page error and the paste went with it.
  *
  * **The wait is what makes this sharper than the editor's.** A save is a round trip; a Source holds
- * the connection for an upload and then the eight to eleven seconds an extraction takes and up to the sixty the deadline allows,
+ * the connection for an upload and then the eight to eleven seconds a short extraction takes, forty on a long advance, and up to the 120 the deadline allows (M2-79),
  * on the connection the offline cache exists for. `public/sw.js` returns early for anything that is
  * not a GET, deliberately, so offline this fails at the network rather than being queued.
  *
