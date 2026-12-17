@@ -58,12 +58,17 @@ import { AUTH_COOKIE_OPTIONS, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/l
  * `/api/cron/sandbox-cleanup` is the hourly Sandbox cleanup (M3-09) and is listed for the same
  * reason. It matters more there, because that route holds the secret key: the trigger in
  * `vercel.json` is what keeps it unroutable, and this entry neither adds to nor takes from that.
+ *
+ * `/api/hooks/send-email` is Supabase Auth's send-email hook (M3-09), called by the auth server
+ * with no session. Unlike the two above it is meant to be reachable, and its gate is the Standard
+ * Webhooks signature the route checks before reading anything.
  */
 const PUBLIC_PREFIXES = [
   "/auth",
   "/s",
   "/api/cron/keepalive",
   "/api/cron/sandbox-cleanup",
+  "/api/hooks/send-email",
 ] as const;
 
 const SIGN_IN_PATH = "/auth/sign-in";

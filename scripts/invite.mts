@@ -23,15 +23,14 @@
  *   2. Revokes any invite still outstanding for them, so a link sent to a mistyped address stops
  *      working the moment a corrected one is sent.
  *   3. Mints a new invite and gets its plaintext token back exactly once.
- *   4. Brings the authentication account into being and mails the link. Sign-in creates no
- *      accounts (`shouldCreateUser: false`), and once the project's sign-ups are off (M3-17,
- *      #62) this is the only thing that can. `inviteUserByEmail` is an admin call and works with sign-ups
- *      off, measured on the local stack.
+ *   4. Brings the authentication account into being with `admin.createUser`, then mails a sign-in
+ *      link whose redirect is the claim URL. Sign-in creates no accounts (`shouldCreateUser:
+ *      false`), and since M3-09 the before-user-created hook refuses every account but an
+ *      anonymous one, so an admin call the hook does not see is the only way in (step 4 below).
  *
- * The account may already exist — someone re-invited, or made by hand while following AGENTS.md.
- * `inviteUserByEmail` refuses in that case, so it falls back to a magic link carrying the same
- * claim URL. Both templates append `?token_hash=…&type=…` to the redirect, so both arrive at the
- * same place.
+ * The account may already exist — someone re-invited, or made by hand while following AGENTS.md —
+ * and then only the link is sent. The send-email hook gives a link to `/auth/callback/<token>` the
+ * invite's words (`src/lib/auth/auth-email.ts`), so the mail reads as an invite either way.
  */
 
 import { createClient } from "@supabase/supabase-js";
@@ -196,37 +195,67 @@ const invite = minted[0];
 const claimUrl = `${site}/auth/callback/${invite.invite_token}`;
 
 // 4. Bring the account into being and send it ---------------------------------------------------
+// `admin.createUser`, not `admin.inviteUserByEmail`, since M3-09. The before-user-created hook
+// admits anonymous accounts only, and it refuses `inviteUserByEmail` (whose event looks exactly like
+// a public sign-up) while `createUser` never reaches it — both measured on the local stack, ADR 0007.
+//
+// `email_confirm: true` because the send-email hook sends a sign-in link and nothing else: a sign-in
+// link asked for by an unconfirmed account reaches it as a `signup` confirmation, which it drops,
+// so an unconfirmed invitee would get no mail at all (measured, the same run). Confirming here
+// grants nothing: the account still signs in only through a link mailed to that address, and it
+// resolves to no Person until the invite token in that link is claimed.
 
-const { error: inviteError } = await admin.auth.admin.inviteUserByEmail(email, {
-  redirectTo: claimUrl,
-});
+let sentAs = "sign-in link to a new account";
 
-let sentAs = "invite";
+const { error: createError } = await admin.auth.admin.createUser({ email, email_confirm: true });
 
-if (inviteError) {
+if (createError) {
   const alreadyHasAnAccount =
-    inviteError.code === "email_exists" || /already been registered/i.test(inviteError.message);
+    createError.code === "email_exists" || /already been registered/i.test(createError.message);
 
   if (!alreadyHasAnAccount) {
     fail(
-      `The invite row was written but the email could not be sent: ${inviteError.message}\n` +
-        `Send this by hand, or run the command again to replace it:\n\n  ${claimUrl}`,
+      `The invite row was written but the account could not be created: ${createError.message}\n` +
+        `Run the command again to replace it.`,
     );
   }
 
-  const { error: linkError } = await admin.auth.signInWithOtp({
-    email,
-    options: { emailRedirectTo: claimUrl, shouldCreateUser: false },
-  });
-
-  if (linkError) {
-    fail(
-      `${email} already has an account, and the sign-in link could not be sent: ` +
-        `${linkError.message}\nSend this by hand instead:\n\n  ${claimUrl}`,
-    );
+  // An account invited before M3-09 may never have confirmed. Confirm it, for the reason above.
+  const existing = await findUserByEmail(email);
+  if (existing && !existing.email_confirmed_at) {
+    const { error: confirmError } = await admin.auth.admin.updateUserById(existing.id, {
+      email_confirm: true,
+    });
+    if (confirmError) {
+      fail(
+        `${email} has an unconfirmed account that could not be confirmed: ${confirmError.message}`,
+      );
+    }
   }
 
   sentAs = "sign-in link (the account already existed)";
+}
+
+const { error: linkError } = await admin.auth.signInWithOtp({
+  email,
+  options: { emailRedirectTo: claimUrl, shouldCreateUser: false },
+});
+
+if (linkError) {
+  fail(
+    `The sign-in link to ${email} could not be sent: ${linkError.message}\n` +
+      `Send this by hand, or run the command again to replace it:\n\n  ${claimUrl}`,
+  );
+}
+
+/** The Auth admin API has no lookup by address, so this pages through every account. */
+async function findUserByEmail(address: string) {
+  for (let page = 1; ; page++) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) fail(`Could not list accounts: ${error.message}`);
+    const match = data.users.find((u) => (u.email ?? "").toLowerCase() === address);
+    if (match || data.users.length < 1000) return match ?? null;
+  }
 }
 
 console.log(
@@ -241,9 +270,10 @@ console.log(
       : null,
     "",
     "The link, in case the mail does not arrive — it is the whole credential, so treat it as one:",
-    `  ${claimUrl}?token_hash=<from the email>&type=invite`,
+    `  ${claimUrl}?token_hash=<from the email>&type=magiclink`,
     "",
-    "Locally, read the mail at http://127.0.0.1:54324.",
+    "Locally, read the mail at http://127.0.0.1:54324. It is sent by the send-email hook, so it",
+    "arrives only while `next dev` is serving it on port 3000 (supabase/config.toml).",
   ]
     .filter((line) => line !== null)
     .join("\n"),

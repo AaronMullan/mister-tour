@@ -39,6 +39,8 @@
     "probe:resolve": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-resolve.mts",
     "probe:extract": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-extract.mts",
     "probe:storage": "node --env-file-if-exists=.env.local --conditions=react-server --import ./scripts/at-register.mjs scripts/probe-storage.mts",
+    "probe:auth-email": "node --import ./scripts/at-register.mjs scripts/probe-auth-email.mts",
+    "probe:auth-hooks": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-auth-hooks.mts",
     "probe:cleanup": "node --env-file-if-exists=.env.local --conditions=react-server --import ./scripts/at-register.mjs scripts/probe-cleanup.mts",
     "probe:cap": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-cap.mts",
     "probe:eval": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-eval.mts"

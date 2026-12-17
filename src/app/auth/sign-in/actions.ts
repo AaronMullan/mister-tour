@@ -1,5 +1,7 @@
 "use server";
 
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
+
 import { requestOrigin } from "@/lib/site-origin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
@@ -51,7 +53,8 @@ export async function sendMagicLink(
    * for this tour, one address at a time, and the answer to that question is nobody's business
    * from a logged-out page.
    *
-   * Three error codes are swallowed to hold that line, and the last two are the interesting ones.
+   * Three error codes were swallowed to hold that line until M3-09, and the last two are the
+   * interesting ones.
    *
    * `otp_disabled` is what `shouldCreateUser: false` returns for an address Supabase has never
    * seen — the obvious half.
@@ -78,18 +81,25 @@ export async function sendMagicLink(
    * email" every time, known ones said "slow down" on the second. Production is worse than local,
    * where `max_frequency` is a second: the Supabase default is sixty.
    *
-   * Anything left is a real fault on our side — a project with no SMTP, a misconfiguration — and
-   * is worth telling someone about rather than swallowing into a lie about an email that never
-   * left. `AuthError` carries only a message, a code and a status, so nothing logged here names
-   * the address.
+   * **Since M3-09 that list is turned inside out: an error is reported only when no address could
+   * have avoided it**, which in practice means the request never reached Supabase (`status` 0 on an
+   * `AuthRetryableFetchError`, the client's own name for "no response"). Everything else is answered
+   * as sent, because everything else turned out to be something only an address with an account can
+   * get. The send-email hook made that plain. Measured on the local stack on 2026-12-17, with the
+   * hook on and `next dev`, which serves it, stopped: a confirmed account got `422
+   * hook_timeout_after_retry` after about four seconds, an unknown address `otp_disabled` at once.
+   * With the hook answering a 500, the account got `500 Unexpected status code returned from hook`
+   * and no code at all — and supabase-js raises a 500 as the same retryable class as a dropped
+   * connection, which is why `status` is what is read and not the class. A deny-list of codes
+   * would have to name every way a hook, a mail provider or a rate limiter can fail, and the next
+   * one would be an oracle until somebody added it; the hook itself already answers a failed send
+   * as sent for the same reason (`src/app/api/hooks/send-email/route.ts`).
+   *
+   * The cost is that an outage of the mailer reads as "check your email" here. It is logged, with
+   * the code and never the address, so the outage is visible in the function logs.
    */
-  if (
-    error &&
-    error.code !== "otp_disabled" &&
-    error.code !== "signup_disabled" &&
-    error.code !== "over_email_send_rate_limit"
-  ) {
-    console.error("[sign-in] signInWithOtp failed", error);
+  if (error && isAuthRetryableFetchError(error) && error.status === 0) {
+    console.error("[sign-in] could not reach Supabase Auth", error.message);
     return {
       status: "error",
       message: "The link could not be sent. Try again, and tell your tour manager if it persists.",
@@ -97,7 +107,12 @@ export async function sendMagicLink(
   }
 
   if (error) {
-    console.warn("[sign-in] link not sent", error.code);
+    const expected =
+      error.code === "otp_disabled" ||
+      error.code === "signup_disabled" ||
+      error.code === "over_email_send_rate_limit";
+    if (expected) console.warn("[sign-in] link not sent", error.code);
+    else console.error("[sign-in] signInWithOtp failed", error.status, error.code ?? error.message);
   }
 
   return { status: "sent", email };

@@ -1316,6 +1316,7 @@ export type Database = {
           applied_target: Database["public"]["Enums"]["changeset_target"]
         }[]
       }
+      before_user_created: { Args: { event: Json }; Returns: Json }
       begin_model_call: {
         Args: {
           p_model: string

@@ -182,9 +182,14 @@ refresh_token_reuse_interval = 10
 # shouldCreateUser: true and have this project email any address. Admin invites work with it off.
 # Production's is a dashboard switch, turned off after M3-17 deploys (#62). Anonymous sign-in
 # (M3-09, #9) needs it back on, and was measured to be refused without it.
-enable_signup = false
+#
+# ON again locally since M3-09's auth half, because anonymous sign-in is on and is refused without
+# it. What closes the door it reopens is `[auth.hook.before_user_created]` below, which admits an
+# anonymous account and nothing else. Production's switch stays off until that hook is live there.
+enable_signup = true
 # Allow/disallow anonymous sign-ins to your project.
-enable_anonymous_sign_ins = false
+# On locally (M3-09): a visitor's Sandbox is owned by an anonymous account (ADR 0007).
+enable_anonymous_sign_ins = true
 # Allow/disallow testing manual linking of accounts
 enable_manual_linking = false
 # Passwords shorter than this value will be rejected as weak. Minimum 6, recommended 8 or more.
@@ -232,7 +237,10 @@ enable_signup = true
 # addresses. If disabled, only the new email is required to confirm.
 double_confirm_changes = true
 # If enabled, users need to confirm their email address before signing in.
-enable_confirmations = false
+# On (M3-09), as production's is. With it off, an anonymous `updateUser({ email })` sends no mail,
+# so the send-email hook never sees it, and it makes the account permanent and confirmed at whatever
+# address was typed (ADR 0007). Off was the setting under which neither defence is tested.
+enable_confirmations = true
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
 secure_password_change = false
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
@@ -306,9 +314,26 @@ max_frequency = "5s"
 # inactivity_timeout = "8h"
 
 # This hook runs before a new user is created and allows developers to reject the request based on the incoming user object.
-# [auth.hook.before_user_created]
-# enabled = true
-# uri = "pg-functions://postgres/auth/before-user-created-hook"
+# M3-09: admits anonymous accounts and refuses every other sign-up, which is what makes it safe to
+# turn sign-ups on for anonymous sign-in. The function is in
+# `supabase/migrations/20261219120000_before_user_created.sql`. Production's is configured in the
+# dashboard (Authentication → Hooks) to the same function.
+[auth.hook.before_user_created]
+enabled = true
+uri = "pg-functions://postgres/public/before_user_created"
+# M3-09: every auth email goes through the app's own route, which sends a sign-in link and refuses
+# or drops everything else (`src/app/api/hooks/send-email/route.ts`). With this on, Supabase's own
+# mailer sends nothing and the two templates above stop applying, so locally **`next dev` has to be
+# running on port 3000 for any auth email to arrive**, `npm run invite` included. The route then
+# delivers to Mailpit at http://127.0.0.1:54324 (`MAILPIT_URL` in `.env.local`).
+#
+# `host.docker.internal` because the auth server runs in a container. The secret is the local
+# stack's only, like the stack's well-known keys, and `SEND_EMAIL_HOOK_SECRET` in `.env.local` must
+# be the same string (`.env.example` has it). Production's is generated in the dashboard.
+[auth.hook.send_email]
+enabled = true
+uri = "http://host.docker.internal:3000/api/hooks/send-email"
+secrets = "v1,whsec_O+JSWFJWiPBZbrN8s0J1c4N4V+4revbk84gos586abw="
 
 # This hook runs before a token is issued and allows you to add additional claims based on the authentication method used.
 # [auth.hook.custom_access_token]
