@@ -23,8 +23,9 @@ import { AuthNotice } from "../notice";
  * The session lands in the same cookie the server reads (`AUTH_COOKIE_OPTIONS`), so the navigation
  * at the end arrives signed in: `/chat` is dynamic, so the router fetches it fresh, with the cookie.
  *
- * A session this browser already has is reused, so a retry after a failed `create_sandbox` makes no
- * second account, and `create_sandbox` answers a second call with the Sandbox it already made. The
+ * A session this browser already has is reused when it is safe to (`reusableSession`), so a retry
+ * after a failed `create_sandbox` makes no second account, and `create_sandbox` answers a second call
+ * with the Sandbox it already made. The
  * page only renders this for a reader who is signed out or anonymous with no Person; a real account
  * is turned away there, and would be refused by `create_sandbox` regardless.
  */
@@ -39,9 +40,10 @@ export function StartDemo() {
     setState({ status: "starting" });
     const supabase = createBrowserSupabaseClient();
 
-    const { data: existing } = await supabase.auth.getSession();
-
-    if (!existing.session) {
+    if (!(await reusableSession(supabase))) {
+      // A session left in the cookie by an account that is gone or too old is dropped here and
+      // nowhere else, so the sign-in below starts clean. Local only: there is nothing to revoke.
+      await supabase.auth.signOut({ scope: "local" });
       const { error } = await supabase.auth.signInAnonymously();
 
       if (error) {
@@ -87,6 +89,40 @@ export function StartDemo() {
         {starting ? "Starting" : "Start the demo"}
       </PanelButton>
     </div>
+  );
+}
+
+/**
+ * How old an anonymous account may be and still have a Sandbox made on it.
+ *
+ * The hourly cleanup deletes an anonymous account 24 hours after the ACCOUNT was made
+ * (`src/lib/sandbox/cleanup.ts`), while a Sandbox expires 24 hours after IT was made. On a fresh
+ * account the two are seconds apart. Reusing an account from yesterday's failed attempt would give a
+ * visitor a strip promising a day while their only key to it is deleted within hours (PR #78's
+ * review). Ten minutes covers a retry and nothing older.
+ */
+const REUSE_WITHIN_MS = 10 * 60_000;
+
+/**
+ * Whether the session in this browser's cookie is an anonymous account that still exists and is new
+ * enough to make the Sandbox on.
+ *
+ * `getUser` and not `getSession`: the second only reads the cookie, and after the cleanup deletes an
+ * account its access token stays valid until it expires, so `create_sandbox` would be called as
+ * somebody `auth.users` no longer holds and refuse every click for up to an hour (PR #78's review).
+ * `getUser` asks the auth server, which answers a deleted account with an error.
+ */
+async function reusableSession(
+  supabase: ReturnType<typeof createBrowserSupabaseClient>,
+): Promise<boolean> {
+  const { data, error } = await supabase.auth.getUser();
+  const user = data.user;
+
+  return (
+    !error &&
+    user !== null &&
+    user.is_anonymous === true &&
+    Date.now() - Date.parse(user.created_at) < REUSE_WITHIN_MS
   );
 }
 

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { Fragment } from "react";
 
 import { PanelButton } from "@/components/panel-button";
+import { resolvePersonForAccount } from "@/lib/auth/person";
 import { SectionRule } from "@/components/section-rule";
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -95,11 +96,17 @@ export default async function TourPage() {
   const tour = tourToOpen(tours, await chosenTourId(), todayEverywhere(now));
 
   if (!tour) {
-    // A demo visitor on no Tour is one whose Sandbox was never made (M3-09); the start screen makes
-    // it, and its own check sends anybody with a Person straight back here. Asked only on this
-    // branch, so a reader with a Tour pays nothing for it.
+    // A demo visitor with no Person is one whose Sandbox was never made (M3-09), and the start
+    // screen makes it. Only with no Person: the start screen sends anybody who has one back here,
+    // and a visitor CAN have a Person and no Tour (take themselves off it on the People screen once
+    // somebody else is its admin), which made these two pages redirect into each other forever
+    // (PR #78's review; reproduced with the visitor's `tour_person` row removed). That visitor gets
+    // this screen and its sign-out. Asked only on this branch, so a reader with a Tour pays nothing.
     const { data: auth } = await supabase.auth.getClaims();
-    if (auth?.claims?.is_anonymous === true) {
+    if (
+      auth?.claims?.is_anonymous === true &&
+      !(await resolvePersonForAccount(supabase, auth.claims.sub))
+    ) {
       redirect("/auth/demo");
     }
 

@@ -204,7 +204,21 @@ export async function proxy(request: NextRequest) {
    * that opened the link: without this exception the message is swallowed, the reader is bounced
    * to `/`, and they are looking at somebody else's tour with no idea why theirs did not open.
    */
-  if (signedIn && pathname === SIGN_IN_PATH && !request.nextUrl.searchParams.has("error")) {
+  /*
+   * Nor does it apply to a demo visitor's anonymous session (M3-09). The Tour has no sign-out, so
+   * without this a crew member who tried the demo on their phone could not reach this form in that
+   * browser until the account was deleted a day later (PR #78's review; reproduced as a `307` to
+   * `/`). A link from this form signs the browser in as the real account in place of the anonymous
+   * one, which then waits for the hourly cleanup like any other.
+   */
+  const anonymous = data?.claims?.is_anonymous === true;
+
+  if (
+    signedIn &&
+    !anonymous &&
+    pathname === SIGN_IN_PATH &&
+    !request.nextUrl.searchParams.has("error")
+  ) {
     return redirectTo(request, response, "/", { cacheHeaders });
   }
 
