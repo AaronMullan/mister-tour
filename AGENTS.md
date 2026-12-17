@@ -29,15 +29,33 @@ Read these three before doing anything, in this order:
    task is an issue titled with its stable ID (`M2-19 — …`), in a milestone
    (`M2 — Chat ingestion`, `M3 — Go public`); ideas deliberately not scheduled carry the `parked`
    label. Read the issue for your task in full, and link the PR with `Closes #n`. A new task takes
-   the next free ID in its milestone. **This tracker started empty on 2026-12-07 (Pacific), when
-   the repository was published.** Work open before that lives in the tracker of the private
-   repository it was published from — the `private issue N` in `docs/BACKLOG.md` and
-   `docs/pull-requests/`. When somebody picks one up, it is re-filed here, scrubbed of real data,
-   into a milestone of the same name (create it if this tracker lacks it), and the private one is
-   closed with a pointer — so a task ID can be older than its issue number. A finding deferred to
-   such a task gets the same treatment: re-file the task, then comment on it here. IDs carry on
-   from the private numbering: the highest at publication, read off the private tracker's titles
-   and `docs/BACKLOG.md`, were M1d-12, M2-57 and M3-07.
+   the next free ID in its milestone. **The order work is done in is the
+   [roadmap board](https://github.com/users/AaronMullan/projects/2), not the milestones**, which
+   only carry the IDs. Every open issue is on it with a Track (its theme) and a Rank (one order
+   across the whole board); a PR is on it only when it is one slice of a longer issue, as #67 is
+   of #9. **Take the lowest Rank whose Status is Todo** — a closed issue stays on the board as
+   Done and keeps its Rank. The board is private and answers 404 signed out, and gh's default
+   table shows no Rank, Track or Status, so read it as JSON, whose keys are `rank`, `track` and
+   `status`, and past the default limit of 30:
+   `gh project item-list 2 --owner AaronMullan --format json --limit 200`. **Filing an issue
+   re-triages the board; it does not append to it.** Rank it against what is already there: what
+   it blocks or waits on, which Track it belongs to, and whether it should overtake something —
+   a bug in shipped work usually does. Then shift the items below it so no two open items share a
+   Rank, and say in the issue, in one line, where it went and why. That holds for an issue
+   deferred out of a review's triage too. **Moving a whole Track, or putting a new issue in
+   `0 In flight` or ahead of an In Progress item in its own Track, is the owner's call: ask rather
+   than do it.** The `file-issue` skill in `.claude/skills/` is
+   the whole procedure — ID, body, board, renumbering — so use it rather than doing this by hand.
+   **This tracker
+   started empty on 2026-12-07 (Pacific), when the repository was published.** Work open before
+   that lives in the tracker of the private repository it was published from — the
+   `private issue N` in `docs/BACKLOG.md` and `docs/pull-requests/`. When somebody picks one up,
+   it is re-filed here, scrubbed of real data, into a milestone of the same name (create it if
+   this tracker lacks it), and the private one is closed with a pointer — so a task ID can be
+   older than its issue number. A finding deferred to such a task gets the same treatment:
+   re-file the task, then comment on it here. IDs carry on from the private numbering: the
+   highest at publication, read off the private tracker's titles and `docs/BACKLOG.md`, were
+   M1d-12, M2-57 and M3-07.
    **[docs/BACKLOG.md](./docs/BACKLOG.md)** is the frozen archive of the
    tasks finished before 2026-12-03: what those decided, and what they handed on, is written
    there and code comments point at it. Read it; don't edit it.
@@ -51,7 +69,7 @@ carry on, or propose changing the ADR explicitly.
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Supabase project | One project, in us-west-1. Its URL and publishable key are in `.env.example`; both ship to every browser                                           |
 | GitHub           | `AaronMullan/mister-tour`. Its history was rewritten under fictional names before publishing (see "The tour in the seed data")                     |
-| Issue tracker    | GitHub Issues, by milestone, since publication; older open work is re-filed on pickup. `docs/BACKLOG.md` archives tasks finished before 2026-12-03 |
+| Issue tracker    | GitHub Issues, by milestone, in roadmap board order; older work is re-filed on pickup. `docs/BACKLOG.md` archives tasks finished before 2026-12-03 |
 | Vercel           | production `https://mistertour.app` · GitHub-connected, so `main` ships and every PR gets a preview                                                |
 | Production email | Resend, sending as `noreply@mistertour.app` (M1d-03)                                                                                               |
 | Extraction model | `anthropic/claude-opus-4.8` through Vercel AI Gateway (M2-04, changed from opus-5 by M2-10) — the one thing here that costs money per request      |
