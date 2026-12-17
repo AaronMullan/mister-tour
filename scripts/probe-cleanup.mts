@@ -9,8 +9,9 @@
  * anonymous accounts with `is_anonymous` and their `created_at`. So this runs
  * `src/lib/sandbox/cleanup.ts` unmodified, with the secret key, as the route does.
  *
- * Anonymous sign-in is off on the local stack, so the visitors are made the way `rls.sql` makes
- * them: an account created through the admin API, marked anonymous and backdated in SQL, and a
+ * The visitors are made the way `rls.sql` makes them, not by `signInAnonymously` (which is on
+ * locally since M3-09's auth half), because the cases need accounts older than 24 hours and a real
+ * sign-in cannot backdate one: an account created through the admin API, marked anonymous and backdated in SQL, and a
  * Sandbox made by `create_sandbox` as that account. SQL goes through `docker exec … psql`, the form
  * AGENTS.md documents. Everything it made is deleted at the end, whether or not a case failed.
  *

@@ -781,7 +781,9 @@ because the invite token rides as a path segment) and `supabase/migrations/*_per
   them back on locally because anonymous sign-in needs them: **what keeps the door shut since then
   is the before-user-created hook**, which admits an anonymous account and refuses every other
   sign-up, password included, and the send-email hook, which mails nothing an anonymous account
-  asks for. Production's sign-ups stay off until both hooks are live there. The hook refuses
+  asks for. Production's sign-ups and anonymous sign-in went on on 2026-12-17, after both hooks
+  were live there; a public OTP sign-up and a password `signUp` were then refused with a 403 and
+  made no account (#9). The hook refuses
   `inviteUserByEmail` too, which is why `npm run invite` uses `admin.createUser` (ADR 0007, "As
   built"). Read production's value with `GET /auth/v1/settings` and the publishable key; it is
   read-only and reports `disable_signup`.

@@ -69,9 +69,11 @@ export async function sendMagicLink(
    * gets nothing. Their invite email is their way in only while its link is live — an hour for the
    * sign-in half locally (`otp_expiry`), or less if a mail scanner opens it — and a dead invite link
    * lands on `?error=invite`, which tells them to ask for the invite again rather than to use this
-   * form; re-running the invite sends a fresh one. Sign-ups are off because with them on, anyone holding the publishable key can call
-   * `signInWithOtp` with `shouldCreateUser: true` themselves and have us email any address — this
-   * option governs only this form.
+   * form; re-running the invite sends a fresh one. Sign-ups were turned off because with them on,
+   * anyone holding the publishable key can call `signInWithOtp` with `shouldCreateUser: true`
+   * themselves and have us email any address — this option governs only this form. M3-09 turned
+   * them back on for anonymous sign-in, locally and then on production (2026-12-17), and that call
+   * is now refused by the before-user-created hook instead (ADR 0007, #9).
    *
    * `over_email_send_rate_limit` is the one that is easy to miss, and it made an earlier version
    * of this file an enumeration oracle despite the paragraph above. Supabase's send limiter is

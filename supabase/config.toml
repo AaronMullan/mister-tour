@@ -185,7 +185,8 @@ refresh_token_reuse_interval = 10
 #
 # ON again locally since M3-09's auth half, because anonymous sign-in is on and is refused without
 # it. What closes the door it reopens is `[auth.hook.before_user_created]` below, which admits an
-# anonymous account and nothing else. Production's switch stays off until that hook is live there.
+# anonymous account and nothing else. Production's switch, and its anonymous sign-in, went on on
+# 2026-12-17 once both hooks were live there (#9).
 enable_signup = true
 # Allow/disallow anonymous sign-ins to your project.
 # On locally (M3-09): a visitor's Sandbox is owned by an anonymous account (ADR 0007).
