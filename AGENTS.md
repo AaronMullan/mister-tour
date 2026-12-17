@@ -781,7 +781,9 @@ because the invite token rides as a path segment) and `supabase/migrations/*_per
   them back on locally because anonymous sign-in needs them: **what keeps the door shut since then
   is the before-user-created hook**, which admits an anonymous account and refuses every other
   sign-up, password included, and the send-email hook, which mails nothing an anonymous account
-  asks for. Production's sign-ups stay off until both hooks are live there. The hook refuses
+  asks for. Production's sign-ups and anonymous sign-in went on on 2026-12-17, after both hooks
+  were live there; a public OTP sign-up and a password `signUp` were then refused with a 403 and
+  made no account (#9). The hook refuses
   `inviteUserByEmail` too, which is why `npm run invite` uses `admin.createUser` (ADR 0007, "As
   built"). Read production's value with `GET /auth/v1/settings` and the publishable key; it is
   read-only and reports `disable_signup`.
@@ -1013,8 +1015,9 @@ the seed true to that shape rather than filling it in.
 2026-12-07 the real tour's data was backed up outside this repository and
 `scripts/demo-reset.sh --linked` replaced it with the seed, `supabase/fixtures/day-sheet.sql` and
 the two Share Links in `supabase/demo/share-links.sql`, whose tokens are in the README on purpose.
-Two things follow that would surprise you elsewhere. **Production has one account, and inviting
-another onto the demo is a decision rather than a chore.** M3-08 decided the first: a presenter
+Two things follow that would surprise you elsewhere. **Production has one invited account, and
+inviting another onto the demo is a decision rather than a chore** (the anonymous accounts of demo
+visitors, since M3-09, are not invited and are deleted after a day). M3-08 decided the first: a presenter
 address, a `+` alias of the owner's used for nothing else, invited as the seeded Tour admin on
 2026-12-08 so `/chat` could be demonstrated and measured there. The reset below deletes it, so
 re-run the invite with `.env.prod` after one. The reason it is a decision: one account resolves to one Person, the
