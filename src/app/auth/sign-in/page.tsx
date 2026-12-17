@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { AuthNotice } from "../notice";
 import { SignInForm } from "./sign-in-form";
@@ -62,6 +63,16 @@ export default async function SignInPage({ searchParams }: PageProps<"/auth/sign
           link won&rsquo;t sign you in.
         </p>
       </div>
+
+      {/*
+        The way in for a stranger (M3-09). Here rather than on a page of its own at `/`, because a
+        signed-out request for anything is sent to this form, so this is the page a visitor to
+        mistertour.app arrives at.
+      */}
+      <p className="text-dim text-14 text-pretty">
+        Just looking? <Link href="/auth/demo">Try the demo</Link> with your own copy of a tour. No
+        email needed.
+      </p>
     </>
   );
 }

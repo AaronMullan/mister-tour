@@ -8,11 +8,16 @@ else.
 It was built for one real artist's West Coast run and used on it. The names in this repository
 are fictional (see [The seed data](#the-seed-data)).
 
-**Try it:** [a show day](https://mistertour.app/s/e93315b2aecbda9de20149b9ed339ac784be9e0d1ab0db785e7e3dc2ac8b463b)
-and [a travel day](https://mistertour.app/s/ab6e8ff4c1980d526e7468f75bd7da2180d949472ca3aeaa9bd92fca726537d0),
-as an outside party holding a Share Link sees them. No sign-in, and they are the fictional tour
-below: mistertour.app holds nothing else. Everything behind sign-in, extraction included, runs
-locally (see [Running it locally](#running-it-locally)).
+**Try it:** [start the demo](https://mistertour.app/auth/demo). You get your own copy of the
+fictional tour below, with no email or password: paste an advance email into Chat, approve what it
+proposes, and watch the Day Sheet change. Nobody else sees your copy, and it is deleted, with
+everything you pasted, within about 25 hours. Reads are limited per visit and across the demo each
+day.
+
+Or, with no sign-in at all, [a show day](https://mistertour.app/s/e93315b2aecbda9de20149b9ed339ac784be9e0d1ab0db785e7e3dc2ac8b463b)
+and [a travel day](https://mistertour.app/s/ab6e8ff4c1980d526e7468f75bd7da2180d949472ca3aeaa9bd92fca726537d0)
+as an outside party holding a Share Link sees them. mistertour.app holds the fictional tour and
+the visitors' copies of it, and nothing else.
 
 | Tour view                                        | Day Sheet                                      | Share Link                                       |
 | ------------------------------------------------ | ---------------------------------------------- | ------------------------------------------------ |
