@@ -63,10 +63,10 @@ export async function confirmSignIn(formData: FormData) {
    * for, so re-sending it is the repair rather than reissuing the Person.
    *
    * That repair is the INVITE being re-sent, not a sign-in link, so a dead invite link says so
-   * (M3-17). A sign-in link from the form carries no invite and cannot claim the Person, and with
-   * the project's sign-ups off it is refused for an account that has not accepted an invite — which
-   * the form answers "check your email" so as not to say whose invite is pending. Sent to
-   * `?error=link`, this reader was told to request a link that never arrives.
+   * (M3-17). A sign-in link from the form carries no invite and cannot claim the Person. Until
+   * M3-09 it was not even sent to an account that had not accepted an invite; since M3-09 the
+   * account is created confirmed, so it is sent and signs them in to no Person. Sent to
+   * `?error=link`, this reader was told to request a link that cannot do what they need.
    */
   if (!authUserId) {
     redirect(hasInvite ? "/auth/sign-in?error=invite" : "/auth/sign-in?error=link");

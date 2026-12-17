@@ -11,8 +11,9 @@ import type { EmailOtpType } from "@supabase/supabase-js";
  * because which one you get depends on the email template the project is using rather than on
  * anything this app controls.
  *
- * `token_hash` is what the checked-in template sends (`supabase/templates/magic-link.html`), and it
- * is the one that matters for touring: it verifies from any browser, so the tour manager who asks
+ * `token_hash` is what the app's own emails send — since M3-09 the send-email hook in
+ * `src/lib/auth/auth-email.ts`, and before it the checked-in templates — and it is the one that
+ * matters for touring: it verifies from any browser, so the tour manager who asks
  * for a link on a laptop can open it on the phone they actually read the tour on.
  *
  * `code` is the PKCE exchange the stock Supabase template produces. It only works in the browser
@@ -23,8 +24,9 @@ import type { EmailOtpType } from "@supabase/supabase-js";
 
 /**
  * The verification types this callback will accept, rather than casting whatever the query string
- * says into `EmailOtpType`. `magiclink` is the sign-in link; `invite` is what the invite email
- * arrives as (M1c-02); `email` covers a project still using the stock confirmation template.
+ * says into `EmailOtpType`. `magiclink` is the sign-in link, and since M3-09 the invite too, which
+ * is a sign-in link to the claim URL; `invite` is what an invite sent before M3-09 arrives as
+ * (M1c-02), still accepted for the week such a link lives; `email` covers a project still using the stock confirmation template.
  */
 const ACCEPTED_OTP_TYPES = new Set<EmailOtpType>(["magiclink", "invite", "email"]);
 

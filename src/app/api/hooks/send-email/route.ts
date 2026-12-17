@@ -9,7 +9,7 @@ import { deliverAuthEmail } from "@/lib/auth/mail-transport";
  * **Routable on purpose, and the signature is the gate.** Supabase Auth calls this over the public
  * internet, so it cannot sit behind a schedule trigger like the cron routes; `src/proxy.ts` lists it
  * so a signed-out POST reaches it, and a request without a valid Standard Webhooks signature made
- * with `SEND_EMAIL_HOOK_SECRET` is refused before anything is read. The secret is the one the hook's
+ * with `SEND_EMAIL_HOOK_SECRET` is refused before its body is parsed. The secret is the one the hook's
  * configuration holds: `supabase/config.toml` locally, Authentication → Hooks on production.
  *
  * **A failed send answers exactly like a sent one.** The sign-in form says "could not be sent" for
@@ -66,7 +66,11 @@ export async function POST(request: Request): Promise<Response> {
   return Response.json({});
 }
 
-/** The error shape Supabase Auth reads from a hook, with the same status on the response. */
+/**
+ * The error shape Supabase Auth reads from a hook, ON A 200. The auth server reads the body only
+ * from a success status: measured on the local stack (ADR 0007, "As built"), the same body on a 403
+ * reached the caller as `500 Unexpected status code returned from hook: 403`.
+ */
 function hookError(httpCode: number, message: string): Response {
   return Response.json({ error: { http_code: httpCode, message } }, { status: 200 });
 }

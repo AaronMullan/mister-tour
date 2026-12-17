@@ -191,6 +191,22 @@ over_email_send_rate_limit` before reaching it. The settings were restored after
   a dropped connection, so a deny-list of codes would have had to name each way a hook can fail.
   The price is that a mailer outage reads as "check your email"; the function logs are where it
   shows.
+- **The auth API itself tells addresses apart, and that is accepted rather than fixed.** PR #77's
+  review measured it through the publishable key: with sign-ups on, a password `signUp` answers a
+  registered address `422 user_already_exists` and anything else the hook's 403; `signInWithOtp`
+  with `create_user: true` answers `200` against `403`; an anonymous `updateUser({ email })` answers
+  `422 email_exists` before the hook is called. With sign-ups off it already did: `create_user:
+false` answers a registered address `200` and anything else `otp_disabled`. So the guarantee
+  M1c-01 made was always the app's form and never the API, and the form also differs in how long
+  it takes, because only a registered address waits on the hook and Resend. Neither is closed: the
+  API answers the same question faster and more plainly than the form's timing does, so padding the
+  form would cost every sign-in seconds and close nothing.
+- **UNVERIFIED on production: that `admin.createUser` does not fire the before-user-created hook
+  there.** Measured twice on the local stack only. If it does, `npm run invite` fails loudly at the
+  create step rather than silently, so the first invite after the hook goes live is the check.
+  **UNVERIFIED: what the auth server does with a send-email hook that is slow and succeeds** — a
+  cold start plus up to three seconds of Resend — whether it retries into a second email or times
+  out into an error the form now hides.
 - **Production is not switched by this PR.** The function arrives with `supabase db push`, the two
   hooks are configured in the dashboard, and `SEND_EMAIL_HOOK_SECRET` and `RESEND_API_KEY` are set on
   Vercel's Production environment, in an order the PR spells out: the send-email hook only once the

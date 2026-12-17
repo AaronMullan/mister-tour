@@ -8,8 +8,10 @@
  *
  * - **Anything for an anonymous account is refused** with a 403. The case that matters is an
  *   anonymous visitor calling `updateUser({ email })`, which would otherwise make us mail any
- *   address they type, as many times as they like (ADR 0007 measured six in fifteen seconds). A
- *   refusal answers the visitor's own session, so it tells them nothing about the address.
+ *   address they type, as many times as they like (ADR 0007 measured six in fifteen seconds). The
+ *   refusal itself says nothing about the address, but the auth server answers an address that has
+ *   an account `422 email_exists` before it calls this hook, so the API as a whole does (PR #77's
+ *   review, measured). That was true before the hook; ADR 0007 records why it is accepted.
  * - **An email change or a reauthentication code is refused** for every account. The app has no
  *   screen for either, both are asked for by a signed-in session about its own account, and an email
  *   change mails an address the session typed.

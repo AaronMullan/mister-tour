@@ -48,7 +48,8 @@ import { readSignInLink } from "./link";
  * The token has to travel in the URL because the URL is the only thing that crosses devices, and
  * crossing devices is the entire reason the email template was overridden in the first place.
  *
- * A path rather than a query string, because the template writes
+ * A path rather than a query string, because the template wrote (and the send-email hook since
+ * M3-09 still appends `?token_hash=…`, through `URLSearchParams`, which would merge correctly)
  * `{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=invite` and `.RedirectTo` is whatever the
  * invite was addressed to. Put the invite token in a query there and the two meet as
  * `...?invite=abc?token_hash=...`, which is one parameter called `invite` holding both values.
@@ -91,8 +92,8 @@ export default async function CallbackPage({
 
   // The auth server appends `?error=...&error_code=otp_expired` when it rejects a link itself,
   // before it ever reaches us — so there is nothing to offer to confirm. A dead INVITE link is told
-  // apart (M3-17): a sign-in link requested in its place cannot claim the Person, and with the
-  // project's sign-ups off it is not even sent to an account that has not accepted an invite.
+  // apart (M3-17): a sign-in link requested in its place signs them in and cannot claim the
+  // Person. (Since M3-09 an invitee's account is created confirmed, so the form does send one.)
   if (query.get("error")) {
     const { invite } = await params;
     redirect(invite?.length === 1 ? "/auth/sign-in?error=invite" : "/auth/sign-in?error=link");

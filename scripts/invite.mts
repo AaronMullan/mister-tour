@@ -269,8 +269,10 @@ console.log(
       ? `  withdrew  ${withdrawn.length} outstanding invite(s) for this Person`
       : null,
     "",
-    "The link, in case the mail does not arrive — it is the whole credential, so treat it as one:",
-    `  ${claimUrl}?token_hash=<from the email>&type=magiclink`,
+    "THIS DOES NOT PROVE THE MAIL LEFT. The send-email hook answers a failed send as sent, so the",
+    "invitee is never told which addresses work (ADR 0007). On production, look for",
+    "`[send-email hook] sent magiclink via resend` in the function logs; `NOT SENT` means it did not,",
+    "and re-running this is the repair.",
     "",
     "Locally, read the mail at http://127.0.0.1:54324. It is sent by the send-email hook, so it",
     "arrives only while `next dev` is serving it on port 3000 (supabase/config.toml).",
