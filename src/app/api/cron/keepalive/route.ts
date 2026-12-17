@@ -26,8 +26,8 @@ import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/supabase/env";
  * without the token — and selects `tour.id` because that column is granted to `anon` for Share
  * Links (M1c-08) while RLS gives a caller with no share token zero rows. Measured against
  * production with the publishable key: `tour?select=id&limit=1` answers `200 []`, and
- * `organization`, which `anon` is not granted, answers `401` with `42501`. Never the secret key —
- * nothing under `src/` holds it.
+ * `organization`, which `anon` is not granted, answers `401` with `42501`. Never the secret key — this
+ * job needs none, and the one route that holds it is `sandbox-cleanup`, beside this one (M3-09).
  *
  * A failure throws, which `handleSchedule` lets through to Next as a `500` — measured against
  * `next start` by mutating the query to `organization`: `500`, logging `42501`. Vercel's Schedules

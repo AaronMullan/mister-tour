@@ -11,8 +11,12 @@
 # Link read or a sign-in waits for the run to finish — seconds, when M3-07 ran it.
 #
 # DESTRUCTIVE. It runs `supabase/demo/wipe.sql` first, which deletes every row in `public` and
-# every authentication account. Production's real tour was backed up outside this repository
-# before M3-07 ran this; anything written to the demo since is demo data and is meant to go.
+# every authentication account, and then empties the Sources bucket. Every visitor's Sandbox goes
+# with them, mid-visit if somebody is in one: M3-09 chose deleting Sandboxes over sparing them, since
+# a reset is rare and run by hand, and sparing them would mean a wipe that knows which organizations
+# and accounts to keep, which is the part of this file that has to be simplest. Production's real
+# tour was backed up outside this repository before M3-07 ran this; anything written to the demo
+# since is demo data and is meant to go.
 #
 # ONE TRANSACTION. The parts are concatenated into one file between `begin` and `commit` and sent
 # as one query, so a failure anywhere — a check below included — rolls the whole thing back and
@@ -60,6 +64,25 @@ case "$target" in
 esac
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+
+# STORED FILES ARE NOT IN THE TRANSACTION. SQL cannot delete them (`storage.protect_delete`), so
+# `scripts/empty-source-bucket.mts` removes them through the Storage API once the wipe has
+# committed. By then no row points at any of them, and no Person is linked to an account, so no
+# session can upload another: the upload policy asks `is_tour_admin`, which needs a linked Person.
+# It is listed first, which checks the credentials and the target before anything is wiped; on a
+# `--dry-run` the listing is all that runs. If the removal fails after the commit, the database is
+# the demo and the bucket holds files nothing can reach: run
+# `node --env-file=<file> scripts/empty-source-bucket.mts <target>` again, or the whole reset.
+if [ "$target" = "--local" ]; then env_file="$root/.env.local"; else env_file="$root/.env.prod"; fi
+if [ ! -f "$env_file" ]; then
+  echo "Refusing: $env_file holds the secret key the bucket is emptied with, and it is missing." >&2
+  exit 1
+fi
+empty_bucket() {
+  node --env-file="$env_file" "$root/scripts/empty-source-bucket.mts" "$target" "$@"
+}
+empty_bucket --list
+
 sql="$(mktemp "${TMPDIR:-/tmp}/demo-reset.XXXXXX")"
 trap 'rm -f "$sql"' EXIT
 
@@ -110,7 +133,6 @@ begin
   select count(*) into n from public.source;            if n <> 0 then failures := failures || format('source %s', n); end if;
   select count(*) into n from public.changeset;         if n <> 0 then failures := failures || format('changeset %s', n); end if;
   select count(*) into n from public.model_call;        if n <> 0 then failures := failures || format('model_call %s', n); end if;
-  select count(*) into n from storage.objects;          if n <> 0 then failures := failures || format('storage.objects %s', n); end if;
 
   -- What is left is the demo and its Sandbox template, and nothing else.
   select count(*) into n from public.organization;      if n <> 2 then failures := failures || format('organization %s, want 2', n); end if;
@@ -155,8 +177,11 @@ fi
 
 if [ "$finish" = "rollback;" ]; then
   echo "Dry run on $target: every statement and check passed, and it was rolled back."
+  echo "No stored file was removed."
   exit 0
 fi
+
+empty_bucket
 
 echo "Demo reset on $target. Share Links:"
 echo "  /s/e93315b2aecbda9de20149b9ed339ac784be9e0d1ab0db785e7e3dc2ac8b463b  (show day, 2 Sep)"

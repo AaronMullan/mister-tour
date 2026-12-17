@@ -21,20 +21,13 @@
 -- - `auth.audit_log_entries`, which references nothing and holds the email addresses that signed in.
 -- - `auth.flow_state`, which is keyed by a user id it does not reference.
 --
--- WHAT IT REFUSES TO DO: delete stored files. A `storage.objects` row is the index of a file, and
--- removing the row leaves the file in the bucket with nothing pointing at it — Supabase's own
--- `storage.protect_delete` trigger refuses a direct delete for that reason (AGENTS.md). So this
--- stops if the bucket holds anything; empty it through the Storage API first. Measured before M3-07
--- ran: production's `source` bucket held zero objects, because all 22 of its Sources were pasted
--- text.
-
-do $$
-begin
-  if exists (select 1 from storage.objects) then
-    raise exception 'storage.objects is not empty: remove the files through the Storage API first';
-  end if;
-end;
-$$;
+-- WHAT IT LEAVES: stored files. A `storage.objects` row is the index of a file, and removing the
+-- row leaves the file in the bucket with nothing pointing at it — Supabase's own
+-- `storage.protect_delete` trigger refuses a direct delete for that reason (AGENTS.md). So
+-- `scripts/demo-reset.sh` empties the bucket through the Storage API after this transaction
+-- commits (`scripts/empty-source-bucket.mts`), when every file is one no row points at. Until M3-09
+-- this file refused to run while the bucket held anything, which was safe while production's
+-- Sources were all pasted text and stopped being so once a visitor's Sandbox could hold an upload.
 
 do $$
 declare

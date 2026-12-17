@@ -191,10 +191,13 @@ others.
 
 **The demo reset has to know about Sandboxes.** Its checks expect no authentication accounts, no
 organization but the demo and its Sandbox template, and an empty bucket, and none of those is true
-while Sandboxes are live. Either it
-deletes Sandboxes first using the scheduled job's path, or it spares them. Deciding which is part of
-M3-09. `rls.sql` gains a population: a Sandbox Person reads their own organization and nothing from
-the demo or from another Sandbox.
+while Sandboxes are live. Either it deletes Sandboxes first, or it spares them. **It deletes them**
+(decided in the cleanup's PR): its wipe already deletes every organization and every account, so a
+visitor mid-visit is signed out, and sparing them would make the wipe decide which organizations and
+accounts to keep, the one part of the reset that has to stay simple. It empties the bucket through
+the Storage API after its transaction commits, when no row points at any file and no Person is
+linked to any account (`scripts/demo-reset.sh`). `rls.sql` gains a population: a Sandbox Person
+reads their own organization and nothing from the demo or from another Sandbox.
 
 **Each anonymous account has exactly one Person.** `private.current_person_id()` picks the oldest
 Person on an account. That only causes trouble when one account has Persons in several

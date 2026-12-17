@@ -54,8 +54,17 @@ import { AUTH_COOKIE_OPTIONS, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/l
  * trigger leaves it unroutable — GET `404`, POST answered by the not-found page. Where it is
  * reachable, `handleSchedule` checks only that the request is shaped like a schedule dispatch, which
  * is not authentication; the route's own comment has the measurement.
+ *
+ * `/api/cron/sandbox-cleanup` is the hourly Sandbox cleanup (M3-09) and is listed for the same
+ * reason. It matters more there, because that route holds the secret key: the trigger in
+ * `vercel.json` is what keeps it unroutable, and this entry neither adds to nor takes from that.
  */
-const PUBLIC_PREFIXES = ["/auth", "/s", "/api/cron/keepalive"] as const;
+const PUBLIC_PREFIXES = [
+  "/auth",
+  "/s",
+  "/api/cron/keepalive",
+  "/api/cron/sandbox-cleanup",
+] as const;
 
 const SIGN_IN_PATH = "/auth/sign-in";
 

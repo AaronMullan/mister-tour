@@ -231,9 +231,9 @@ comment on table private.sandbox_model_call is
 alter table private.sandbox_model_call enable row level security;
 revoke all on private.sandbox_model_call from public, anon, authenticated;
 
--- 60 calls in any 24 hours, across every Sandbox. UNVERIFIED as the right number: chosen on
--- 2026-12-16 from the arithmetic, not from use, for the owner to confirm. At M2-12's $0.049 a cold
--- call it is about $2.94 a day, or $88 over 30 days at the cap every day, inside the Max plan's $100
+-- 60 calls in any 24 hours, across every Sandbox. Chosen on 2026-12-16 from the arithmetic, not
+-- from use, and confirmed by the owner the same day (#9). At M2-12's $0.049 a cold call it is
+-- about $2.94 a day, or $88 over 30 days at the cap every day, inside the Max plan's $100
 -- a month (M3-08) with room for the presenter. At M2-17's $0.0256 a warm call it is half that. A
 -- function and not a setting so that a change is a migration, as `model_call_daily_cap` is.
 create or replace function private.sandbox_model_call_daily_cap()
