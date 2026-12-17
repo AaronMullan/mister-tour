@@ -306,7 +306,8 @@ create table public.changeset_item (
    * instead. `email` is the same class, since it decides where the next invite is sent.
    *
    * The threat is prompt injection, not a dishonest admin — an admin could edit the column by
-   * hand, and may. What must not exist is a path from text somebody else wrote, through twenty
+   * hand, and may, except in a Sandbox, whose admin is a stranger (M3-09,
+   * `20261216130000_sandbox.sql`). What must not exist is a path from text somebody else wrote, through twenty
    * plausible lines, to a relinked account that the approver never read as one.
    *
    * The rest of the list is bookkeeping the system owns rather than the model: `id`,
