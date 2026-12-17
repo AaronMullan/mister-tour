@@ -112,12 +112,21 @@ begin
   select count(*) into n from public.model_call;        if n <> 0 then failures := failures || format('model_call %s', n); end if;
   select count(*) into n from storage.objects;          if n <> 0 then failures := failures || format('storage.objects %s', n); end if;
 
-  -- What is left is the demo and only the demo.
-  select count(*) into n from public.organization;      if n <> 1 then failures := failures || format('organization %s, want 1', n); end if;
-  select count(*) into n from public.organization where id <> 'b1a5e000-0000-4000-8000-000000000001';
+  -- What is left is the demo and its Sandbox template, and nothing else.
+  select count(*) into n from public.organization;      if n <> 2 then failures := failures || format('organization %s, want 2', n); end if;
+  select count(*) into n from public.organization
+   where id not in ('b1a5e000-0000-4000-8000-000000000001', private.sandbox_template_id());
                                                         if n <> 0 then failures := failures || format('foreign organization %s', n); end if;
-  select count(*) into n from public.tour;              if n <> 1 then failures := failures || format('tour %s, want 1', n); end if;
-  select count(*) into n from public.day;               if n <> 8 then failures := failures || format('day %s, want 8', n); end if;
+  select count(*) into n from public.day where organization_id = private.sandbox_template_id();
+                                                        if n <> 8 then failures := failures || format('template day %s, want 8', n); end if;
+  select count(*) into n from public.event where organization_id = private.sandbox_template_id();
+  if n <> (select count(*) from public.event where organization_id = 'b1a5e000-0000-4000-8000-000000000001') then
+    failures := failures || format('template event %s, not the demo''s', n);
+  end if;
+  select count(*) into n from public.tour where organization_id = 'b1a5e000-0000-4000-8000-000000000001';
+                                                        if n <> 1 then failures := failures || format('tour %s, want 1', n); end if;
+  select count(*) into n from public.day where organization_id = 'b1a5e000-0000-4000-8000-000000000001';
+                                                        if n <> 8 then failures := failures || format('day %s, want 8', n); end if;
   select count(*) into n from public.share_link where revoked_at is null and expires_at > now();
                                                         if n <> 2 then failures := failures || format('live share_link %s, want 2', n); end if;
 

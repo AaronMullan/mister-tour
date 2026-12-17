@@ -286,4 +286,10 @@ on conflict (accommodation_booking_id, person_id) do update set room = excluded.
 delete from public.tour_person where id = 'f1c70000-0000-4000-8000-000000000011';
 delete from public.person where id = 'f1c70000-0000-4000-8000-000000000001';
 
+-- The Sandbox template (M3-09, ADR 0007), rebuilt now that the demo has this file's rows in it.
+-- `seed.sql` built one without them. Here rather than in `scripts/demo-reset.sh` so that loading the
+-- fixture by hand (`npm run db:fixture`, or the docker form in AGENTS.md) leaves a local template
+-- that matches the local demo too.
+select private.refresh_sandbox_template();
+
 commit;

@@ -46,13 +46,13 @@
 --
 -- `visitor` (M3-09) is measured differently from everyone else, because what it reads is a copy of
 -- the demo and the demo is not the same database to database: CI has `seed.sql` and not the Day
--- Sheet fixture, production has both and whatever the presenter approved since. So the measure loop
--- counts, for `visitor`, every organization EXCEPT their own Sandbox (the two fixture organizations,
--- the demo, and a second visitor's Sandbox) and expects zero everywhere. What they read of their own
--- is asserted in the Sandbox block near the end, against counts taken from the demo at run time.
--- Every other population counts the demo and both Sandboxes too, so a policy that let a named
--- account into one would move a number above. THE SUITE NEEDS THE DEMO: `create_sandbox` copies it,
--- so a database without `seed.sql` fails at the fixtures with "There is no demo Tour to copy".
+-- Sheet fixture, production has both. So the measure loop counts, for `visitor`, every organization
+-- EXCEPT their own Sandbox (the two fixture organizations, the demo, the Sandbox template and a
+-- second visitor's Sandbox) and expects zero everywhere. What they read of their own is asserted in
+-- the Sandbox block near the end, against counts taken from the template at run time. Every other
+-- population counts the demo, the template and both Sandboxes too, so a policy that let a named
+-- account into one would move a number above. THE SUITE NEEDS THE DEMO: it rebuilds the Sandbox
+-- template from it, so a database without `seed.sql` fails at the fixtures.
 
 begin;
 
@@ -291,9 +291,19 @@ begin
   -- that "a Sandbox's accounts" below can fail in CI, whose demo has nobody signed in. Marisol Vance,
   -- the seed's other admin, and not Rae Okafor: Rae's copy is the visitor's own. No address, so it
   -- cannot collide with one somebody invited (see AGENTS.md on the addresses this suite owns).
+  -- Then the template is rebuilt, as `seed.sql` and the demo reset do, so it is built from a demo
+  -- that has a link in it.
   insert into auth.users (id, is_anonymous) values (au_presenter, false);
   update public.person set auth_user_id = au_presenter
    where id = 'b1a5e000-0000-4000-8000-000000000006' and auth_user_id is null;
+  perform private.refresh_sandbox_template();
+
+  -- And then the presenter approves something into the demo, which is what a Sandbox must not show
+  -- (ADR 0007). Asserted in the Sandbox block below.
+  update public.day set notes = 'PRESENTER-EDIT'
+   where id = (select id from public.day
+               where organization_id = 'b1a5e000-0000-4000-8000-000000000001'
+               order by date limit 1);
 
   perform set_config('request.jwt.claims', json_build_object(
     'sub', au_visitor, 'role', 'authenticated', 'is_anonymous', true)::text, true);
@@ -313,7 +323,8 @@ begin
     ('sandbox_tour', t1), ('sandbox2_tour', t2),
     ('sandbox', (select organization_id from public.tour where id = t1)),
     ('sandbox2', (select organization_id from public.tour where id = t2)),
-    ('demo', 'b1a5e000-0000-4000-8000-000000000001');
+    ('demo', 'b1a5e000-0000-4000-8000-000000000001'),
+    ('template', private.sandbox_template_id());
 end;
 $$;
 
@@ -439,7 +450,7 @@ declare
   -- The demo and both Sandboxes as well as the two fixture organizations, so that a named account
   -- reading into either would move a number. `visitor` counts all of these but their own.
   all_orgs uuid[] := array(select v from _fx
-                           where k in ('org_a', 'org_b', 'demo', 'sandbox', 'sandbox2'));
+                           where k in ('org_a', 'org_b', 'demo', 'template', 'sandbox', 'sandbox2'));
   orgs uuid[];
   tables text[] := array[
     'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
@@ -2006,6 +2017,7 @@ $$;
 do $$
 declare
   demo        uuid := (select v from _fx where k = 'demo');
+  template    uuid := (select v from _fx where k = 'template');
   sandbox     uuid := (select v from _fx where k = 'sandbox');
   sb_tour     uuid := (select v from _fx where k = 'sandbox_tour');
   au_visitor  uuid := (select v from _fx where k = 'au_visitor');
@@ -2046,10 +2058,10 @@ begin
   -- the function wrote and not what a policy lets anybody see.
   foreach tbl in array copied loop
     execute format('select count(*) from public.%I where organization_id = $1', tbl)
-      into n_demo using demo;
+      into n_demo using template;
     execute format('select count(*) from public.%I where organization_id = $1', tbl)
       into n_sandbox using sandbox;
-    insert into _writes values ('a Sandbox copies the demo''s ' || tbl, n_demo::text, n_sandbox::text);
+    insert into _writes values ('a Sandbox copies the template''s ' || tbl, n_demo::text, n_sandbox::text);
   end loop;
 
   foreach tbl in array not_copied loop
@@ -2058,11 +2070,33 @@ begin
     insert into _writes values ('a Sandbox copies no ' || tbl, '0', n_sandbox::text);
   end loop;
 
-  -- The demo has at least one of what matters, or the equalities above prove nothing. `seed.sql`
-  -- alone gives a Tour, Days and two People.
-  select count(*) into n from public.day where organization_id = demo;
-  insert into _writes values ('the demo a Sandbox is copied from has Days', 'yes',
+  -- The template has at least one of what matters, or the equalities above prove nothing, and it
+  -- has what the demo had when it was built. `seed.sql` alone gives a Tour, Days and two People.
+  select count(*) into n from public.day where organization_id = template;
+  insert into _writes values ('the template a Sandbox is copied from has Days', 'yes',
                               case when n > 0 then 'yes' else 'no' end);
+  select count(*) into n_demo from public.day where organization_id = demo;
+  insert into _writes values ('the template has the demo''s Days', n_demo::text, n::text);
+
+  -- What the presenter approved into the demo after the template was built is not in a Sandbox.
+  select count(*) into n from public.day where organization_id = sandbox and notes = 'PRESENTER-EDIT';
+  insert into _writes values ('a presenter''s edit to the demo reaches a Sandbox', '0', n::text);
+
+  -- Nobody is linked to anybody in the template, so no session reads it.
+  select count(*) into n from public.person where organization_id = template and auth_user_id is not null;
+  insert into _writes values ('the template''s accounts', '0', n::text);
+
+  -- And nobody can be, not even as `postgres`, which is what `npm run invite` amounts to when handed
+  -- a template Person's id. An account there would write what every later Sandbox is copied from.
+  begin
+    update public.person set auth_user_id = au_admin
+     where id = (select p.id from public.person p where p.organization_id = template
+                 order by p.id limit 1);
+    get diagnostics n = row_count;
+    outcome := n || ' linked';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  insert into _writes values ('an account is linked in the template', 'refused', outcome);
 
   -- One account in the Sandbox, the visitor's, on the copy of the demo's tour manager. The
   -- presenter's link is not copied, whether or not this database has one.
@@ -2421,12 +2455,12 @@ begin
     and p.prosrc ~* 'private\.';
 
   -- The copy's column lists -------------------------------------------------------------------------
-  -- `create_sandbox` names every column it copies, so a column added to one of these tables later is
+  -- `copy_organization` names every column it copies, so a column added to one of these tables later is
   -- silently left at its default in every Sandbox. This is the list the function handles, and a
   -- column missing from it fails here until somebody decides whether a Sandbox copies it. The ids,
   -- `organization_id`, the timestamps and `source_id` are handled by not copying them.
   insert into _writes
-  select 'create_sandbox handles every column of ' || c.table_name, '(all)',
+  select 'copy_organization handles every column of ' || c.table_name, '(all)',
          coalesce(string_agg(c.column_name, ', ' order by c.column_name)
                   filter (where not (c.column_name = any (h.cols || array[
                     'id', 'organization_id', 'created_at', 'updated_at', 'source_id']))), '(all)')
