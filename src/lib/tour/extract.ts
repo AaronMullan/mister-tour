@@ -127,13 +127,15 @@ export const EXTRACTION_MODEL = "anthropic/claude-opus-4.8";
  * a demo used rarely, a bill that goes where it is expected to is worth more.
  *
  * **This does not stop Vercel's "Fallback to Vercel Keys"**, which retries a failed BYOK call on
- * Vercel's own keys and bills the gateway's credits. Measured 2026-12-11 (M2-71, #39): a pinned call
- * the API refused with a 400 was attempted twice, both on provider `anthropic`, first on
- * `credentialType: "byok"` and then on `"system"`. The fallback is left on by the owner's decision
- * (M3-16, #54); AGENTS.md ("Extraction credentials") has the switch and the trade. A pass of
- * `npm run probe:eval` served that way fails, since the probe requires `anthropic` on `byok`
- * (M3-11): `servedBy` handed that measured shape, with the `system` attempt marked successful,
- * returns `anthropic` on `system`. That attempt succeeding is constructed — both measured ones 400'd.
+ * Vercel's own keys and, per Vercel's docs, bills the gateway's credits. Measured 2026-12-11 (M2-71,
+ * #39) on this object plus `anthropic.structuredOutputMode: "outputFormat"`, which this file does
+ * not set and which drew a 400: the call was attempted twice, both on provider `anthropic`, first
+ * on `credentialType: "byok"` and then on `"system"`. The fallback is left on by the owner's
+ * decision (M3-16, #54); AGENTS.md ("Extraction credentials") has the switch and the trade. A pass
+ * of `npm run probe:eval` served that way fails, since the probe requires `anthropic` on `byok`
+ * (M3-11): `servedBy` handed that measured shape, with the model attempt and the `system` provider
+ * attempt both marked successful, returns `anthropic` on `system`. The success is constructed —
+ * both measured attempts 400'd.
  *
  * The `satisfies` is what stops a typo here compiling: `providerOptions` takes any JSON record, so
  * a misspelt `gateway` or `only` would be ignored by the gateway and quietly unpin every call.
