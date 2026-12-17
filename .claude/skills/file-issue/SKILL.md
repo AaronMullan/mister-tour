@@ -30,8 +30,15 @@ gh issue list --repo AaronMullan/mister-tour --state all --limit 1000 --json tit
 
 Two things that query cannot see. The private tracker's highest IDs at publication were M1d-12,
 M2-57 and M3-07, so a prefix with no public issue starts above those. And an ID can be claimed
-by an open branch or PR before its issue exists — check `gh pr list --state all --search "M2-"`
-for the prefix before taking the number. A re-filed private task keeps its old ID.
+by a branch or PR before its issue exists, so check both for the number you are about to take
+(branches are named like `m2-78-flat-proposed`):
+
+```sh
+gh pr list --repo AaronMullan/mister-tour --state all --limit 1000 --search "M2-80" --json number,title
+git ls-remote --heads origin 'm2-80-*'
+```
+
+A re-filed private task keeps its old ID.
 
 ## 3. The body
 
@@ -79,9 +86,11 @@ Decide the Rank by asking, of the items already there:
   claim in AGENTS.md that is now false usually goes to `1 Quick wins` or near the top of its Track.
   A feature idea usually goes at the end of its Track.
 
-**Stop and ask the owner instead of doing it** when the placement would move a whole Track, put a
-new issue ahead of one In Progress, or reorder issues other than by inserting this one. Those are
-priority decisions, not filing.
+**Stop and ask the owner instead of doing it** when the placement would move a whole Track, put
+the new issue in `0 In flight` or ahead of an In Progress item in its own Track, or reorder issues
+other than by inserting this one. Those are priority decisions, not filing. An In Progress item in
+a later Track does not count: #9 sits In Progress in `5 Self-serve demo` while PRs land for it, and
+everything filed into an earlier Track ranks ahead of it as a matter of course.
 
 Then insert it: shift every open item at or below the chosen Rank down by one, add the issue,
 and set its fields. Look the IDs up rather than copying them, because options are recreated if a
@@ -96,6 +105,8 @@ TRACK_F=$(jq -r '.fields[] | select(.name=="Track").id' <<<"$FIELDS")
 TRACK_O=$(jq -r --arg t "$TRACK" '.fields[] | select(.name=="Track").options[] | select(.name==$t).id' <<<"$FIELDS")
 STATUS_F=$(jq -r '.fields[] | select(.name=="Status").id' <<<"$FIELDS")
 TODO_O=$(jq -r '.fields[] | select(.name=="Status").options[] | select(.name=="Todo").id' <<<"$FIELDS")
+# Stop here, before anything is shifted, if a lookup came back empty (a misspelt Track, say).
+: "${R:?}" "${N:?}" "${PID:?}" "${RANK_F:?}" "${TRACK_F:?}" "${TRACK_O:?}" "${STATUS_F:?}" "${TODO_O:?}"
 
 gh project item-list 2 --owner AaronMullan --format json --limit 200 |
   jq -r --argjson r "$R" '.items[] | select(.status != "Done" and .rank >= $r) | "\(.id) \(.rank)"' |
@@ -109,8 +120,11 @@ gh project item-edit --project-id "$PID" --id "$ITEM" --field-id "$TRACK_F" --si
 gh project item-edit --project-id "$PID" --id "$ITEM" --field-id "$STATUS_F" --single-select-option-id "$TODO_O" >/dev/null
 ```
 
-Read the board back with the command at the top of this step. The open items should be ranked
-1 to n with no gaps or ties. Done items keep their old Rank and are ignored.
+Read the board back with the command at the top of this step. The open items' Ranks should be
+strictly increasing, with no two the same. Gaps are expected and fine: a closed item stays on the
+board as Done and keeps its Rank, so the open Ranks stop starting at 1 as work closes, and closing
+the gaps would reorder other issues, which this skill does not do. A Done item sharing a Rank
+with an open one is harmless, since work is picked as the lowest Rank whose Status is Todo.
 
 ## 5. Say where it went
 

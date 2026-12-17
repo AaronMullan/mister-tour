@@ -40,10 +40,11 @@ Read these three before doing anything, in this order:
    `gh project item-list 2 --owner AaronMullan --format json --limit 200`. **Filing an issue
    re-triages the board; it does not append to it.** Rank it against what is already there: what
    it blocks or waits on, which Track it belongs to, and whether it should overtake something —
-   a bug in shipped work usually does. Then renumber so the open items stay ranked 1 to n, and say
-   in the issue, in one line, where it went and why. That holds for an issue deferred out of a
-   review's triage too. **Moving a whole Track, or ranking a new issue ahead of one In Progress,
-   is the owner's call: ask rather than do it.** The `file-issue` skill in `.claude/skills/` is
+   a bug in shipped work usually does. Then shift the items below it so no two open items share a
+   Rank, and say in the issue, in one line, where it went and why. That holds for an issue
+   deferred out of a review's triage too. **Moving a whole Track, or putting a new issue in
+   `0 In flight` or ahead of an In Progress item in its own Track, is the owner's call: ask rather
+   than do it.** The `file-issue` skill in `.claude/skills/` is
    the whole procedure — ID, body, board, renumbering — so use it rather than doing this by hand.
    **This tracker
    started empty on 2026-12-07 (Pacific), when the repository was published.** Work open before
