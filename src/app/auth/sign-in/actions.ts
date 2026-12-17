@@ -71,9 +71,15 @@ export async function sendMagicLink(
    * lands on `?error=invite`, which tells them to ask for the invite again rather than to use this
    * form; re-running the invite sends a fresh one. Sign-ups were turned off because with them on,
    * anyone holding the publishable key can call `signInWithOtp` with `shouldCreateUser: true`
-   * themselves and have us email any address — this option governs only this form. M3-09 turned
-   * them back on for anonymous sign-in, locally and then on production (2026-12-17), and that call
-   * is now refused by the before-user-created hook instead (ADR 0007, #9).
+   * themselves and have us email any address — this option governs only this form.
+   *
+   * **No stack is in that state any more, so the invitee above is now the case that does not
+   * arise.** M3-09 turned sign-ups back on for anonymous sign-in, locally and then on production
+   * (2026-12-17), and the `shouldCreateUser: true` call is refused by the before-user-created hook
+   * instead (a 403 on production, #9). An invite also now creates its account confirmed
+   * (`scripts/invite.mts`, ADR 0007 "As built"), and a confirmed account asking this form for a
+   * link was sent one through the send-email hook (measured locally, same entry). The code stays in
+   * the list above because the answer it guards is the same either way.
    *
    * `over_email_send_rate_limit` is the one that is easy to miss, and it made an earlier version
    * of this file an enumeration oracle despite the paragraph above. Supabase's send limiter is

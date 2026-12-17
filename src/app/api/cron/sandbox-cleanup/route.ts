@@ -14,8 +14,9 @@ import { SUPABASE_URL } from "@/lib/supabase/env";
  * deleting authentication accounts and other people's files is beyond any role a session has. It is
  * read here, inside the handler, and passed to nothing but the cleanup, so no other module can pick
  * it up by importing something. `SUPABASE_SECRET_KEY` has to be set on the Production environment
- * for this to run. Until it is, every run fails loudly, which is the intended state while anonymous
- * sign-in is off and no Sandbox can exist.
+ * for this to run, and only there; without it every run fails loudly. It is set, as a Secret on
+ * Production alone (`vercel env ls production`, read 2026-12-17), and since that day anonymous
+ * sign-in is on there and Sandboxes exist, so a failing run now leaves them behind (#9).
  *
  * **The gate is the `schedule/v1beta` trigger in `vercel.json`**, for the reason the keepalive route
  * beside this one gives and measured there: it makes the function unroutable, and `handleSchedule`
