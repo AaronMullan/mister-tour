@@ -165,8 +165,9 @@ landing after its files are gone. It deletes the Sandbox's Sources' files throug
 (`storage.protect_delete` refuses a plain `delete`), then the organization and everything under it.
 Separately, it deletes every anonymous authentication account older than 24 hours, whether or not it
 ever made a Sandbox, so a bot or a run that failed halfway can't leave accounts behind. A pasted
-email is kept for 24 hours, plus a ten-minute grace period (`20261218120000_sandbox_cleanup.sql`), plus the time until the next run that succeeds, and the start screen says
-so before anything is pasted. **The job needs the secret key.** Deleting authentication accounts and
+email is kept for 24 hours, plus a ten-minute grace period (`20261218120000_sandbox_cleanup.sql`),
+plus the time until the next run that succeeds, and the start screen says so before anything is
+pasted. **The job needs the secret key.** Deleting authentication accounts and
 other people's files is beyond any role a session has. No deployed code holds that key today:
 `keepalive` says "Never the secret key", and AGENTS.md keeps it out of default paths on purpose.
 Putting it in production for this one job is a change M3-09 makes knowingly, and it goes in the job
