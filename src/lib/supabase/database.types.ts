@@ -1349,6 +1349,17 @@ export type Database = {
           share_token: string
         }[]
       }
+      delete_expired_sandbox: {
+        Args: { p_organization_id: string }
+        Returns: undefined
+      }
+      expired_sandboxes: {
+        Args: never
+        Returns: {
+          object_names: string[]
+          organization_id: string
+        }[]
+      }
       finish_model_call: {
         Args: {
           p_cache_read_tokens?: number

@@ -1512,7 +1512,7 @@ begin
   ) c;
 
   insert into _writes
-  select 'public routines granting service_role execute', '12 of 12',
+  select 'public routines granting service_role execute', '14 of 14',
          count(*) filter (where granted)::text || ' of ' || count(*)::text
          || coalesce(', missing: ' || string_agg(proname, ', ') filter (where not granted), '')
   from (
@@ -2020,6 +2020,8 @@ declare
   template    uuid := (select v from _fx where k = 'template');
   sandbox     uuid := (select v from _fx where k = 'sandbox');
   sb_tour     uuid := (select v from _fx where k = 'sandbox_tour');
+  sandbox2    uuid := (select v from _fx where k = 'sandbox2');
+  sb2_tour    uuid := (select v from _fx where k = 'sandbox2_tour');
   au_visitor  uuid := (select v from _fx where k = 'au_visitor');
   au_lurker   uuid := (select v from _fx where k = 'au_lurker');
   au_visitor2 uuid := (select v from _fx where k = 'au_visitor2');
@@ -2422,15 +2424,116 @@ begin
   select count(*) into ledger_used from private.sandbox_model_call
    where created_at > now() - interval '24 hours';
   delete from public.organization where id = sandbox;
-  -- The second Sandbox still has its visitor linked, so this is the cascade that has to get past
-  -- `keep_sandbox_visitor`: it runs after the organization row is gone.
+
+  -- The hourly cleanup (`20261218120000_sandbox_cleanup.sql`) ----------------------------------------
+  -- The second Sandbox, which still has its visitor linked, taken through the cleanup's path: it
+  -- takes a file while live, takes none once expired, is listed with its file, is not deleted while
+  -- the file is there, and is deleted once it is gone. Uploads are `insert`s into `storage.objects`
+  -- as the visitor, the way the policy tests above make them.
+  perform set_config('request.jwt.claims', json_build_object(
+    'sub', au_visitor2, 'role', 'authenticated', 'is_anonymous', true)::text, true);
+  set local role authenticated;
   begin
-    delete from public.organization where id = (select v from _fx where k = 'sandbox2');
+    insert into storage.objects (bucket_id, name)
+    values ('source', sb2_tour::text || '/while-live');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor uploads to their live Sandbox', 'inserted', outcome);
+
+  -- Not expired yet, so neither listed nor deletable.
+  select count(*) into n from public.expired_sandboxes() e where e.organization_id = sandbox2;
+  insert into _writes values ('a live Sandbox is not listed as expired', '0', n::text);
+  begin
+    perform public.delete_expired_sandbox(sandbox2);
+    outcome := 'deleted';
+  exception when insufficient_privilege then outcome := 'refused: ' || sqlerrm;
+  end;
+  insert into _writes values ('the cleanup deletes a live Sandbox',
+                              'refused: This Sandbox has not expired', outcome);
+
+  -- Nor is a real organization, expired or not, which is what the job must never touch.
+  begin
+    perform public.delete_expired_sandbox(demo);
+    outcome := 'deleted';
+  exception when insufficient_privilege then outcome := 'refused: ' || sqlerrm;
+  end;
+  insert into _writes values ('the cleanup deletes the demo', 'refused: Not a Sandbox', outcome);
+
+  -- A visitor deleting their own Tour, which would leave its files under a Tour no Sandbox has
+  -- (PR #76's review).
+  perform set_config('request.jwt.claims', json_build_object(
+    'sub', au_visitor2, 'role', 'authenticated', 'is_anonymous', true)::text, true);
+  set local role authenticated;
+  begin
+    delete from public.tour where id = sb2_tour;
     get diagnostics n = row_count;
     outcome := n || ' deleted';
+  exception when insufficient_privilege then
+    outcome := case when sqlerrm like 'permission denied%' then 'error: ' || sqlerrm else 'refused' end;
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor deletes their Sandbox''s Tour', 'refused', outcome);
+
+  -- Expired, but inside the grace period: closed to uploads and not yet the cleanup's.
+  update public.organization set sandbox_expires_at = now() - interval '9 minutes' where id = sandbox2;
+  select count(*) into n from public.expired_sandboxes() e where e.organization_id = sandbox2;
+  insert into _writes values ('a Sandbox in its grace period is not listed', '0', n::text);
+
+  set local role authenticated;
+  begin
+    insert into storage.objects (bucket_id, name)
+    values ('source', sb2_tour::text || '/after-expiry');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor uploads to their expired Sandbox', 'refused', outcome);
+  perform set_config('request.jwt.claims', '', true);
+
+  update public.organization set sandbox_expires_at = now() - interval '11 minutes' where id = sandbox2;
+
+  select coalesce(array_to_string(e.object_names, ','), '(not listed)') into outcome
+  from public.expired_sandboxes() e where e.organization_id = sandbox2;
+  insert into _writes values ('an expired Sandbox is listed with its files',
+                              sb2_tour::text || '/while-live', coalesce(outcome, '(not listed)'));
+
+  -- The file is still stored, so deleting the organization would orphan it.
+  begin
+    perform public.delete_expired_sandbox(sandbox2);
+    outcome := 'deleted';
+  exception when object_not_in_prerequisite_state then outcome := 'refused: ' || sqlerrm;
+  end;
+  insert into _writes values ('the cleanup deletes a Sandbox that still has files',
+    'refused: This Sandbox still has 1 stored files: remove them through the Storage API first',
+    outcome);
+
+  -- The Storage API's delete, which is what the job calls; here the row is all there is.
+  perform set_config('storage.allow_delete_query', 'true', true);
+  delete from storage.objects where bucket_id = 'source' and name = sb2_tour::text || '/while-live';
+  perform set_config('storage.allow_delete_query', 'false', true);
+
+  -- And now it goes, cascading to the visitor's Person, which has to get past
+  -- `keep_sandbox_visitor`: that runs after the organization row is gone.
+  begin
+    perform public.delete_expired_sandbox(sandbox2);
+    select count(*) into n from public.organization where id = sandbox2;
+    outcome := case when n = 0 then 'deleted' else 'still there' end;
   exception when others then outcome := 'error: ' || sqlerrm;
   end;
-  insert into _writes values ('deleting a Sandbox deletes its visitor too', '1 deleted', outcome);
+  insert into _writes values ('the cleanup deletes an expired Sandbox with no files', 'deleted', outcome);
+  select count(*) into n from public.person where auth_user_id = au_visitor2;
+  insert into _writes values ('deleting a Sandbox deletes its visitor too', '0', n::text);
+
+  -- Both are the job's, and nobody with a session may call either.
+  insert into _writes
+  select 'authenticated may execute ' || f, 'no',
+         case when has_function_privilege('authenticated', f, 'execute') then 'yes' else 'no' end
+  from unnest(array[
+    'public.expired_sandboxes()', 'public.delete_expired_sandbox(uuid)'
+  ]) f;
+
   select count(*) into n from private.sandbox_model_call
    where created_at > now() - interval '24 hours';
   insert into _writes values ('deleting a Sandbox leaves its calls counted',

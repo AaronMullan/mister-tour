@@ -165,8 +165,9 @@ landing after its files are gone. It deletes the Sandbox's Sources' files throug
 (`storage.protect_delete` refuses a plain `delete`), then the organization and everything under it.
 Separately, it deletes every anonymous authentication account older than 24 hours, whether or not it
 ever made a Sandbox, so a bot or a run that failed halfway can't leave accounts behind. A pasted
-email is kept for 24 hours plus the time until the next run that succeeds, and the start screen says
-so before anything is pasted. **The job needs the secret key.** Deleting authentication accounts and
+email is kept for 24 hours, plus a ten-minute grace period (`20261218120000_sandbox_cleanup.sql`),
+plus the time until the next run that succeeds, and the start screen says so before anything is
+pasted. **The job needs the secret key.** Deleting authentication accounts and
 other people's files is beyond any role a session has. No deployed code holds that key today:
 `keepalive` says "Never the secret key", and AGENTS.md keeps it out of default paths on purpose.
 Putting it in production for this one job is a change M3-09 makes knowingly, and it goes in the job
@@ -191,10 +192,13 @@ others.
 
 **The demo reset has to know about Sandboxes.** Its checks expect no authentication accounts, no
 organization but the demo and its Sandbox template, and an empty bucket, and none of those is true
-while Sandboxes are live. Either it
-deletes Sandboxes first using the scheduled job's path, or it spares them. Deciding which is part of
-M3-09. `rls.sql` gains a population: a Sandbox Person reads their own organization and nothing from
-the demo or from another Sandbox.
+while Sandboxes are live. Either it deletes Sandboxes first, or it spares them. **It deletes them**
+(decided in the cleanup's PR): its wipe already deletes every organization and every account, so a
+visitor mid-visit is signed out, and sparing them would make the wipe decide which organizations and
+accounts to keep, the one part of the reset that has to stay simple. It empties the bucket through
+the Storage API after its transaction commits, sparing only files under a Sandbox made since
+(`scripts/demo-reset.sh`). `rls.sql` gains a population: a Sandbox Person
+reads their own organization and nothing from the demo or from another Sandbox.
 
 **Each anonymous account has exactly one Person.** `private.current_person_id()` picks the oldest
 Person on an account. That only causes trouble when one account has Persons in several

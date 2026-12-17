@@ -789,7 +789,9 @@ because the invite token rides as a path segment) and `supabase/migrations/*_per
 **Every Server Function in the app is invocable, signed out, through any public route** — `/auth/*`,
 and `/s/*` since M1c-08 added the Share Link view to `PUBLIC_PREFIXES`. M1d-11 added
 `/api/cron/keepalive` for the scheduler, but on Vercel that path is not routable at all (measured on
-its preview: GET `404`, POST answered by the not-found page), so it adds nothing there. Next
+its preview: GET `404`, POST answered by the not-found page), so it adds nothing there; M3-09's
+`/api/cron/sandbox-cleanup` sits behind the same trigger and must keep it, since it holds the secret
+key. Next
 resolves an action id from a global map and forwards the POST to a worker that owns it, so the route
 it is posted to is not a constraint — and `/auth/*` is public by construction, so `src/proxy.ts`
 never sees those calls and no matcher change would let it. Authorization goes inside the function
@@ -1013,7 +1015,9 @@ run, and `findClaimedPersonId` orders the same way — so an address put on the 
 any real organization the same address joined later. A real tour goes in a new organization with
 an address the demo has never seen. And **re-running the reset is how the demo is repaired**: it
 deletes every row in `public` and every authentication account, checks the result before it
-commits, and `--dry-run` does all of it and rolls back.
+commits, and `--dry-run` does all of it and rolls back. Since M3-09 it then empties the Sources
+bucket through the Storage API, outside the transaction and sparing any Sandbox made since, so it needs `.env.prod` for `--linked`
+(`.env.local` for `--local`), and a dry run removes no file. Every visitor's Sandbox goes with it.
 
 The seed is also deliberately incomplete. `seed.sql` has no Events, no Travel, no Accommodation
 bookings and no venue addresses, because the real routing has none and a fabricated record poisons the grounding

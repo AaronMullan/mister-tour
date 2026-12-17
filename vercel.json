@@ -3,12 +3,19 @@
   "functions": {
     "src/app/api/cron/keepalive/route.ts": {
       "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    },
+    "src/app/api/cron/sandbox-cleanup/route.ts": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
     }
   },
   "schedules": {
     "keepalive": {
       "schedule": "0 12 * * *",
       "function": "api/cron/keepalive"
+    },
+    "sandbox-cleanup": {
+      "schedule": "0 * * * *",
+      "function": "api/cron/sandbox-cleanup"
     }
   }
 }
