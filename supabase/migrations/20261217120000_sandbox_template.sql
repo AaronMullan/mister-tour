@@ -300,8 +300,8 @@ begin
   end if;
 
   -- Nobody is ever linked in the Sandbox template, `postgres` and the secret key included. An account
-  -- there would read and write what every future Sandbox is copied from (PR #68's review: a template
-  -- Person's id handed to `npm run invite` would otherwise do it).
+  -- there would read and write what every future Sandbox is copied from (#75, from the review of
+  -- #67's unmerged commits: a template Person's id handed to `npm run invite` would do it).
   if new.organization_id = private.sandbox_template_id() and new.auth_user_id is not null then
     raise exception 'Nobody is linked to a Person in the Sandbox template'
       using errcode = 'insufficient_privilege';
