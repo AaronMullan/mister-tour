@@ -177,17 +177,21 @@ and nowhere else.
 function that copies and gives every row a new id. It is in `public` for the same reason as the
 invite functions: it has to be callable over PostgREST. It copies the Tour, its Days, Events,
 Venues, Travel, Accommodation, People and their `tour_person` rows, as the seed and fixture
-define them. As built, it copies every row of the demo organization in
-those tables plus the Act, venue contacts and who is on which Travel and booking: the organization
-is what every composite key is closed over, so the copy cannot point outside itself, and the demo's
-venue contact is on no Tour. The visitor becomes the copy of the demo's tour manager, the Person the
-presenter account is linked to. It never copies `person.auth_user_id`, Sources, Changesets, Model calls, Share Links
+define them. As built, it copies from a **Sandbox template**, an organization of its own rebuilt
+from the demo at the end of `seed.sql` and again at the end of the Day Sheet fixture, and
+written by nothing else. So what the presenter approves into the demo between resets never reaches a
+visitor; the first version copied the live demo, which PR #67's review caught. It copies every row
+of the template in those tables plus the Act, venue contacts and who is on which Travel and booking:
+the organization is what every composite key is closed over, so the copy cannot point outside
+itself, and the demo's venue contact is on no Tour. The visitor becomes the copy of the demo's tour
+manager, the Person the presenter account is linked to. It never copies `person.auth_user_id`, Sources, Changesets, Model calls, Share Links
 or invites, any of which would let the presenter account into every Sandbox or leak what the
 presenter pasted into the demo since M3-08. The new table list for this goes in `rls.sql` with the
 others.
 
-**The demo reset has to know about Sandboxes.** Its checks expect no authentication accounts, one
-organization and an empty bucket, and none of those is true while Sandboxes are live. Either it
+**The demo reset has to know about Sandboxes.** Its checks expect no authentication accounts, no
+organization but the demo and its Sandbox template, and an empty bucket, and none of those is true
+while Sandboxes are live. Either it
 deletes Sandboxes first using the scheduled job's path, or it spares them. Deciding which is part of
 M3-09. `rls.sql` gains a population: a Sandbox Person reads their own organization and nothing from
 the demo or from another Sandbox.

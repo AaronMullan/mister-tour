@@ -188,3 +188,11 @@ on conflict (id) do nothing;
 -- The visibility split therefore has no seeded data to exercise. That is fine and not a gap:
 -- supabase/tests/rls.sql builds its own fixtures for both sensitive tables and asserts every
 -- population against them.
+
+-- The Sandbox template (M3-09, ADR 0007) ------------------------------------------------------------
+-- A visitor's Sandbox is copied from a frozen copy of the demo, never from the demo itself, so that
+-- what the presenter approves into the demo does not reach strangers. Made here so a local stack and
+-- CI have one; the Day Sheet fixture makes it again at its end. Rebuilt
+-- every time this file runs, which is what "frozen at the last load" means.
+
+select private.refresh_sandbox_template();
