@@ -2461,7 +2461,25 @@ begin
   end;
   insert into _writes values ('the cleanup deletes the demo', 'refused: Not a Sandbox', outcome);
 
-  update public.organization set sandbox_expires_at = now() - interval '1 second' where id = sandbox2;
+  -- A visitor deleting their own Tour, which would leave its files under a Tour no Sandbox has
+  -- (PR #76's review).
+  perform set_config('request.jwt.claims', json_build_object(
+    'sub', au_visitor2, 'role', 'authenticated', 'is_anonymous', true)::text, true);
+  set local role authenticated;
+  begin
+    delete from public.tour where id = sb2_tour;
+    get diagnostics n = row_count;
+    outcome := n || ' deleted';
+  exception when insufficient_privilege then
+    outcome := case when sqlerrm like 'permission denied%' then 'error: ' || sqlerrm else 'refused' end;
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a visitor deletes their Sandbox''s Tour', 'refused', outcome);
+
+  -- Expired, but inside the grace period: closed to uploads and not yet the cleanup's.
+  update public.organization set sandbox_expires_at = now() - interval '9 minutes' where id = sandbox2;
+  select count(*) into n from public.expired_sandboxes() e where e.organization_id = sandbox2;
+  insert into _writes values ('a Sandbox in its grace period is not listed', '0', n::text);
 
   set local role authenticated;
   begin
@@ -2473,6 +2491,8 @@ begin
   execute 'set local role none';
   insert into _writes values ('a visitor uploads to their expired Sandbox', 'refused', outcome);
   perform set_config('request.jwt.claims', '', true);
+
+  update public.organization set sandbox_expires_at = now() - interval '11 minutes' where id = sandbox2;
 
   select coalesce(array_to_string(e.object_names, ','), '(not listed)') into outcome
   from public.expired_sandboxes() e where e.organization_id = sandbox2;

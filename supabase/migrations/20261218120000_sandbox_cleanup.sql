@@ -11,7 +11,7 @@
 -- Sandboxes have expired and what files each holds, removes the files through the API, and then asks
 -- this file to delete the organization.
 --
--- THREE THINGS HERE, and each one closes a way for a file to outlive its Sandbox:
+-- FOUR THINGS HERE, and each one closes a way for a file to outlive its Sandbox:
 --
 -- 1. **An expired Sandbox takes no new files.** The upload policy now refuses a path whose Tour is in
 --    a Sandbox past its expiry. Without it, a visitor still on the page could upload between the
@@ -26,6 +26,16 @@
 --    So the order is a rule of the database rather than of the job: a job that skipped the files, or
 --    whose removal half-failed, gets an error and leaves the Sandbox for the next run, instead of
 --    deleting the rows that were the only way to find the files.
+-- 4. **A Tour in a Sandbox is not deleted on its own.** Files are found through their path's Tour, so
+--    a visitor deleting their Tour (`tour_delete_admin` lets any Tour admin) left its files under a
+--    Tour that no longer exists, listed under no Sandbox. Found by PR #76's review and reproduced.
+--
+-- THE GRACE PERIOD. Both functions act only on a Sandbox that expired more than ten minutes ago. The
+-- upload policy compares against the uploader's `now()`, the start of their transaction, and the
+-- Storage API keeps that transaction open while it stores the bytes, so an upload whose check passed
+-- just before expiry can commit after it. Ten minutes is for that upload to land and be listed. One
+-- held open longer still could be missed, and its file orphaned: narrowed, not closed (PR #76's
+-- review). It costs ten minutes on how long a pasted file is kept.
 --
 -- Both functions are for the job only: `service_role`, and nobody with a session. They are in
 -- `public` because the job reaches the database over PostgREST, and `private` is not exposed; the
@@ -70,7 +80,7 @@ create policy source_objects_insert_admin on storage.objects
 -- 2: what the job deletes ----------------------------------------------------------------------------
 
 /*
- * Every expired Sandbox, oldest expiry first, with the path of every file stored under its Tours.
+ * Every Sandbox that expired more than ten minutes ago (the grace period above), oldest first, with the path of every file stored under its Tours.
  * An expired Sandbox with no files has an empty array, not a missing row, so the job deletes it too.
  *
  * A file is under a Sandbox when the first segment of its path names one of the Sandbox's Tours:
@@ -92,7 +102,7 @@ as $$
             where so.bucket_id = 'source' and t.organization_id = o.id),
            '{}')
   from public.organization o
-  where o.sandbox_expires_at <= now()
+  where o.sandbox_expires_at <= now() - interval '10 minutes'
   order by o.sandbox_expires_at, o.id;
 $$;
 
@@ -105,8 +115,8 @@ grant execute on function public.expired_sandboxes() to service_role;
 -- 3: deleting one ------------------------------------------------------------------------------------
 
 /*
- * Delete one expired Sandbox and everything under it, and refuse if it is not one, has not expired,
- * or still has a file stored under it. Returns nothing: it either deleted the Sandbox or raised.
+ * Delete one expired Sandbox and everything under it, and refuse if it is not one, has not been
+ * expired for the grace period, or still has a file stored under it. Returns nothing: it either deleted the Sandbox or raised.
  *
  * The row is locked first, so two runs of the job cannot both pass the file check and race; the
  * second waits, then finds nothing to delete and is told so. Deleting the organization cascades to
@@ -139,7 +149,7 @@ begin
     raise exception 'Not a Sandbox' using errcode = 'insufficient_privilege';
   end if;
 
-  if v_expires_at > now() then
+  if v_expires_at > now() - interval '10 minutes' then
     raise exception 'This Sandbox has not expired' using errcode = 'insufficient_privilege';
   end if;
 
@@ -164,3 +174,32 @@ comment on function public.delete_expired_sandbox(uuid) is
 
 revoke all on function public.delete_expired_sandbox(uuid) from public, anon, authenticated;
 grant execute on function public.delete_expired_sandbox(uuid) to service_role;
+
+-- 4: a Sandbox keeps its Tour ------------------------------------------------------------------------
+
+-- The same shape as `keep_sandbox_visitor`: refused while the Sandbox exists, and let through when
+-- the organization is being deleted, because the cascade reaches the Tour after the organization row
+-- is gone and `is_sandbox` is false by then.
+create or replace function private.keep_sandbox_tour()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if private.is_sandbox(old.organization_id) then
+    raise exception 'A Sandbox keeps its Tour'
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  return old;
+end;
+$$;
+
+comment on function private.keep_sandbox_tour() is
+  'Refuses deleting a Tour in a Sandbox while the Sandbox exists, so its stored files stay findable '
+  'by the hourly cleanup (ADR 0007).';
+
+create trigger tour_keeps_sandbox_tour
+  before delete on public.tour
+  for each row execute function private.keep_sandbox_tour();

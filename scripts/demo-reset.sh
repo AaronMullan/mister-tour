@@ -67,8 +67,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 
 # STORED FILES ARE NOT IN THE TRANSACTION. SQL cannot delete them (`storage.protect_delete`), so
 # `scripts/empty-source-bucket.mts` removes them through the Storage API once the wipe has
-# committed. By then no row points at any of them, and no Person is linked to an account, so no
-# session can upload another: the upload policy asks `is_tour_admin`, which needs a linked Person.
+# committed. By then no row points at any of them except a Sandbox a visitor made after the commit,
+# and the script spares files under a live Sandbox's Tour for that reason.
 # It is listed first, which checks the credentials and the target before anything is wiped; on a
 # `--dry-run` the listing is all that runs. If the removal fails after the commit, the database is
 # the demo and the bucket holds files nothing can reach: run

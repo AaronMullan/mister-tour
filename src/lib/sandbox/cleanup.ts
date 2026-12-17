@@ -11,9 +11,10 @@ import { SOURCE_BUCKET } from "@/lib/tour/upload";
  *
  * Two jobs, independent of each other, so one failing does not stop the other:
  *
- * 1. **Expired Sandboxes.** For each one `public.expired_sandboxes()` lists, remove its stored files
- *    through the Storage API and then call `public.delete_expired_sandbox()`, which deletes the
- *    organization and everything in it. The database refuses the delete while a file is still stored
+ * 1. **Expired Sandboxes**, ten minutes after expiry (the grace period the migration explains). For
+ *    each one `public.expired_sandboxes()` lists, remove its stored files through the Storage API
+ *    and then call `public.delete_expired_sandbox()`, which deletes the organization and everything
+ *    in it. The database refuses the delete while a file is still stored
  *    under the Sandbox, so a removal that half-failed leaves the Sandbox for the next run rather than
  *    orphaning what is left (`20261218120000_sandbox_cleanup.sql` says why the order matters).
  * 2. **Anonymous accounts older than 24 hours**, whether or not they ever made a Sandbox, so a bot

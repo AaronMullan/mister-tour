@@ -1,14 +1,22 @@
 /**
- * Empty the Sources bucket through the Storage API, for `scripts/demo-reset.sh` (M3-09, #9).
+ * Empty the Sources bucket of everything outside a Sandbox, through the Storage API, for
+ * `scripts/demo-reset.sh` (M3-09, #9).
  *
  *   node --env-file=<file> scripts/empty-source-bucket.mts --local|--linked [--list]
  *
- * The demo reset deletes every row in `public`, so after it commits every stored file is one that no
- * `source` row points at. Files cannot be deleted from SQL — `storage.protect_delete` refuses a
+ * The demo reset deletes every row in `public`, so after it commits no `source` row points at any
+ * stored file, except in a Sandbox made since (below). Files cannot be deleted from SQL — `storage.protect_delete` refuses a
  * plain `delete`, because removing the row would leave the bytes (AGENTS.md) — so the reset calls
  * this once its transaction has committed. Before M3-09 the reset refused to run while the bucket
  * held anything; Sandboxes made that refusal the normal case, since a visitor may upload, and the
  * presenter may too.
+ *
+ * **It spares every file under a Sandbox that exists when it runs.** The reset deleted every Sandbox
+ * there was, so any Sandbox left was made after the reset committed, by a visitor arriving in the
+ * seconds between the commit and this, and its files are theirs. Everything else is under the demo,
+ * the template or a Tour that no longer exists, and no row points at it. The first version removed
+ * everything, on the reasoning that no account was left to upload, which stops being true the day
+ * anonymous sign-in opens (PR #76's review).
  *
  * `--list` counts and deletes nothing. The reset runs it before its transaction, so a missing or
  * wrong credentials file stops the run before anything is wiped, and on a `--dry-run` it is the only
@@ -42,9 +50,25 @@ if (isLocal !== (target === "--local")) {
 const BUCKET = "source";
 const PAGE = 1000;
 
-const storage = createClient(url, secretKey, {
+const client = createClient(url, secretKey, {
   auth: { autoRefreshToken: false, persistSession: false },
-}).storage.from(BUCKET);
+});
+const storage = client.storage.from(BUCKET);
+
+/** The first segment of every path a live Sandbox owns: its Tours' ids. */
+async function sandboxTours(): Promise<Set<string>> {
+  const { data, error } = await client
+    .from("tour")
+    .select("id, organization!inner(sandbox_expires_at)")
+    .not("organization.sandbox_expires_at", "is", null);
+  if (error) throw new Error(`sandbox tours: ${error.code} ${error.message}`);
+  return new Set(data.map((t: { id: string }) => t.id));
+}
+
+async function orphans(): Promise<string[]> {
+  const keep = await sandboxTours();
+  return (await everyPath("")).filter((path) => !keep.has(path.split("/")[0]));
+}
 
 /**
  * Every object's path. `list` answers one folder at a time, with a subfolder as an entry whose `id`
@@ -65,10 +89,10 @@ async function everyPath(prefix: string): Promise<string[]> {
   }
 }
 
-const paths = await everyPath("");
+const paths = await orphans();
 
 if (mode === "--list") {
-  console.log(`Sources bucket on ${target}: ${paths.length} stored files.`);
+  console.log(`Sources bucket on ${target}: ${paths.length} stored files outside a Sandbox.`);
   process.exit(0);
 }
 
@@ -77,9 +101,9 @@ for (let i = 0; i < paths.length; i += 100) {
   if (error) throw new Error(`remove: ${error.message}`);
 }
 
-const left = await everyPath("");
+const left = await orphans();
 if (left.length > 0) {
-  console.error(`Sources bucket on ${target}: ${left.length} files still stored after removing`);
+  console.error(`Sources bucket on ${target}: ${left.length} files outside a Sandbox still stored`);
   process.exit(1);
 }
-console.log(`Sources bucket on ${target}: removed ${paths.length} stored files; it is empty.`);
+console.log(`Sources bucket on ${target}: removed ${paths.length} stored files outside a Sandbox.`);

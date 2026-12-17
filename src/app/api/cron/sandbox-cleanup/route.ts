@@ -20,8 +20,9 @@ import { SUPABASE_URL } from "@/lib/supabase/env";
  * **The gate is the `schedule/v1beta` trigger in `vercel.json`**, for the reason the keepalive route
  * beside this one gives and measured there: it makes the function unroutable, and `handleSchedule`
  * itself checks only that the CloudEvent headers are well formed. A route that deletes accounts must
- * not run on request, so this one must never lose that trigger. UNVERIFIED for this route itself
- * until its preview deployment answers a GET and a POST the way keepalive's did.
+ * not run on request, so this one must never lose that trigger. Measured on PR #76's preview with
+ * `vercel curl`: GET `404` and POST answered by the not-found page (`x-matched-path: /_not-found`),
+ * the same as keepalive's on the same deployment.
  *
  * Anything that failed is thrown after the rest has run, so `handleSchedule` lets it through as a
  * `500` and the run shows as failed. Function targets are not retried; the next hour is the retry,

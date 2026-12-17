@@ -1016,7 +1016,7 @@ any real organization the same address joined later. A real tour goes in a new o
 an address the demo has never seen. And **re-running the reset is how the demo is repaired**: it
 deletes every row in `public` and every authentication account, checks the result before it
 commits, and `--dry-run` does all of it and rolls back. Since M3-09 it then empties the Sources
-bucket through the Storage API, outside the transaction, so it needs `.env.prod` for `--linked`
+bucket through the Storage API, outside the transaction and sparing any Sandbox made since, so it needs `.env.prod` for `--linked`
 (`.env.local` for `--local`), and a dry run removes no file. Every visitor's Sandbox goes with it.
 
 The seed is also deliberately incomplete. `seed.sql` has no Events, no Travel, no Accommodation
