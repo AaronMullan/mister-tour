@@ -1700,7 +1700,8 @@ end;
 $$;
 
 -- The Thread (M2-63) ------------------------------------------------------------------------------
--- `thread_message` has one writer, the trigger on `source`, and a reader deletes only their own.
+-- A Source's card has one writer, the trigger on `source`, and a reader deletes only their own. The
+-- app writes one kind itself since M2-64, a clarifying question, asserted in its own block below.
 -- The counts in the measure loop say who reads what; these say who writes what, and each one is
 -- aimed at a way the migration could be wrong: a trigger that trusted `created_by` alone, a delete
 -- policy scoped to the Tour, a grant put back, and a delete that reached the Source.
@@ -1721,8 +1722,9 @@ declare
   n bigint;
   affected bigint;
 begin
-  -- The table's grants, both directions: a later `grant insert` would let a caller put anything in
-  -- anybody's Thread and leave every count above green.
+  -- The table's grants, both directions: a table-wide `grant insert` would let a caller put anything
+  -- in anybody's Thread and leave every count above green. M2-64's INSERT is column by column, so
+  -- this stays `no`, and the columns are asserted with the clarifying question.
   insert into _writes
   select 'authenticated may ' || priv || ' public.thread_message', expected,
          case when has_table_privilege('authenticated', 'public.thread_message', priv)
