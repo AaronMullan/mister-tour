@@ -58,7 +58,7 @@ function card(id: string, status: SourceCard["changeset"]["status"]): SourceCard
     changeset:
       status === "not-read"
         ? { status }
-        : { status, id: `c-${id}`, items: 1, undecided: 1, summary: "1 Event" },
+        : { status, id: `c-${id}`, items: 1, undecided: 1, toLook: 1, summary: "1 Event" },
   };
 }
 

@@ -51,7 +51,7 @@ function item(
 check(
   "a new Event with a time needs a look at the time",
   lookReason(item("event", { day_id: "d1", title: "Doors", starts_at_local: "19:00" })),
-  { edit: false, columns: ["starts_at_local"] },
+  { edit: false, columns: ["starts_at_local"], flagged: [], dependsOnRejected: false },
 );
 
 check(
@@ -65,10 +65,10 @@ check(
 check(
   "an edit to notes alone still needs a look",
   lookReason(item("day", { notes: "Bring ear plugs" }, { operation: "update", target_id: "d1" })),
-  { edit: true, columns: [] },
+  { edit: true, columns: [], flagged: [], dependsOnRejected: false },
 );
 
-// Mutation: dropping the `value !== null` test answered `{"edit":false,"columns":["ends_at_local"]}`.
+// Mutation: dropping the `value !== null` test answered `{"edit":false,"columns":["ends_at_local"],…}`.
 check(
   "a null time proposes nothing to check",
   lookReason(item("event", { day_id: "d1", title: "Doors", ends_at_local: null })),
@@ -78,7 +78,7 @@ check(
 check(
   "a flight number needs a look",
   lookReason(item("travel", { day_id: "d1", mode: "flight", reference: "AS 1129" })),
-  { edit: false, columns: ["reference"] },
+  { edit: false, columns: ["reference"], flagged: [], dependsOnRejected: false },
 );
 
 check(
@@ -91,17 +91,22 @@ check(
       check_in_local: "2026-09-04T15:00",
     }),
   ),
-  { edit: false, columns: ["confirmation_code", "check_in_local"] },
+  {
+    edit: false,
+    columns: ["confirmation_code", "check_in_local"],
+    flagged: [],
+    dependsOnRejected: false,
+  },
 );
 
 check(
   "a phone number needs a look",
   lookReason(item("person", { full_name: "Sam Ortiz", phone: "+1 503 555 0147" })),
-  { edit: false, columns: ["phone"] },
+  { edit: false, columns: ["phone"], flagged: [], dependsOnRejected: false },
 );
 
 // Names are an accepted risk (owner, 2026-12-18, #32).
-// Mutation: adding `full_name` to the list answered `{"edit":false,"columns":["full_name"]}`.
+// Mutation: adding `full_name` to the list answered `{"edit":false,"columns":["full_name"],…}`.
 check(
   "a new Person with only a name goes with the set",
   lookReason(item("person", { full_name: "Sam Ortiz", email: "sam@example.test" })),
@@ -117,7 +122,7 @@ check(
       room: "412",
     }),
   ),
-  { edit: false, columns: ["room"] },
+  { edit: false, columns: ["room"], flagged: [], dependsOnRejected: false },
 );
 
 // Assignments are an accepted risk too.
@@ -130,8 +135,54 @@ check(
 check(
   "a new Day needs a look at its date",
   lookReason(item("day", { date: "2026-09-04", day_type: "show", timezone: "America/Denver" })),
-  { edit: false, columns: ["date"] },
+  { edit: false, columns: ["date"], flagged: [], dependsOnRejected: false },
 );
+
+check(
+  "a seat number needs a look",
+  lookReason(item("travel_person", { travel_id: "t1", person_id: "p1", seat: "12A" })),
+  { edit: false, columns: ["seat"], flagged: [], dependsOnRejected: false },
+);
+
+// A value the card already draws amber, here an Event `kind` the column cannot hold. Its caveat says
+// to check it before approving, so it cannot go with the set (PR #91's review).
+// Mutation: `const flagged: string[] = []` answered null.
+check(
+  "a value the screen flags needs a look",
+  lookReason(item("event", { day_id: "d1", title: "Soundcheck", kind: "soundcheck" })),
+  { edit: false, columns: [], flagged: ["kind"], dependsOnRejected: false },
+);
+
+// A reference column's handle is not a flagged value. Positive only: no reference column shares a
+// name with a column `renderValue` checks, so there is no mutation that turns this red.
+check(
+  "a handle in a reference column is not flagged",
+  lookReason(item("event", { day_id: "day/3", title: "Merch table" })),
+  null,
+);
+
+// An item naming a rejected item cannot be written, so WRITE must not carry it (PR #91's review).
+// Mutation: `const dependsOnRejected = false` answered null.
+check(
+  "an item naming a rejected item needs a look",
+  lookReason(item("travel_person", { travel_id: "item/0", person_id: "p1" }), new Set([0])),
+  { edit: false, columns: [], flagged: [], dependsOnRejected: true },
+);
+
+check(
+  "an item naming an undecided item goes with the set",
+  lookReason(item("travel_person", { travel_id: "item/0", person_id: "p1" }), new Set([5])),
+  null,
+);
+
+const parent = item("venue", { name: "The Hall" }, { status: "rejected", sort_order: 40 });
+const child = item("venue_person", { venue_id: "item/40", person_id: "p1", role: "Promoter" });
+
+check("a rejected parent holds its routine child back from WRITE", setApproval([parent, child]), {
+  toLook: 1,
+  routine: [],
+  approved: 0,
+});
 
 const look = item("event", { day_id: "d1", title: "Doors", starts_at_local: "19:00" });
 const routine = item("venue_person", { venue_id: "v1", person_id: "p1", role: "Promoter" });

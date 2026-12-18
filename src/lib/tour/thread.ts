@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { Database } from "@/lib/supabase/database.types";
 
-import { TARGET_NOUN } from "./changeset-review";
+import { type LookItem, TARGET_NOUN, setApproval } from "./changeset-review";
 import { type SortCard, afterUnmatched } from "./sort";
 
 /**
@@ -32,7 +32,7 @@ export const THREAD_LIMIT = 20;
  * `changeset_correction_id_fkey` and its Source's meter rows through `source`.
  */
 // prettier-ignore
-const THREAD_COLUMNS = "id, created_at, kind, content, about_message_id, typed_answers, source(id, kind, label, content, created_at, changeset(id, status, created_at, changeset_item(status, target)), model_call(purpose, status, created_at)), correction(id, content, created_at, changeset(id, status), source(model_call(purpose, status, created_at)))";
+const THREAD_COLUMNS = "id, created_at, kind, content, about_message_id, typed_answers, source(id, kind, label, content, created_at, changeset(id, status, created_at, changeset_item(id, sort_order, operation, target, proposed, status)), model_call(purpose, status, created_at)), correction(id, content, created_at, changeset(id, status), source(model_call(purpose, status, created_at)))";
 
 type SourceKind = Database["public"]["Enums"]["source_kind"];
 type ChangesetStatus = Database["public"]["Enums"]["changeset_status"];
@@ -61,11 +61,13 @@ export type CardChangeset =
       status: LiveStatus;
       id: string;
       items: number;
-      /**
-       * Items nobody has approved or rejected yet. This is what "needs a look" means until M2-65
-       * (#32) gives it a fixed list of fields; then the number narrows to those.
-       */
+      /** Items nobody has approved or rejected yet. */
       undecided: number;
+      /**
+       * Undecided items that need a look before the set can be written (M2-65): the review
+       * screen's own count, from `setApproval`, so the card and the screen cannot disagree.
+       */
+      toLook: number;
       /** "2 Events · 1 Day", in the order the targets first appear in the Changeset. */
       summary: string;
     };
@@ -305,6 +307,7 @@ function changesetOf(
     id: newest.id,
     items: items.length,
     undecided: items.filter((item) => item.status === "proposed").length,
+    toLook: setApproval(items as LookItem[]).toLook,
     summary: summaryOf(items.map((item) => item.target)),
   };
 }

@@ -27,6 +27,7 @@ import {
   lookReason,
   readTargets,
   refusalsOf,
+  rejectedSortOrders,
   setApproval,
 } from "@/lib/tour/changeset-review";
 
@@ -125,6 +126,7 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
   const refused = refusalsOf(changeset.refused);
   const counts = countDecisions(items);
   const approval = setApproval(items);
+  const rejected = rejectedSortOrders(items);
 
   /*
    * One request per target table that any item points at, after the items are known — so a
@@ -311,7 +313,7 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
                       item={item}
                       description={describeItem(item, targets, itemsBySortOrder)}
                       decidable={changeset.status === "proposed"}
-                      look={lookReason(item)}
+                      look={lookReason(item, rejected)}
                       mark={mark}
                       before={
                         mark?.kind === "changed"
@@ -611,7 +613,7 @@ function ItemCard({
    * rejected the look has happened, and on a closed version there is nothing left to decide.
    */
   const waiting = look !== null && decidable && item.status === "proposed";
-  const lookAt = new Set(waiting ? look.columns : []);
+  const lookAt = new Set(waiting ? [...look.columns, ...look.flagged] : []);
 
   return (
     <article
@@ -631,9 +633,7 @@ function ItemCard({
           <span className="font-semibold">{description.headline}</span>
         </h3>
         {mark !== null && <MarkLabel mark={mark} />}
-        {waiting && (
-          <UnresolvedChip label={look.edit ? "Needs a look · edits a record" : "Needs a look"} />
-        )}
+        {waiting && <UnresolvedChip label={lookLabel(look)} />}
         <div className="flex-1" />
         <ItemDecision
           changesetId={changesetId}
@@ -777,6 +777,18 @@ function ItemCard({
       )}
     </article>
   );
+}
+
+/**
+ * The chip on an item that needs a look, naming the reason a reader could not see from the values.
+ * A value in a must-look column needs no words: its label is amber. One reason is named, the first
+ * that applies, in order of what the reader has to do about it.
+ */
+function lookLabel(look: LookReason): string {
+  if (look.dependsOnRejected) return "Needs a look · depends on a rejected item";
+  if (look.flagged.length > 0) return "Needs a look · a value looks wrong";
+  if (look.edit) return "Needs a look · edits a record";
+  return "Needs a look";
 }
 
 /**

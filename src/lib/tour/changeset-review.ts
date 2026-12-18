@@ -1355,8 +1355,8 @@ export function describeItem(
     if (depended && depended.status === "rejected") {
       caveats.push(
         `This names the ${TARGET_NOUN[referencedTarget].toLowerCase()} from item ` +
-          `${depended.sort_order + 1} (${column}), which has been rejected. Approving this on its ` +
-          `own leaves it pointing at nothing.`,
+          `${depended.sort_order + 1} (${column}), which has been rejected. Writing it would ` +
+          `fail, so reject this too, or undo the rejection of item ${depended.sort_order + 1}.`,
       );
     }
   }
@@ -1563,14 +1563,15 @@ export function countDecisions(items: ReviewItem[]): ReviewCounts {
  *   covers every proposable column of that shape.
  * - **Confirmation and flight numbers**: `confirmation_code` on a booking, and `reference` on Travel,
  *   which is where a flight number goes (`AS 1129`). Neither name is a column on any other target.
- * - **Phone numbers and room numbers**: `phone` on a Person and `room` on a booking's Assignment. The
- *   owner added these on 2026-12-18 (#32): a swapped digit there is as plausible as in a
- *   confirmation number. Names, addresses and Assignments themselves are an accepted risk, because
+ * - **Phone, room and seat numbers**: `phone` on a Person, `room` on a booking's Assignment and
+ *   `seat` on a Travel's. The owner added phone and room numbers on 2026-12-18 (#32): a swapped
+ *   digit there is as plausible as in a confirmation number, and `seat` is the same kind of value
+ *   (PR #91's review). Names, addresses and Assignments themselves are an accepted risk, because
  *   a wrong name or a wrong person is easy to spot.
  *
  * Read against `information_schema` on 2026-12-18: `reference` is on `travel` only, `room` on
  * `accommodation_booking_person` only, `phone` on `person` only, `confirmation_code` on
- * `accommodation_booking` only.
+ * `accommodation_booking` only, `seat` on `travel_person` only.
  */
 const MUST_LOOK_COLUMN_NAMES = [
   "date",
@@ -1586,6 +1587,7 @@ const MUST_LOOK_COLUMN_NAMES = [
   "reference",
   "phone",
   "room",
+  "seat",
 ] as const;
 
 const MUST_LOOK_COLUMNS: ReadonlySet<string> = new Set(MUST_LOOK_COLUMN_NAMES);
@@ -1597,46 +1599,88 @@ export type _EveryTimeColumnNeedsALook = Assert<
 >;
 
 /**
- * Whether an item needs its own decision before the set can be approved, and why.
+ * Whether an item needs its own decision before the set can be approved, and why. Four reasons:
  *
- * An edit (`operation` is `update`; nothing proposes a delete) always does, whatever it touches: ADR 0006 lists "any edit to an existing
- * record", because it changes something a crew may already be acting on. A create needs one when it
- * proposes a value in a must-look column. A null there proposes nothing to check, so it does not
- * count; neither does an empty string, which the screen draws as nothing.
+ * - `edit`: an edit (`operation` is `update`; nothing proposes a delete) always does, whatever it
+ *   touches. ADR 0006 lists "any edit to an existing record", because it changes something a crew
+ *   may already be acting on.
+ * - `columns`: a create proposing a value in a must-look column. A null or an empty string there
+ *   proposes nothing to check, so it does not count.
+ * - `flagged`: any column whose value this screen already draws amber, because `renderValue`
+ *   declines it — an enum value the column cannot hold, a negative count, a malformed time, date or
+ *   zone. The card's caveat tells the reader to check it before approving, so it cannot go with the
+ *   set unseen. Raised by PR #91's review. A reference column's id or `day/3` handle is not
+ *   flagged: measured, `renderValue("day_id", "day/3")` is not unresolved.
+ * - `dependsOnRejected`: a value naming another item (`item/<n>`) that has been rejected. Writing it
+ *   would fail (`apply_changeset` refuses it), so it has to be rejected too or the other item
+ *   approved again. Also raised by PR #91's review: before M2-65 the reader pressed APPROVE on it and
+ *   met the caveat; with set approval nobody would have.
  *
- * `columns` is in the order the item's own `proposed` lists them, which is not the screen's order;
- * the card reads it as a set.
+ * `rejected` is the sort orders of the Changeset's rejected items. `columns` and `flagged` are in
+ * the order the item's own `proposed` lists them, which is not the screen's order; the card reads
+ * them as sets.
  */
-export type LookReason = { edit: boolean; columns: string[] };
+export type LookReason = {
+  edit: boolean;
+  columns: string[];
+  flagged: string[];
+  dependsOnRejected: boolean;
+};
 
-export function lookReason(item: ReviewItem): LookReason | null {
-  const columns = Object.entries(item.proposed)
+/** What `lookReason` reads of an item: enough for `/chat`'s card, which reads no more than this. */
+export type LookItem = Pick<
+  ReviewItem,
+  "id" | "sort_order" | "operation" | "target" | "proposed" | "status"
+>;
+
+export function lookReason(
+  item: LookItem,
+  rejected: ReadonlySet<number> = new Set(),
+): LookReason | null {
+  const entries = Object.entries(item.proposed);
+
+  const columns = entries
     .filter(
       ([column, value]) =>
         MUST_LOOK_COLUMNS.has(column) && value !== null && value !== undefined && value !== "",
     )
     .map(([column]) => column);
+  const flagged = entries
+    .filter(([column, value]) => renderValue(column, value)?.unresolved)
+    .map(([column]) => column);
+  const dependsOnRejected = entries.some(([, value]) => {
+    const forward = typeof value === "string" ? FORWARD_REFERENCE.exec(value) : null;
+    return forward !== null && rejected.has(Number(forward[1]));
+  });
   const edit = item.operation !== "create";
 
-  return edit || columns.length > 0 ? { edit, columns } : null;
+  return edit || columns.length > 0 || flagged.length > 0 || dependsOnRejected
+    ? { edit, columns, flagged, dependsOnRejected }
+    : null;
+}
+
+/** The sort orders of a Changeset's rejected items, which `lookReason` reads. */
+export function rejectedSortOrders(items: LookItem[]): ReadonlySet<number> {
+  return new Set(items.filter((item) => item.status === "rejected").map((item) => item.sort_order));
 }
 
 /**
  * What the WRITE button can do with a pending Changeset (M2-65).
  *
- * `toLook` is the must-look items nobody has decided yet: while any are left, nothing is written.
- * `routine` is the undecided items that do not need a look, which WRITE approves as it writes. So
- * the number written is `approved + routine.length`, where `approved` counts items already approved
- * one by one, must-look or not.
+ * `toLook` is the items that need a look and that nobody has decided yet: while any are left,
+ * nothing is written. `routine` is the undecided items that do not need one, which WRITE approves as
+ * it writes. So the number written is `approved + routine.length`, where `approved` counts items
+ * already approved one by one, must-look or not.
  */
 export type SetApproval = { toLook: number; routine: string[]; approved: number };
 
-export function setApproval(items: ReviewItem[]): SetApproval {
+export function setApproval(items: LookItem[]): SetApproval {
+  const rejected = rejectedSortOrders(items);
   const undecided = items.filter((item) => item.status === "proposed");
 
   return {
-    toLook: undecided.filter((item) => lookReason(item) !== null).length,
-    routine: undecided.filter((item) => lookReason(item) === null).map((item) => item.id),
+    toLook: undecided.filter((item) => lookReason(item, rejected) !== null).length,
+    routine: undecided.filter((item) => lookReason(item, rejected) === null).map((item) => item.id),
     approved: items.filter((item) => item.status === "approved").length,
   };
 }
