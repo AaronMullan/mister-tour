@@ -24,7 +24,7 @@ import { nightsOfBooking } from "@/lib/tour/nights";
  *
  * ADR 0003 buys one model call that "receives the Tour's existing Days, Venues, Accommodations and
  * People as context and emits proposed operations referencing those records by id". This is that
- * context. M2-04 owns the call, the instructions and the output schema; this file owns what the
+ * context, and a Correction's revision (M2-64) is the same call reading the same context again. M2-04 owns the call, the instructions and the output schema; this file owns what the
  * model is told already exists, and the mapping back from what it says to a row in the database.
  *
  * **There is no filtering here and there must not be** (docs/adr/0002). A staff-only booking is in

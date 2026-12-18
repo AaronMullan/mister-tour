@@ -29,6 +29,10 @@ import {
  * Nothing here writes a Day, an Event or a booking; that is M2-06, after a human has approved
  * items one at a time in M2-05.
  *
+ * **One call per reading, not one per Source** since M2-64: a Correction is the same call again,
+ * with every Correction so far beside the Source (`reviseChangeset`), and its result replaces the
+ * pending Changeset rather than adding one.
+ *
  * **The division of labour with the grounding builder is deliberate and worth not blurring.**
  * `groundingContext(rows, now).text` is the data block and nothing else. The instructions,
  * CONTEXT.md's vocabulary and the output schema are this file's, because the same sentence written

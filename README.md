@@ -63,8 +63,18 @@ A single advance email can describe a flight, a hotel and a schedule change, and
 refer to each other and to records that already exist. So extraction is **one model call**,
 given the tour's existing records as context. It proposes operations that refer to those records
 by id ([ADR 0003](docs/adr/0003-one-grounded-extraction-call-behind-an-approved-changeset.md)).
-Nothing is written until a person approves each item of the resulting **Changeset**. Errors in
-extraction are quiet: a set time an hour off still looks plausible. Every written record keeps a
+Nothing is written until a person approves each item of the resulting **Changeset**.
+
+That call can be made again. A message about a pending card in `/chat` is a **Correction**: a fresh
+grounded call over the Source and every Correction so far, whose result replaces the pending
+Changeset and keeps the version it replaced, so the Correction can be undone. An item exactly
+matching one in the replaced version keeps the decision made on it, and the review screen shows
+what the Correction changed, dropped and added
+([ADR 0006](docs/adr/0006-chat-is-a-conversation-of-proposals.md)). Before either call, a typed
+message is sorted by a smaller model (Haiku) into a new Source or a Correction, and asked about when
+the sort is unsure ([ADR 0008](docs/adr/0008-the-model-sorts-a-typed-message-and-asks-when-unsure.md)).
+
+Errors in extraction are quiet: a set time an hour off still looks plausible. Every written record keeps a
 reference to the Source it came from.
 
 The prompt is measured, not tuned by feel:

@@ -72,6 +72,7 @@ import {
  */
 export const CHANGESET_REVIEW_COLUMNS = `
   id, status, created_at, refused, revises_id,
+  correction(content, created_at),
   source(id, kind, label, content, created_at, tour(id, name)),
   changeset_item(id, sort_order, operation, target, target_id, proposed, status, applied_at)
 ` as const;
@@ -104,6 +105,8 @@ export type ReviewChangeset = {
   refused: unknown;
   /** The version this one replaced, when a Correction made it (M2-64). */
   revises_id: string | null;
+  /** What the reader typed to make this revision. Null for an extraction. */
+  correction: { content: string; created_at: string } | null;
   source: ReviewSource | null;
   changeset_item: ReviewItem[];
 };
@@ -1384,6 +1387,127 @@ export function describeItem(
     fields,
     caveats,
   };
+}
+
+/* What a Correction changed ------------------------------------------------------------------------ */
+
+/**
+ * How one item of a revision stands against the version it replaced (M2-64).
+ *
+ * - `unchanged`: the same target, operation, record and proposed values as an item of the old
+ *   version. The same test `public.revise_changeset` carries a decision across with, minus that
+ *   function's exception for an item naming another item — that exception is about whether a
+ *   decision still means the same thing, and this is about whether the values are the same.
+ * - `changed`: no exact match, but exactly one leftover item of the old version proposes the same
+ *   operation on the same target and record, so the two are read as one proposal, revised.
+ *   `columns` are the ones whose values differ, in either direction.
+ * - `new`: nothing in the old version answers to it.
+ */
+export type VersionMark =
+  | { kind: "unchanged" }
+  | { kind: "new" }
+  | { kind: "changed"; previous: ReviewItem; columns: string[] };
+
+export type VersionComparison = {
+  /** Keyed by the revision's item id. Every item of the revision has one. */
+  marks: Map<string, VersionMark>;
+  /** Items of the old version with no counterpart in the revision, in apply order. */
+  removed: ReviewItem[];
+};
+
+/**
+ * What a Correction changed, item by item (M2-64): the revision against the version it replaced.
+ *
+ * **The pairing of a `changed` item is a reading, not a fact**, and it is deliberately narrow. Two
+ * extractions share no item identity — the model numbers its proposals afresh each time — so "this
+ * Show is that Show, moved to the 4th" can only be inferred. It is inferred only when it is
+ * unambiguous: one leftover on each side with the same target, operation and record (for a create,
+ * the record is "none", so it is one new Show against one Show that went). Two hotels against two
+ * hotels is not guessed at; they come back as two new and two dropped, which is a true sentence
+ * where a wrong pairing would put one hotel's old values under the other.
+ *
+ * Exact matches are one-to-one here, which the database's carry-over is not (it lets two equal new
+ * items both take one old item's decision). One-to-one is what makes `removed` true: an old item
+ * counted as matched twice would hide one that the revision dropped.
+ */
+export function compareVersions(previous: ReviewItem[], current: ReviewItem[]): VersionComparison {
+  const marks = new Map<string, VersionMark>();
+  const left = inApplyOrder(previous);
+  const used = new Set<string>();
+  const unmatched: ReviewItem[] = [];
+
+  for (const item of inApplyOrder(current)) {
+    const match = left.find(
+      (old) =>
+        !used.has(old.id) &&
+        pairKey(old) === pairKey(item) &&
+        canonicalJson(old.proposed) === canonicalJson(item.proposed),
+    );
+
+    if (match) {
+      used.add(match.id);
+      marks.set(item.id, { kind: "unchanged" });
+    } else {
+      unmatched.push(item);
+    }
+  }
+
+  const leftovers = left.filter((old) => !used.has(old.id));
+
+  for (const item of unmatched) {
+    const key = pairKey(item);
+    const mine = unmatched.filter((other) => pairKey(other) === key);
+    const theirs = leftovers.filter((old) => !used.has(old.id) && pairKey(old) === key);
+
+    if (mine.length === 1 && theirs.length === 1) {
+      const old = theirs[0];
+      used.add(old.id);
+      marks.set(item.id, { kind: "changed", previous: old, columns: changedColumns(old, item) });
+    } else {
+      marks.set(item.id, { kind: "new" });
+    }
+  }
+
+  return { marks, removed: leftovers.filter((old) => !used.has(old.id)) };
+}
+
+function pairKey(item: ReviewItem): string {
+  return `${item.target}|${item.operation}|${item.target_id ?? ""}`;
+}
+
+/** Columns proposed on either side whose values differ, the revision's order first. */
+function changedColumns(old: ReviewItem, item: ReviewItem): string[] {
+  const columns = [
+    ...Object.keys(item.proposed),
+    ...Object.keys(old.proposed).filter((column) => !Object.hasOwn(item.proposed, column)),
+  ];
+
+  return columns.filter(
+    (column) =>
+      !Object.hasOwn(old.proposed, column) ||
+      !Object.hasOwn(item.proposed, column) ||
+      canonicalJson(old.proposed[column]) !== canonicalJson(item.proposed[column]),
+  );
+}
+
+/**
+ * JSON with object keys sorted, so two values compare equal exactly when `jsonb` would call them
+ * equal: `jsonb` stores keys in its own order and PostgREST hands back that order, which is not the
+ * order the model wrote them in. Numbers are left to `JSON.stringify`, which is where this and
+ * `jsonb` part: `jsonb` calls `1` and `1.0` equal and this does not. UNVERIFIED whether the model
+ * ever writes one number both ways across two extractions; if it does, the cost is a column marked
+ * changed whose two values read the same, on a screen that only displays it.
+ */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) =>
+    inner !== null && typeof inner === "object" && !Array.isArray(inner)
+      ? Object.fromEntries(
+          Object.entries(inner as Record<string, unknown>).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0,
+          ),
+        )
+      : inner,
+  );
 }
 
 /* The state of the whole queue -------------------------------------------------------------------- */

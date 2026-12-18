@@ -15,6 +15,10 @@ import {
   type ReviewRefusal,
   type ReviewSource,
   TARGET_NOUN,
+  type TargetRows,
+  type VersionComparison,
+  type VersionMark,
+  compareVersions,
   countDecisions,
   describeItem,
   inApplyOrder,
@@ -115,13 +119,19 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
   /*
    * One request per target table that any item points at, after the items are known — so a
    * Changeset touching only Events reads only Events and their Days. `describeItem` below takes
-   * what came back and asks for nothing further, which is what keeps the render pure.
+   * what came back and asks for nothing further, which is what keeps the render pure. A revision's
+   * replaced version is read first, so its items' records come back in the same requests.
    */
-  const [targets, current] = await Promise.all([
-    readTargets(supabase, items),
+  const [previous, current] = await Promise.all([
+    previousVersion(supabase, changeset),
     currentVersion(supabase, changeset),
   ]);
+  const previousItems = previous === "unread" || previous === null ? [] : previous;
+  const targets = await readTargets(supabase, [...items, ...previousItems]);
   const itemsBySortOrder = new Map(items.map((item) => [item.sort_order, item]));
+  const previousBySortOrder = new Map(previousItems.map((item) => [item.sort_order, item]));
+  const comparison =
+    previous === "unread" || previous === null ? null : compareVersions(previous, items);
 
   return (
     /*
@@ -266,6 +276,14 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
             </p>
           )}
 
+          {changeset.revises_id !== null && (
+            <RevisionBand
+              changesetId={changeset.revises_id}
+              correction={changeset.correction}
+              comparison={comparison}
+            />
+          )}
+
           {items.length === 0 ? (
             <p className="text-dim text-15 px-6 py-12 text-pretty">
               Nothing was proposed from this source.
@@ -273,17 +291,35 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
             </p>
           ) : (
             <ul className="flex flex-col gap-3.5 px-6 py-4.5">
-              {items.map((item) => (
-                <li key={item.id}>
-                  <ItemCard
-                    changesetId={changeset.id}
-                    item={item}
-                    description={describeItem(item, targets, itemsBySortOrder)}
-                    decidable={changeset.status === "proposed"}
-                  />
-                </li>
-              ))}
+              {items.map((item) => {
+                const mark = comparison?.marks.get(item.id) ?? null;
+
+                return (
+                  <li key={item.id}>
+                    <ItemCard
+                      changesetId={changeset.id}
+                      item={item}
+                      description={describeItem(item, targets, itemsBySortOrder)}
+                      decidable={changeset.status === "proposed"}
+                      mark={mark}
+                      before={
+                        mark?.kind === "changed"
+                          ? beforeTheCorrection(mark, targets, previousBySortOrder)
+                          : []
+                      }
+                    />
+                  </li>
+                );
+              })}
             </ul>
+          )}
+
+          {comparison !== null && comparison.removed.length > 0 && (
+            <Dropped
+              items={comparison.removed.map((item) =>
+                describeItem(item, targets, previousBySortOrder),
+              )}
+            />
           )}
 
           <Refusals refused={refused} />
@@ -545,11 +581,17 @@ function ItemCard({
   item,
   description,
   decidable,
+  mark,
+  before,
 }: {
   changesetId: string;
   item: ReviewItem;
   description: ItemDescription;
   decidable: boolean;
+  /** How this item stands against the version a Correction replaced; null on an extraction. */
+  mark: VersionMark | null;
+  /** For a `changed` item, what each changed column said before the Correction. */
+  before: BeforeValue[];
 }) {
   return (
     <article
@@ -568,6 +610,7 @@ function ItemCard({
           <span className="text-dim">{description.verb} · </span>
           <span className="font-semibold">{description.headline}</span>
         </h3>
+        {mark !== null && <MarkLabel mark={mark} />}
         <div className="flex-1" />
         <ItemDecision
           changesetId={changesetId}
@@ -638,6 +681,36 @@ function ItemCard({
 
         {description.fields.length === 0 && (
           <p className="text-dim text-14">This proposes no fields.</p>
+        )}
+
+        {/*
+          What the Correction changed on this item, beside what it is now. Not the strikethrough
+          above, which is the live record against the proposal: that pair answers "what will this
+          write", and this answers "what did my correction do", which is a different question about
+          a different old value. Drawn as its own strip so the two never share a line.
+        */}
+        {before.length > 0 && (
+          <div className="border-rule-soft flex flex-col gap-1.5 border-t pt-2.5">
+            <p className="font-label text-dim text-12 tracking-14 uppercase">
+              Before the correction
+            </p>
+            {before.map((value) => (
+              <p key={value.column} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span className="font-label text-dim text-12 tracking-14 w-34 shrink-0 uppercase">
+                  {columnLabel(value.column)}
+                </span>
+                <span
+                  className={cn(
+                    "text-dim text-14",
+                    value.mono && "font-mono",
+                    value.text === null && "italic",
+                  )}
+                >
+                  {value.text ?? "not proposed"}
+                </span>
+              </p>
+            ))}
+          </div>
         )}
 
         {description.caveats.map((caveat) => (
@@ -725,6 +798,136 @@ function Refusals({ refused }: { refused: ReviewRefusal[] }) {
   );
 }
 
+/**
+ * What made this version, and what it did to the one before it (M2-64).
+ *
+ * The Correction is quoted because it is the reader's own words and the reason every mark below
+ * exists; the counts are the same marks, summed, so the band and the cards cannot disagree. When
+ * the old version could not be read, this says so rather than drawing a revision with no marks,
+ * which would read as "nothing changed".
+ */
+function RevisionBand({
+  changesetId,
+  correction,
+  comparison,
+}: {
+  changesetId: string;
+  correction: { content: string } | null;
+  comparison: VersionComparison | null;
+}) {
+  const marks = comparison === null ? [] : [...comparison.marks.values()];
+  const tally = [
+    [marks.filter((mark) => mark.kind === "changed").length, "changed"],
+    [marks.filter((mark) => mark.kind === "new").length, "new"],
+    [comparison?.removed.length ?? 0, "dropped"],
+    [marks.filter((mark) => mark.kind === "unchanged").length, "unchanged"],
+  ] as const;
+
+  return (
+    <section className="border-rule-soft flex flex-col gap-2 border-b px-6 py-4">
+      <h2 className="font-label text-blue text-12 tracking-20 font-semibold uppercase">
+        Revised by a correction
+      </h2>
+      {correction !== null && (
+        <blockquote className="text-ink text-15 border-blue border-l-2 pl-3 text-pretty whitespace-pre-wrap">
+          {correction.content}
+        </blockquote>
+      )}
+      {comparison === null ? (
+        <p className="text-unresolved text-14 text-pretty">
+          The version it replaced could not be read, so what the correction changed is not shown
+          here.
+        </p>
+      ) : (
+        <p className="text-dim text-13 font-mono">
+          {tally
+            .filter(([count]) => count > 0)
+            .map(([count, word]) => `${count} ${word}`)
+            .join(" · ")}
+        </p>
+      )}
+      {/*
+        Changed items come back undecided, and only an exact match keeps what was decided on it
+        (owner, #31). Said once here rather than on every card, because the decision buttons on
+        each card already show which is which.
+      */}
+      <p className="text-dim text-13 text-pretty">
+        Only an item that is exactly the same keeps the decision made on it.{" "}
+        <Link href={`/changeset/${changesetId}`} className="text-blue">
+          Open the version it replaced
+        </Link>
+      </p>
+    </section>
+  );
+}
+
+/** The word beside a revised item's headline. Nothing for an unchanged one: it is the quiet case. */
+function MarkLabel({ mark }: { mark: VersionMark }) {
+  if (mark.kind === "unchanged") {
+    return <span className="text-dim text-12 font-label tracking-14 uppercase">Unchanged</span>;
+  }
+
+  return (
+    <span className="font-label text-blue text-12 tracking-14 font-semibold uppercase">
+      {mark.kind === "changed" ? "Changed" : "New"}
+    </span>
+  );
+}
+
+/**
+ * What the version before proposed and this one does not. Nothing to decide — these are not in
+ * this version — so like `Refusals` it carries no controls, only what went.
+ */
+function Dropped({ items }: { items: ItemDescription[] }) {
+  return (
+    <section className="border-rule-soft border-t px-6 py-4.5">
+      <h2 className="font-label text-dim text-12 tracking-20 font-semibold uppercase">
+        Dropped by the correction · {items.length}
+      </h2>
+      <ul className="mt-3 flex flex-col gap-2.5">
+        {items.map((item, index) => (
+          <li key={index} className="flex flex-wrap items-baseline gap-2">
+            <span className="font-label text-dim text-12 tracking-14 shrink-0 uppercase">
+              {item.noun}
+            </span>
+            <span className="text-ink-soft text-14 text-pretty line-through">
+              {item.verb} · {item.headline}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+type BeforeValue = { column: string; text: string | null; mono: boolean };
+
+/**
+ * A changed item's old values, rendered the way the card renders its current ones — through
+ * `describeItem` on the old item, so a reference reads as a name and a time as a time. A column the
+ * old item did not propose is `text: null`, drawn as "not proposed".
+ */
+function beforeTheCorrection(
+  mark: Extract<VersionMark, { kind: "changed" }>,
+  targets: TargetRows,
+  previousBySortOrder: Map<number, ReviewItem>,
+): BeforeValue[] {
+  const fields = new Map(
+    describeItem(mark.previous, targets, previousBySortOrder).fields.map((field) => [
+      field.column,
+      field,
+    ]),
+  );
+
+  return mark.columns.map((column) => {
+    const field = fields.get(column);
+
+    return field === undefined
+      ? { column, text: null, mono: false }
+      : { column, text: field.after.text, mono: field.after.mono };
+  });
+}
+
 /** `starts_at_local` → `starts at`. See the note at the call site for why this is not a table. */
 function columnLabel(column: string): string {
   return column
@@ -758,4 +961,28 @@ async function currentVersion(
   }
 
   return data?.id ?? null;
+}
+
+/**
+ * The items of the version a revision replaced, for `compareVersions`. Null for an extraction,
+ * which replaced nothing; `"unread"` when the read failed, so the band can say it could not compare
+ * rather than drawing every item as new.
+ */
+async function previousVersion(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  changeset: ReviewChangeset,
+): Promise<ReviewItem[] | null | "unread"> {
+  if (changeset.revises_id === null) return null;
+
+  const { data, error } = await supabase
+    .from("changeset_item")
+    .select("id, sort_order, operation, target, target_id, proposed, status, applied_at")
+    .eq("changeset_id", changeset.revises_id);
+
+  if (error) {
+    console.error("[changeset] could not read the replaced version", error.code, error.message);
+    return "unread";
+  }
+
+  return data as ReviewItem[];
 }
