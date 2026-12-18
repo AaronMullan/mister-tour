@@ -5,10 +5,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database.types";
 
 import { TARGET_NOUN } from "./changeset-review";
+import { type SortCard, afterUnmatched } from "./sort";
 
 /**
  * The reader's Thread on one Tour (M2-63, docs/adr/0006): the cards for the Sources they dropped in,
- * oldest first, so the newest sits above the box as it does in any chat.
+ * the Corrections they made to them and the questions the app asked them (M2-64, ADR 0008), oldest
+ * first, so the newest sits above the box as it does in any chat.
  *
  * **Read under RLS, and the policy is the whole of "your own Thread"** (docs/adr/0002).
  * `thread_message_select_own` admits a row only when its `person_id` is the reader's Person, so
@@ -25,11 +27,12 @@ export const THREAD_LIMIT = 20;
 
 /**
  * One column list for the embed, written as a single literal because supabase-js types the rows
- * from it (AGENTS.md). `thread_message` reaches `source` through one foreign key, so the embed needs
- * no hint, and `source` reaches `changeset` through one too.
+ * from it (AGENTS.md). `thread_message` reaches `source` and `correction` through one foreign key
+ * each, so neither embed needs a hint; `correction` reaches `changeset` through
+ * `changeset_correction_id_fkey` and its Source's meter rows through `source`.
  */
 // prettier-ignore
-const THREAD_COLUMNS = "id, created_at, source(id, kind, label, content, created_at, changeset(id, status, created_at, changeset_item(status, target)), model_call(purpose, status, created_at))";
+const THREAD_COLUMNS = "id, created_at, kind, content, about_message_id, typed_answers, source(id, kind, label, content, created_at, changeset(id, status, created_at, changeset_item(status, target)), model_call(purpose, status, created_at)), correction(id, content, created_at, changeset(id, status), source(model_call(purpose, status, created_at)))";
 
 type SourceKind = Database["public"]["Enums"]["source_kind"];
 type ChangesetStatus = Database["public"]["Enums"]["changeset_status"];
@@ -67,7 +70,27 @@ export type CardChangeset =
       summary: string;
     };
 
-export type ThreadCard = {
+/** What a Correction's card says came of it (M2-64). */
+export type CorrectionState =
+  /** No revision yet, and a Correction call on its Source started recently and has not finished. */
+  | { status: "revising" }
+  /**
+   * No revision, and nothing still running: the call failed, timed out, hit the cap or lost a race.
+   * Left out of every later revision, because "every Correction so far" is the chain of revisions
+   * and this one made none (PR #87's review, deferred to this slice). Said, so the card never
+   * implies it was applied.
+   */
+  | { status: "not-applied" }
+  /** Its revision is the version waiting for a decision, so it can still be undone. */
+  | { status: "live"; changesetId: string }
+  /** Its revision was taken back with Undo. */
+  | { status: "undone" }
+  /** It made a revision that has since been revised again, approved or discarded. */
+  | { status: "applied"; changesetId: string };
+
+/** A Source the reader dropped in, drawn as the card for its Changeset (M2-63). */
+export type SourceCard = {
+  kind: "source";
   /** The message's id, which is what deleting a card deletes. */
   id: string;
   createdAt: string;
@@ -82,6 +105,34 @@ export type ThreadCard = {
   changeset: CardChangeset;
 };
 
+/** A Correction the reader made to one of their cards (M2-64). */
+export type CorrectionCard = {
+  kind: "correction";
+  id: string;
+  createdAt: string;
+  /**
+   * What they typed and what came of it, or both null when the Correction is no longer readable
+   * (they stopped being a tour admin; `correction_select_admin`).
+   */
+  content: string | null;
+  state: CorrectionState | null;
+};
+
+/** A question the app asked about a message it could not sort (ADR 0008). */
+export type ClarificationCard = {
+  kind: "clarification";
+  id: string;
+  createdAt: string;
+  /** The reader's message, not yet sent anywhere. */
+  content: string;
+  /** The card the message might correct. */
+  aboutId: string;
+  /** Typed replies that matched no reading, each of which cost a call (`afterUnmatched`). */
+  typedAnswers: number;
+};
+
+export type ThreadCard = SourceCard | CorrectionCard | ClarificationCard;
+
 export type Thread = {
   cards: ThreadCard[];
   /** True when there were more than `THREAD_LIMIT`, so the oldest are not on screen. */
@@ -91,6 +142,17 @@ export type Thread = {
 type Row = {
   id: string;
   created_at: string;
+  kind: Database["public"]["Enums"]["thread_message_kind"];
+  content: string | null;
+  about_message_id: string | null;
+  typed_answers: number;
+  correction: {
+    id: string;
+    content: string;
+    created_at: string;
+    changeset: { id: string; status: ChangesetStatus }[] | null;
+    source: { model_call: { purpose: string; status: string; created_at: string }[] | null } | null;
+  } | null;
   source: {
     id: string;
     kind: SourceKind;
@@ -132,9 +194,6 @@ export async function readThread(
     .from("thread_message")
     .select(THREAD_COLUMNS)
     .eq("tour_id", tourId)
-    // Sources only, until the slice of M2-64 (#31) that draws a Correction in the Thread. A
-    // Correction's message has no Source, and this reader would draw it as an unreadable one.
-    .eq("kind", "source")
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     // One more than is shown, so "there are older ones" is something this knows.
@@ -159,9 +218,25 @@ export async function readThread(
 }
 
 function cardOf(row: Row, now: Date): ThreadCard {
+  if (row.kind === "correction") return correctionCardOf(row, now);
+
+  if (row.kind === "clarification") {
+    return {
+      kind: "clarification",
+      id: row.id,
+      createdAt: row.created_at,
+      // Both not null for this kind, by `thread_message_content_matches_kind` and
+      // `thread_message_about_matches_kind`.
+      content: row.content ?? "",
+      aboutId: row.about_message_id ?? "",
+      typedAnswers: row.typed_answers,
+    };
+  }
+
   const source = row.source;
 
   return {
+    kind: "source",
     id: row.id,
     createdAt: row.created_at,
     source: source && {
@@ -216,12 +291,61 @@ function readingNow(
   calls: NonNullable<NonNullable<Row["source"]>["model_call"]>,
   now: Date,
 ): boolean {
+  return runningSince(calls, "extraction", null, now);
+}
+
+/**
+ * Whether a call of this purpose started recently and has not finished. Only `extraction` makes a
+ * Source's card "Reading", and only `correction` makes a Correction's card "Revising": a sort has no
+ * Source (`begin_model_call` writes it with none), and a Correction call must not show its Source as
+ * being read for the first time.
+ */
+function runningSince(
+  calls: { purpose: string; status: string; created_at: string }[],
+  purpose: "extraction" | "correction",
+  since: string | null,
+  now: Date,
+): boolean {
   return calls.some(
     (call) =>
-      call.purpose === "extraction" &&
+      call.purpose === purpose &&
       call.status === "started" &&
+      (since === null || call.created_at >= since) &&
       now.getTime() - new Date(call.created_at).getTime() < READING_FOR_AT_MOST_MS,
   );
+}
+
+/**
+ * A Correction's card. Its revision is the one Changeset naming it that was not undone (the partial
+ * unique index `changeset_correction_id_live_key` allows one), or an undone one if that is all
+ * there is.
+ *
+ * "Revising" is read off the Source's `correction` calls, which carry no Correction id, so it is
+ * any such call started since this Correction was. Two Corrections in flight on one Source at once
+ * would both read as revising until the calls finished; only one of them can then make a revision.
+ */
+function correctionCardOf(row: Row, now: Date): CorrectionCard {
+  const correction = row.correction;
+  const base = { kind: "correction" as const, id: row.id, createdAt: row.created_at };
+
+  if (correction === null) {
+    return { ...base, content: null, state: null };
+  }
+
+  const revisions = correction.changeset ?? [];
+  const live = revisions.find((each) => each.status !== "undone");
+
+  const state: CorrectionState = live
+    ? live.status === "proposed"
+      ? { status: "live", changesetId: live.id }
+      : { status: "applied", changesetId: live.id }
+    : revisions.length > 0
+      ? { status: "undone" }
+      : runningSince(correction.source?.model_call ?? [], "correction", correction.created_at, now)
+        ? { status: "revising" }
+        : { status: "not-applied" };
+
+  return { ...base, content: correction.content, state };
 }
 
 /** "2 Events · 1 Day", counted per target in the order each first appears. */
@@ -265,8 +389,45 @@ function previewOf(content: string): string {
  * card (M2-64, #31), everything typed is a new Source, and a chip naming a card would say the box
  * does something it does not. #31 draws it.
  */
-export function revisionTarget(cards: ThreadCard[], pickedId: string | null): ThreadCard | null {
-  const pending = cards.filter((card) => card.changeset.status === "proposed");
+export function revisionTarget(cards: ThreadCard[], pickedId: string | null): SourceCard | null {
+  const pending = pendingCards(cards);
 
   return pending.find((card) => card.id === pickedId) ?? pending[pending.length - 1] ?? null;
+}
+
+/** The reader's cards whose Changeset is waiting for a decision, oldest first. */
+export function pendingCards(cards: ThreadCard[]): SourceCard[] {
+  return cards.filter(
+    (card): card is SourceCard =>
+      card.kind === "source" && card.source !== null && card.changeset.status === "proposed",
+  );
+}
+
+/**
+ * A card as the sorter is shown it (`SortCard` in `sort.ts`): what the reader sees on it. Null for
+ * a card that is not pending, which the sorter is never asked about.
+ */
+export function sortCardOf(card: SourceCard): SortCard | null {
+  if (card.source === null || card.changeset.status !== "proposed") return null;
+
+  return {
+    label: card.source.label,
+    preview: card.source.preview,
+    summary: card.changeset.summary,
+  };
+}
+
+/**
+ * The open clarifying question a typed message answers: the newest one still taking typed answers.
+ * One that has had `TYPED_ANSWERS_PER_QUESTION` unmatched replies takes only its buttons, so a
+ * message typed after that is a new message and is sorted as one (ADR 0008).
+ */
+export function openQuestion(cards: ThreadCard[]): ClarificationCard | null {
+  for (let i = cards.length - 1; i >= 0; i--) {
+    const card = cards[i];
+    if (card.kind === "clarification" && afterUnmatched(card.typedAnswers) === "ask-again") {
+      return card;
+    }
+  }
+  return null;
 }

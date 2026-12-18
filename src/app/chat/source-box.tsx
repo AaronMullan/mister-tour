@@ -1,15 +1,16 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 
 import { PanelButton } from "@/components/panel-button";
 import { cn } from "@/lib/cn";
 import { MAX_SOURCE_CHARACTERS } from "@/lib/tour/paste";
+import type { Reading } from "@/lib/tour/sort";
 import { ACCEPTED_MIME_TYPES, checkUpload, fileSizeLabel } from "@/lib/tour/upload";
 
 import { UploadIcon, WarningIcon } from "../icons";
 import { readSource } from "./actions";
-import { IDLE, ONE_AT_A_TIME, uploadMessage } from "./source-state";
+import { BOX_ID, type ChipCard, IDLE, ONE_AT_A_TIME, uploadMessage } from "./source-state";
 
 /**
  * The box (M2-07, the image half M2-08, the PDF half M2-09) — `design/Changeset.dc.html` draws it as
@@ -114,8 +115,32 @@ const COUNT_FROM = Math.floor(MAX_SOURCE_CHARACTERS * 0.8);
  */
 const ACCEPT = ACCEPTED_MIME_TYPES.join(",");
 
-export function SourceBox({ tourId }: { tourId: string }) {
+/**
+ * How long the box says how it read a message before it acts on it (M2-64, ADR 0008).
+ *
+ * **This is where "switch the reading or stop" lives, and why it is before the call rather than
+ * during it.** Once a paid call has started its tokens are spent whether or not anybody waits for the
+ * answer, and the way back from a call that finished is the card's own: Undo for a Correction, and
+ * Discard on the review screen for a new proposal. So the moment to offer a different reading, or
+ * none, is the one before anything is spent, which is what Horvitz's "make a poor guess cheap" asks
+ * of a system that guesses (ADR 0008). Three seconds is long enough to read one sentence and short
+ * enough that a reader who agrees does not feel made to wait; it was chosen, not measured.
+ *
+ * Only when the sorter made a choice. A message with no card named above the input, a dropped file
+ * and a reading the reader tapped are all acted on at once, because there was nothing to guess.
+ */
+const HOLD_MS = 3_000;
+
+export function SourceBox({ tourId, pending: cards }: { tourId: string; pending: ChipCard[] }) {
   const [state, formAction, pending] = useActionState(readSource, IDLE);
+  const form = useRef<HTMLFormElement>(null);
+  /** The reading the box is holding a message on before it acts, said and switchable (M2-64). */
+  const [hold, setHold] = useState<{ reading: Reading; target: string | null } | null>(null);
+  /** What the submission in flight is doing, for the button and the line under it. */
+  const [doing, setDoing] = useState<{ reading: Reading | null; target: string | null }>({
+    reading: null,
+    target: null,
+  });
   /*
    * Seeded from the answer rather than from `""`, which matters on exactly one path and a review
    * found it. Without JavaScript the form still posts — `<form action={serverAction}>` is a real
@@ -153,7 +178,9 @@ export function SourceBox({ tourId }: { tourId: string }) {
      */
     if ("text" in state) {
       setText(state.text);
-    } else if (state.status === "sent") {
+    } else if (state.status !== "idle") {
+      // `sent`, `asked` and `unmatched`: what was in the box is in the Thread now, as a card, a
+      // clarifying question, or a reply the question counted (M2-64).
       setText("");
     }
 
@@ -171,7 +198,41 @@ export function SourceBox({ tourId }: { tourId: string }) {
      */
     setChosen(null);
     setRejected(null);
+
+    // Held only while the answer is a reading; any other answer ends a hold that was showing.
+    setHold(state.status === "sorted" ? { reading: state.reading, target: state.target } : null);
   }
+
+  /*
+   * Send the held message back with its reading, which is what acting on it is (`readSource` reads
+   * `reading` and does not sort again). Built from the form, so it carries the box as it now stands
+   * and the Tour; a dropped file cannot be in it, since a file is never sorted.
+   */
+  function send(reading: Reading, target: string | null) {
+    if (!form.current) return;
+
+    const data = new FormData(form.current);
+    data.set("reading", reading);
+    data.delete("answer");
+    if (target === null) data.delete("target");
+    else data.set("target", target);
+
+    setHold(null);
+    setDoing({ reading, target });
+    startTransition(() => formAction(data));
+  }
+
+  /*
+   * The hold runs out and the message is sent as it was read. An effect, because it is a timer; it
+   * is cleared when the hold changes, which is how Switch and Stop end it.
+   */
+  useEffect(() => {
+    if (!hold) return;
+    const timer = setTimeout(() => send(hold.reading, hold.target), HOLD_MS);
+    return () => clearTimeout(timer);
+    // `send` reads refs and setters only, so the hold is the whole of what this depends on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hold]);
 
   /*
    * Focus moves to the message, and this one is genuinely an effect: it touches the DOM, and it can
@@ -250,6 +311,15 @@ export function SourceBox({ tourId }: { tourId: string }) {
 
   const over = text.trim().length > MAX_SOURCE_CHARACTERS;
   const attached = chosen !== null;
+  /** The newest pending card, which the chip names until the reader picks another. */
+  const newest = cards[cards.length - 1] ?? null;
+  const named = (id: string | null) => cards.find((card) => card.id === id) ?? null;
+  const doingLabel =
+    doing.reading === "correction"
+      ? `Revising ${named(doing.target)?.summary || "the proposal"}`
+      : doing.reading === "source"
+        ? "Drafting a proposal"
+        : null;
   /*
    * Both at once, said while both are still on screen. The textarea goes read-only when a file is
    * attached, but that only stops *new* typing — a reader who wrote an email and then attached a
@@ -260,8 +330,24 @@ export function SourceBox({ tourId }: { tourId: string }) {
 
   return (
     <form
+      ref={form}
+      id={BOX_ID}
       action={formAction}
       className="flex flex-col gap-4"
+      /*
+       * Every submission through the form itself starts with no reading: the button sends a message
+       * to be sorted, and a clarifying question's button carries its reading in `answer`, read here
+       * only for the label. A message sent back after a hold goes through `send` and not this.
+       */
+      onSubmit={(event) => {
+        const by = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+        const answered = by?.name === "answer" ? by.value.split(":")[1] : null;
+        setHold(null);
+        setDoing({
+          reading: answered === "source" || answered === "correction" ? answered : null,
+          target: null,
+        });
+      }}
       /*
        * `preventDefault` on the dragover as well as the drop, and both are load-bearing: without
        * the first the browser refuses the drop, and without the second it navigates away from this
@@ -290,8 +376,46 @@ export function SourceBox({ tourId }: { tourId: string }) {
         </p>
       )}
 
+      {/*
+        The card a Correction would revise, named above the input (ADR 0006, ADR 0008). The sorter
+        only decides whether the message corrects THIS card; which card is the reader's. A dropped
+        file is always a new Source, so the chip goes while one is attached and nothing is posted.
+
+        An uncontrolled select keyed on the cards, because React resets a controlled one to its
+        first option when a Server Function answers (AGENTS.md, M2-28) — which here would move the
+        chip to a different card between two messages without the reader touching it.
+      */}
+      {newest !== null && !attached && (
+        <div className="border-rule bg-panel flex items-center gap-2.5 border px-3.5 py-2">
+          <span className="font-label text-dim text-12 tracking-16 shrink-0 uppercase">About</span>
+          {cards.length === 1 ? (
+            <>
+              <input type="hidden" name="target" value={newest.id} />
+              <span className="text-ink-soft text-14 min-w-0 truncate">{chipLabel(newest)}</span>
+            </>
+          ) : (
+            <select
+              key={cards.map((card) => card.id).join()}
+              name="target"
+              defaultValue={newest.id}
+              disabled={pending || hold !== null}
+              aria-label="The proposal a change would revise"
+              className="bg-panel text-ink-soft text-14 h-touch min-w-0 grow truncate"
+            >
+              {cards.map((card) => (
+                <option key={card.id} value={card.id}>
+                  {chipLabel(card)}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
+
       <label className="flex flex-col gap-2.5">
-        <span className="font-label text-dim text-13 tracking-20 uppercase">The source</span>
+        <span className="font-label text-dim text-13 tracking-20 uppercase">
+          {newest !== null && !attached ? "Your message" : "The source"}
+        </span>
         <textarea
           name="text"
           rows={12}
@@ -317,7 +441,7 @@ export function SourceBox({ tourId }: { tourId: string }) {
            * Read-only with a file attached for a different reason: a Source is one thing, and a
            * box that takes typing it will refuse is worse than one that says why it will not.
            */
-          readOnly={pending || attached}
+          readOnly={pending || attached || hold !== null}
           placeholder={
             attached
               ? "One at a time — remove the file to paste or type instead."
@@ -409,17 +533,42 @@ export function SourceBox({ tourId }: { tourId: string }) {
         </p>
       )}
 
-      <div className="flex items-center gap-4">
-        <PanelButton
-          type="submit"
-          variant="primary"
-          size="form"
-          disabled={pending}
-          className="grow"
-        >
-          {pending ? "Reading" : "Read this"}
-        </PanelButton>
-      </div>
+      {hold !== null && !pending ? (
+        /*
+         * How the message was read, said before anything is spent on it, with the other reading and
+         * a stop beside it (ADR 0008). `role="status"` so it is announced; the buttons are outline,
+         * because the primary action is the one the hold is about to take by itself.
+         */
+        <div role="status" className="border-blue bg-panel flex flex-col gap-3 border p-3.5">
+          <p className="text-ink text-15 text-pretty">
+            {hold.reading === "correction"
+              ? `Revising ${named(hold.target)?.summary || "the proposal"} with this…`
+              : "Drafting a new proposal from this…"}
+          </p>
+          <div className="flex flex-wrap gap-2.5">
+            <PanelButton
+              onClick={() =>
+                send(hold.reading === "correction" ? "source" : "correction", hold.target)
+              }
+            >
+              {hold.reading === "correction" ? "It's new" : "It's a change"}
+            </PanelButton>
+            <PanelButton onClick={() => setHold(null)}>Stop</PanelButton>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-4">
+          <PanelButton
+            type="submit"
+            variant="primary"
+            size="form"
+            disabled={pending}
+            className="grow"
+          >
+            {pending ? (doingLabel ?? "Reading") : "Read this"}
+          </PanelButton>
+        </div>
+      )}
 
       {/*
         Two sentences that are the same length of wait, said differently. Before pressing, it is
@@ -436,11 +585,20 @@ export function SourceBox({ tourId }: { tourId: string }) {
           : over
             ? `That's ${(text.trim().length - MAX_SOURCE_CHARACTERS).toLocaleString("en-GB")} characters too long.`
             : pending
-              ? "Reading the tour, then the source. This takes a few seconds."
+              ? doing.reading === "correction"
+                ? "Reading the source again with your correction. This takes a few seconds."
+                : doing.reading === null && newest !== null && !attached
+                  ? "Working out whether this changes the proposal above or is something new."
+                  : "Reading the tour, then the source. This takes a few seconds."
               : text.trim().length >= COUNT_FROM
                 ? `${text.trim().length.toLocaleString("en-GB")} of ${MAX_SOURCE_CHARACTERS.toLocaleString("en-GB")} characters.`
                 : "Nothing is written until you approve it, item by item."}
       </p>
     </form>
   );
+}
+
+/** "2 Events · Hi all — hotel for Portland…" */
+function chipLabel(card: ChipCard): string {
+  return card.summary === "" ? card.name : `${card.summary} · ${card.name}`;
 }

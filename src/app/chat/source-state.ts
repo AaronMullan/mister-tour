@@ -1,4 +1,5 @@
 import type { ModelCallCap } from "@/lib/tour/model-call";
+import type { Reading } from "@/lib/tour/sort";
 import type { UploadProblem } from "@/lib/tour/upload";
 import { MAX_IMAGE_BYTES, MAX_PDF_BYTES, fileSizeLabel } from "@/lib/tour/upload";
 
@@ -37,9 +38,45 @@ export type SourceState =
    * review. Separated from `failed` because the advice differs: it is on the record, and pressing
    * again makes a second Source rather than resuming the first.
    */
-  | { status: "not-read"; message: string; text: string };
+  | { status: "not-read"; message: string; text: string }
+  /**
+   * The sorter read a typed message and is sure (ADR 0008). Nothing is extracted yet: the box says
+   * how it read the message, holds it for a moment with a way to switch the reading or stop, and
+   * then sends it back with `reading` set (M2-64). `text` is what will be sent, which for a typed
+   * answer that carried a change of its own is the message and the answer together.
+   */
+  | { status: "sorted"; reading: Reading; target: string | null; text: string }
+  /** The sorter was unsure, and a clarifying question about the message is in the Thread. */
+  | { status: "asked" }
+  /**
+   * A typed answer to a clarifying question matched none of its readings. Said, and the question
+   * stays in the Thread; `buttonsOnly` once the typed answers it takes are used up.
+   */
+  | { status: "unmatched"; message: string }
+  /**
+   * A clarifying question was answered with its button. `text` is what was in the box at the time,
+   * handed back, because the answer did not come from it.
+   */
+  | { status: "answered"; text: string };
 
 export const IDLE: SourceState = { status: "idle" };
+
+/**
+ * The box's form id, which a clarifying question's buttons post through (M2-64). Here rather than
+ * in `source-box.tsx` because the page reads it, and a value exported from a `"use client"` module
+ * reaches a Server Component as a client reference rather than as the string.
+ */
+export const BOX_ID = "chat-box";
+
+/** A pending card as the chip above the box names it (M2-64). */
+export type ChipCard = {
+  /** The card's message id, which is what the form posts as `target`. */
+  id: string;
+  /** "2 Events · 1 Day". */
+  summary: string;
+  /** The filename, or the opening of the pasted text. */
+  name: string;
+};
 
 /**
  * A paste and a file in the same submission, which is a question this app cannot answer (M2-08).
@@ -138,8 +175,16 @@ export function uploadMessage(problem: UploadProblem, size: number): string {
 }
 
 /**
- * The cap was reached, so the Source is saved and nothing read it (M2-66). It is `not-read` and says
- * why, as ADR 0007 asks. It names a wait rather than "try again", because trying again before then
+ * The cap was reached (M2-66). It says why, as ADR 0007 asks, and what became of the message:
+ *
+ * - `saved`: the Source is saved and nothing read it. `not-read`.
+ * - `correction`: the Correction is in the Thread and revised nothing (M2-64).
+ * - `not-sent`: the cap was reached by the sorter, before anything was written, so the message is
+ *   still in the box (M2-64).
+ *
+ * **"Requests", not "reads"** (M2-64). A sort is a call against the same cap and reads nothing, and
+ * a typed instruction with a card pending is two of them, so "you've used all 60 reads" would be
+ * a sentence about a number the reader cannot count. It names a wait rather than "try again", because trying again before then
  * gets this same answer. Which cap matters to the reader: their own is something they spent, and the
  * Sandboxes' is the demo's for the day, spent by everybody trying it (M3-09).
  *
@@ -147,11 +192,14 @@ export function uploadMessage(problem: UploadProblem, size: number): string {
  * the wrong one for somebody who is not on that Day. Rounded up, so "in about 2 hours" is never
  * earlier than the truth.
  */
+export type CapOutcome = "saved" | "correction" | "not-sent";
+
 export function capReachedMessage(
   cap: number,
   freesAt: Date,
   now: Date,
   whose: ModelCallCap,
+  outcome: CapOutcome = "saved",
 ): string {
   const minutes = Math.max(1, Math.ceil((freesAt.getTime() - now.getTime()) / 60_000));
   const wait =
@@ -159,15 +207,17 @@ export function capReachedMessage(
       ? `in ${minutes} minute${minutes === 1 ? "" : "s"}`
       : `in about ${Math.ceil(minutes / 60)} hour${Math.ceil(minutes / 60) === 1 ? "" : "s"}`;
 
-  if (whose === "sandboxes") {
-    return (
-      `It's saved, but the demo has used all ${cap} reads it gets in 24 hours, across everybody ` +
-      `trying it, so nothing read it. Send it again ${wait}.`
-    );
-  }
+  const used =
+    whose === "sandboxes"
+      ? `the demo has used all ${cap} requests it gets in 24 hours, across everybody trying it`
+      : `you've used all ${cap} requests you get in 24 hours`;
 
-  return (
-    `It's saved, but you've used all ${cap} reads you get in 24 hours, so nothing read it. ` +
-    `Send it again ${wait}.`
-  );
+  switch (outcome) {
+    case "saved":
+      return `It's saved, but ${used}, so nothing read it. Send it again ${wait}.`;
+    case "correction":
+      return `Your correction is in the thread, but ${used}, so it changed nothing. Send it again ${wait}.`;
+    case "not-sent":
+      return `Not sent: ${used}. It's still in the box — send it ${wait}.`;
+  }
 }

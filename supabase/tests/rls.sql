@@ -1797,6 +1797,129 @@ begin
 end;
 $$;
 
+-- Clarifying questions (M2-64, slice 2) ---------------------------------------------------------
+-- The one kind of Thread message the app writes itself (ADR 0008): a tour admin's own, about a card
+-- in their own Thread. Granted column by column, so the columns that make a message a Source's or a
+-- Correction's card stay the triggers' alone. Each case below was made to fail by mutation: the
+-- `is_tour_admin` clause removed from the insert policy turned the crew case to `inserted`; the
+-- `person_id` clause removed turned the admin-writes-into-crew's case to `inserted`. The update
+-- policy widened to `true` left crew's update at `0 rows`, because an UPDATE only reaches rows the
+-- select policy admits, as the delete case in the block above says; so that row asserts the pair.
+
+do $$
+declare
+  org_a     uuid := (select v from _fx where k = 'org_a');
+  tour      uuid := (select v from _fx where k = 'tour');
+  p_admin   uuid := (select v from _fx where k = 'p_admin');
+  p_crew    uuid := (select v from _fx where k = 'p_crew');
+  src       uuid := (select v from _fx where k = 'source');
+  admin_claims text := json_build_object(
+    'sub', (select v from _fx where k = 'au_admin'), 'role', 'authenticated')::text;
+  crew_claims text := json_build_object(
+    'sub', (select v from _fx where k = 'au_crew'), 'role', 'authenticated')::text;
+  admin_card uuid;
+  crew_card  uuid;
+  asked      uuid;
+  outcome    text;
+  affected   bigint;
+begin
+  insert into _writes
+  select 'authenticated may ' || priv || ' thread_message.' || col, expected,
+         case when has_column_privilege('authenticated', 'public.thread_message', col, priv)
+              then 'yes' else 'no' end
+  from (values ('insert', 'content', 'yes'), ('insert', 'about_message_id', 'yes'),
+               ('insert', 'source_id', 'no'), ('insert', 'correction_id', 'no'),
+               ('insert', 'typed_answers', 'no'), ('update', 'typed_answers', 'yes'),
+               ('update', 'content', 'no'), ('update', 'person_id', 'no'))
+    as g(priv, col, expected);
+
+  -- The fixture's card each: crew cannot drop a Source in, and a card of their own is what lets the
+  -- admin clause be the only thing refusing them below.
+  select id into admin_card from public.thread_message where person_id = p_admin and source_id = src;
+  select id into crew_card from public.thread_message where person_id = p_crew and source_id = src;
+
+  perform set_config('request.jwt.claims', admin_claims, true);
+  set local role authenticated;
+  begin
+    insert into public.thread_message (organization_id, tour_id, person_id, kind, content, about_message_id)
+    values (org_a, tour, p_admin, 'clarification', 'make it 6pm', admin_card)
+    returning id into asked;
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin asks about their own card', 'inserted', outcome);
+
+  -- Into crew's Thread, about crew's card: the Person on the row is not the writer.
+  set local role authenticated;
+  begin
+    insert into public.thread_message (organization_id, tour_id, person_id, kind, content, about_message_id)
+    values (org_a, tour, p_crew, 'clarification', 'make it 6pm', crew_card);
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin puts a question in crew''s Thread', 'refused', outcome);
+
+  -- About somebody else's card, in their own name: the composite key refuses it.
+  set local role authenticated;
+  begin
+    insert into public.thread_message (organization_id, tour_id, person_id, kind, content, about_message_id)
+    values (org_a, tour, p_admin, 'clarification', 'make it 6pm', crew_card);
+    outcome := 'inserted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin asks about crew''s card', 'refused', outcome);
+
+  -- Crew, about their own card: not a tour admin, so nothing of theirs is sorted.
+  perform set_config('request.jwt.claims', crew_claims, true);
+  set local role authenticated;
+  begin
+    insert into public.thread_message (organization_id, tour_id, person_id, kind, content, about_message_id)
+    values (org_a, tour, p_crew, 'clarification', 'make it 6pm', crew_card);
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew asks about their own card', 'refused', outcome);
+
+  set local role authenticated;
+  update public.thread_message set typed_answers = 1 where id = asked;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew counts an answer to admin''s question', '0 rows', affected || ' rows');
+
+  perform set_config('request.jwt.claims', admin_claims, true);
+  set local role authenticated;
+  update public.thread_message set typed_answers = 1 where id = asked;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('admin counts an answer to their own question', '1 rows', affected || ' rows');
+
+  -- Removing the card a question is about takes the question with it. A Source of its own, because
+  -- the fixture's card is what the Corrections below are written against.
+  set local role authenticated;
+  insert into public.source (id, organization_id, tour_id, kind, content, created_by)
+  values (gen_random_uuid(), org_a, tour, 'text', 'Bus call 10:00.', p_admin)
+  returning id into src;
+  execute 'set local role none';
+  select id into admin_card from public.thread_message where source_id = src;
+  set local role authenticated;
+  insert into public.thread_message (organization_id, tour_id, person_id, kind, content, about_message_id)
+  values (org_a, tour, p_admin, 'clarification', 'bus at 11', admin_card)
+  returning id into asked;
+  delete from public.thread_message where id = admin_card;
+  delete from public.source where id = src;
+  execute 'set local role none';
+  select count(*) into affected from public.thread_message where id = asked;
+  insert into _writes values ('removing a card removes the question about it', '0', affected::text);
+  delete from public.thread_message where kind = 'clarification' and person_id = p_admin;
+
+  perform set_config('request.jwt.claims', '', true);
+end;
+$$;
+
 -- Corrections (M2-64) ----------------------------------------------------------------------------
 -- A Correction is written by a tour admin, in their own name, about a Source in their own Thread
 -- (owner's decision on #31). Each case is aimed at one clause of `correction_insert_own_thread`:
@@ -2643,6 +2766,17 @@ begin
   end;
   execute 'set local role none';
   insert into _writes values ('an anonymous account claims an invite', 'refused', outcome);
+
+  -- A visitor's own cap is half an invited Person's (#31, owner 2026-12-18), so it takes two of them
+  -- to use the Sandboxes' day. Read as `postgres` under each session, since `private` is not
+  -- reachable as `authenticated`. Mutated to answer 60 for everybody: the visitor's row went red.
+  perform set_config('request.jwt.claims', visitor_claims, true);
+  insert into _writes values ('a Sandbox visitor''s own daily cap', '30',
+                              private.model_call_daily_cap()::text);
+  perform set_config('request.jwt.claims', json_build_object(
+    'sub', au_admin, 'role', 'authenticated')::text, true);
+  insert into _writes values ('an invited Person''s daily cap', '60',
+                              private.model_call_daily_cap()::text);
 
   -- The global cap ---------------------------------------------------------------------------------
   -- Filled to one short across all Sandboxes, counting what is already there, since on production

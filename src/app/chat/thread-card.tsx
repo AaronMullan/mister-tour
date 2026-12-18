@@ -1,10 +1,11 @@
 import Link from "next/link";
 
 import { PastedAt } from "@/components/pasted-at";
-import type { ThreadCard } from "@/lib/tour/thread";
+import { READINGS, type SortCard, afterUnmatched, readingLabel } from "@/lib/tour/sort";
+import type { ClarificationCard, CorrectionCard, SourceCard, ThreadCard } from "@/lib/tour/thread";
 
 import { ArrowRightIcon } from "../icons";
-import { deleteCard } from "./actions";
+import { deleteCard, undoCorrection } from "./actions";
 
 /**
  * One card in the Thread (M2-63, docs/adr/0006): what the reader dropped in, and what came of it.
@@ -17,7 +18,25 @@ import { deleteCard } from "./actions";
  * The whole card is not one link, because the card also holds the remove button and a button inside
  * a link is invalid HTML. The link is the state line, which is the thing a reader acts on.
  */
-export function ThreadCardView({ card }: { card: ThreadCard }) {
+export function ThreadCardView({
+  card,
+  about,
+  boxId,
+}: {
+  card: ThreadCard;
+  /** For a clarifying question: the card it is about, as the sorter saw it, or null if not pending. */
+  about: SortCard | null;
+  /** The box's form, which a question's buttons post through; null when there is no box. */
+  boxId: string | null;
+}) {
+  if (card.kind === "correction") return <CorrectionCardView card={card} />;
+  if (card.kind === "clarification") {
+    return <ClarificationCardView card={card} about={about} boxId={boxId} />;
+  }
+  return <SourceCardView card={card} />;
+}
+
+function SourceCardView({ card }: { card: SourceCard }) {
   const source = card.source;
 
   return (
@@ -51,29 +70,183 @@ export function ThreadCardView({ card }: { card: ThreadCard }) {
         */}
         <div className="min-w-0 grow">{source !== null && <CardState card={card} />}</div>
 
-        <form action={deleteCard}>
-          <input type="hidden" name="card" value={card.id} />
-          <button
-            type="submit"
-            aria-label="Remove this card from the thread"
-            className="font-label text-dim text-12 tracking-16 h-touch cursor-pointer font-medium uppercase underline"
-          >
-            Remove
-          </button>
-        </form>
+        <RemoveCard id={card.id} />
+      </div>
+    </li>
+  );
+}
+
+function RemoveCard({ id, label = "Remove" }: { id: string; label?: string }) {
+  return (
+    <form action={deleteCard}>
+      <input type="hidden" name="card" value={id} />
+      <button
+        type="submit"
+        aria-label={label === "Remove" ? "Remove this card from the thread" : undefined}
+        className="font-label text-dim text-12 tracking-16 h-touch cursor-pointer font-medium uppercase underline"
+      >
+        {label}
+      </button>
+    </form>
+  );
+}
+
+/**
+ * A Correction the reader made (M2-64): what they typed, and what came of it.
+ *
+ * **No Remove while its revision can still be undone** (PR #87's review, deferred here). Undo asks
+ * `undo_revision`, which finds the Correction through the reader's own card for it, so removing the
+ * card would take Undo away with it. Once the revision is decided, revised again or undone, there is
+ * nothing left to take back and the card can go.
+ */
+function CorrectionCardView({ card }: { card: CorrectionCard }) {
+  const state = card.state;
+
+  return (
+    <li className="border-rule bg-panel border-l-blue flex flex-col gap-2.5 border border-l-2 p-3.5">
+      <div className="flex items-baseline gap-3">
+        <span className="font-label text-dim text-12 tracking-16 grow uppercase">Correction</span>
+        <PastedAt at={card.createdAt} verb="added" />
+      </div>
+
+      {card.content === null ? (
+        <p className="text-dim text-14 text-pretty">
+          You can&rsquo;t open this one any more — only a tour admin can read it.
+        </p>
+      ) : (
+        <p className="text-ink text-15 line-clamp-3 text-pretty break-words">{card.content}</p>
+      )}
+
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 grow">{state && <CorrectionState state={state} />}</div>
+
+        {state?.status === "live" ? (
+          <form action={undoCorrection}>
+            <input type="hidden" name="changeset" value={state.changesetId} />
+            <button
+              type="submit"
+              className="font-label text-blue text-12 tracking-16 h-touch cursor-pointer font-medium uppercase underline"
+            >
+              Undo
+            </button>
+          </form>
+        ) : (
+          <RemoveCard id={card.id} />
+        )}
+      </div>
+    </li>
+  );
+}
+
+function CorrectionState({ state }: { state: NonNullable<CorrectionCard["state"]> }) {
+  switch (state.status) {
+    case "revising":
+      return <p className="text-dim text-13 text-pretty">Revising. Reload in a moment.</p>;
+    case "not-applied":
+      // Never implies it was applied (PR #87's review): it is left out of every later revision.
+      return (
+        <p className="text-unresolved text-13 text-pretty">Not applied. It changed nothing.</p>
+      );
+    case "undone":
+      return <p className="text-dim text-12 font-mono">Undone</p>;
+    case "live":
+    case "applied":
+      return (
+        <Link
+          href={`/changeset/${state.changesetId}`}
+          className="min-h-touch flex items-center gap-2 py-1"
+        >
+          <span className="text-blue text-12 grow font-mono">Revised the proposal</span>
+          <span className="text-blue shrink-0">
+            <ArrowRightIcon size={16} />
+          </span>
+        </Link>
+      );
+  }
+}
+
+/**
+ * The app asking which of two things a message was, before anything is extracted (ADR 0008).
+ *
+ * The buttons post through the box's form (`form={boxId}`), so the answer and anything it has to
+ * say land in the same notice as every other message, and the pending state is the box's. Not
+ * drawn when there is no box to post through, which is a reader whose admin check did not come back.
+ *
+ * Blue, not orange: these are a choice between two readings, which is selection, and neither is the
+ * screen's primary action.
+ */
+function ClarificationCardView({
+  card,
+  about,
+  boxId,
+}: {
+  card: ClarificationCard;
+  about: SortCard | null;
+  boxId: string | null;
+}) {
+  const typed = afterUnmatched(card.typedAnswers) === "ask-again";
+
+  return (
+    <li className="border-unresolved bg-panel flex flex-col gap-3 border p-3.5">
+      <div className="flex items-baseline gap-3">
+        <span className="font-label text-unresolved text-12 tracking-16 grow uppercase">
+          Which did you mean?
+        </span>
+        <PastedAt at={card.createdAt} verb="added" />
+      </div>
+
+      <p className="text-ink text-15 border-rule line-clamp-4 border-l-2 pl-3 text-pretty break-words">
+        {card.content}
+      </p>
+
+      {about === null ? (
+        <p className="text-dim text-14 text-pretty">
+          The proposal this was about isn&rsquo;t waiting any more. Send a message and it&rsquo;s
+          handed back to you.
+        </p>
+      ) : (
+        boxId !== null && (
+          <div className="flex flex-col gap-2">
+            {READINGS.map((reading) => (
+              /*
+               * Not `PanelButton`, whose label is uppercase and one line high: these are sentences,
+               * and a class overriding its height from outside would be a coin toss (AGENTS.md).
+               */
+              <button
+                key={reading}
+                type="submit"
+                form={boxId}
+                name="answer"
+                value={`${card.id}:${reading}`}
+                className="border-rule hover:border-blue bg-ground text-ink-soft text-14 min-h-touch cursor-pointer border px-3.5 py-2 text-left text-pretty"
+              >
+                {readingLabel(reading, about)}
+              </button>
+            ))}
+            <p className="text-dim text-13 text-pretty">
+              {typed
+                ? "Tap one, or say which in the box below."
+                : "Tap one. Nothing is read until you do."}
+            </p>
+          </div>
+        )
+      )}
+
+      <div className="flex justify-end">
+        <RemoveCard id={card.id} label="Never mind" />
       </div>
     </li>
   );
 }
 
 /** The word above the card, by what kind of Source it is. A typed instruction is text too (M2-62). */
-const KIND_WORD: Record<NonNullable<ThreadCard["source"]>["kind"], string> = {
+const KIND_WORD: Record<NonNullable<SourceCard["source"]>["kind"], string> = {
   text: "Text",
   image: "Image",
   pdf: "PDF",
 };
 
-function CardState({ card }: { card: ThreadCard }) {
+function CardState({ card }: { card: SourceCard }) {
   const changeset = card.changeset;
 
   /*
@@ -120,7 +293,7 @@ function CardState({ card }: { card: ThreadCard }) {
  * navigation; a discarded one is dim.
  */
 function stateOf(
-  changeset: Exclude<ThreadCard["changeset"], { status: "not-read" } | { status: "reading" }>,
+  changeset: Exclude<SourceCard["changeset"], { status: "not-read" } | { status: "reading" }>,
 ): {
   line: string;
   tone: string;

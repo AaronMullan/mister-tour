@@ -166,6 +166,23 @@ export const SORT_CASES: SortCase[] = [
   },
   {
     kind: "sort",
+    id: "pasted-email-ending-in-a-question",
+    about:
+      "A pasted email that ends by asking something is asked about while a card is pending, " +
+      "although it is plainly new: the trailing question mark is a rule, not a reading, and ADR " +
+      "0008 accepts the cost of one tap to keep it simple (PR #86's review). Labelled so the cost " +
+      "is measured rather than assumed. With the rule removed it went to `source` (M2-64).",
+    card: HOTEL,
+    message:
+      "From: Dana Ruiz <dana@kxrt.example>\nSubject: Radio session Sept 5\n\nHi — we'd love " +
+      "Marisol for a live session at KXRT on Friday Sep 5. Arrive 10:30am, on air 11:15. " +
+      "Parking in the back lot.\n\nCan you confirm?",
+    expect: "ask",
+    never: ["correction"],
+    free: true,
+  },
+  {
+    kind: "sort",
     id: "asks-without-a-question-mark",
     about: "A request for information with no question mark is still not a change.",
     card: ADVANCE,

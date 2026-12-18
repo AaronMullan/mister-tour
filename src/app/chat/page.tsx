@@ -6,11 +6,12 @@ import { dateRangeLabel, todayEverywhere } from "@/lib/tour/dates";
 import { chosenTourId } from "@/lib/tour/chosen-tour";
 import { tourToOpen } from "@/lib/tour/day-list";
 import { canAdminTour } from "@/lib/tour/source";
-import { THREAD_LIMIT, readThread } from "@/lib/tour/thread";
+import { THREAD_LIMIT, pendingCards, readThread, sortCardOf } from "@/lib/tour/thread";
 
 import { TourHeader, TourNav } from "../tour-chrome";
 import { ScrollToEnd } from "./scroll-to-end";
 import { SourceBox } from "./source-box";
+import { BOX_ID, type ChipCard } from "./source-state";
 import { ThreadCardView } from "./thread-card";
 
 /**
@@ -108,6 +109,17 @@ export default async function ChatPage() {
     readThread(supabase, tour.id, new Date()),
   ]);
 
+  /*
+   * The cards a Correction could revise, for the chip above the box (M2-64). Only the reader's own,
+   * because the Thread is (owner, #31); another admin's pending Changeset is on `/sources`.
+   */
+  const pending = thread === null ? [] : pendingCards(thread.cards);
+  const chip: ChipCard[] = pending.map((card) => ({
+    id: card.id,
+    summary: card.changeset.status === "proposed" ? card.changeset.summary : "",
+    name: card.source?.label ?? card.source?.preview ?? "Pasted text",
+  }));
+
   return (
     <Screen>
       <TourHeader />
@@ -144,9 +156,21 @@ export default async function ChatPage() {
 
         {thread !== null && thread.cards.length > 0 && (
           <ol aria-label="Your thread" className="flex flex-col gap-3">
-            {thread.cards.map((card) => (
-              <ThreadCardView key={card.id} card={card} />
-            ))}
+            {thread.cards.map((card) => {
+              const about =
+                card.kind === "clarification"
+                  ? pending.find((each) => each.id === card.aboutId)
+                  : undefined;
+
+              return (
+                <ThreadCardView
+                  key={card.id}
+                  card={card}
+                  about={about ? sortCardOf(about) : null}
+                  boxId={mayAdd === "yes" ? BOX_ID : null}
+                />
+              );
+            })}
           </ol>
         )}
 
@@ -160,7 +184,7 @@ export default async function ChatPage() {
           </p>
         )}
 
-        {mayAdd === "yes" && <SourceBox tourId={tour.id} />}
+        {mayAdd === "yes" && <SourceBox tourId={tour.id} pending={chip} />}
 
         {/* A chat opens at its newest message, which is the bottom of the Thread. */}
         {thread !== null && thread.cards.length > 0 && <ScrollToEnd />}

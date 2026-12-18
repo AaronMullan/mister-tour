@@ -24,10 +24,11 @@ import { seededTourId, signedInClient } from "./probe-session";
 const FIXTURE_MODEL = "probe-cap";
 
 /**
- * `private.model_call_daily_cap()`, written out rather than read, because `private` is not reachable
- * over PostgREST and because a probe that read the number would agree with any number.
+ * `private.model_call_daily_cap()` for an invited Person, written out rather than read, because
+ * `private` is not reachable over PostgREST and because a probe that read the number would agree
+ * with any number. 60 since M2-64 (#31); a Sandbox visitor's is 30, which `rls.sql` asserts.
  */
-const PERSON_CAP = 30;
+const PERSON_CAP = 60;
 
 const admin = createClient<Database>(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -203,6 +204,31 @@ for (const [minutes, wait] of [
     "the Sandboxes' cap says it is the demo's",
     demo.includes("the demo has used all 60") && demo.endsWith("in about 2 hours."),
     demo,
+  );
+}
+
+// What became of the message is in the sentence too (M2-64): the sorter can hit the cap before
+// anything is written, and a Correction can hit it after its card is. None of them says "reads",
+// because a sort reads nothing and counts all the same.
+{
+  const notSent = capReachedMessage(PERSON_CAP, at(90), now, "person", "not-sent");
+  const correction = capReachedMessage(PERSON_CAP, at(90), now, "person", "correction");
+  check(
+    "a capped sort says the message was not sent",
+    notSent.startsWith("Not sent") && notSent.includes("still in the box"),
+    notSent,
+  );
+  check(
+    "a capped Correction says it changed nothing",
+    correction.includes("in the thread") && correction.includes("changed nothing"),
+    correction,
+  );
+  check(
+    "no cap sentence counts reads",
+    [notSent, correction, capReachedMessage(60, at(90), now, "sandboxes")].every(
+      (each) => !/\breads\b/.test(each),
+    ),
+    "",
   );
 }
 
