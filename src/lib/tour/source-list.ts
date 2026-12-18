@@ -10,6 +10,10 @@ import { sourceFilePath } from "./upload";
 /**
  * Every Source on one Tour, for the Sources inbox (M2-02).
  *
+ * **Since M2-63 `/chat` is a Thread**, the reader's own Sources as cards, and no longer lists the
+ * Tour's open Changesets; the paragraph below describes the list it had until then. This inbox is
+ * still the only place that lists every admin's Sources on the Tour.
+ *
  * **This is the screen M2-07 said it was not building.** `/chat` carries the Changesets still to
  * decide and stops there, deliberately, and its own comment points here for "where the rest live".
  * The two lists answer different questions and are not a duplication: that one is a queue of work
@@ -17,7 +21,7 @@ import { sourceFilePath } from "./upload";
  * this Tour, decided or not, and is where ADR 0003's "individually deletable" is a thing somebody
  * can press.
  *
- * **Apart from `source.ts` for the same reason `changeset-list.ts` is.** That file is the one place
+ * **Apart from `source.ts`**, as `thread.ts` is (M2-63). That file is the one place
  * that writes a Source and is a constraint on the app's shape; this is a read for one screen.
  */
 
@@ -31,8 +35,7 @@ import { sourceFilePath } from "./upload";
  * than an inner join, because a Source whose extraction never returned has no Changeset and is
  * precisely the row somebody has come here to delete (M2-07's `not-read` state writes one).
  *
- * `changeset_item(status)` rather than an aggregate, and the same preference `changeset-list.ts`
- * records: the rule for "undecided" is written once in TypeScript beside the type that defines it.
+ * `changeset_item(status)` rather than an aggregate, the same preference `thread.ts` has: the rule for "undecided" is written once in TypeScript beside the type that defines it.
  * The bound is the same one — items are in single figures and this list is capped below.
  */
 const INBOX_COLUMNS =

@@ -55,8 +55,8 @@ export async function removeSource(
 
   /*
    * Both screens, because both of them were showing this Source a moment ago: the inbox listed it,
-   * and `/chat`'s still-to-decide list carried its Changesets, which the delete cascaded away.
-   * Leaving `/chat` stale would put a link there to a Changeset that no longer exists.
+   * and `/chat`'s Thread carried its card, which the delete cascaded away (M2-63). Leaving `/chat`
+   * stale would draw a card there for a Source that no longer exists.
    */
   revalidatePath("/sources");
   revalidatePath("/chat");

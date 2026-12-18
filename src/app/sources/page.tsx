@@ -20,10 +20,10 @@ import { SourceRow } from "./source-row";
  * migration beside this task; admin-only is `source_select_admin` and is not re-derived here; and
  * individually deletable is the control on every row, which had no home until this screen.
  *
- * **`/chat` defers to it in as many words.** That screen carries the Changesets still to decide and
- * caps the list at five, saying "older ones aren't shown" — this is where they are, along with
- * everything already applied, everything discarded, and every Source whose extraction never came
- * back at all. The two lists are not a duplication: one is work outstanding, this is the record.
+ * **`/chat` defers to it.** Since M2-63 that screen is the reader's own Thread, capped at the latest
+ * twenty cards with a sentence linking here — this is where the rest are, along with every other
+ * admin's Sources on the Tour. The two are not a duplication: one is a Person's exchange with the
+ * app, this is the Tour's record.
  *
  * **No tab bar, and a chevron back to `/chat` instead.** `/` and `/chat` are the two screens that
  * render `TourNav`; the day editor and the Changeset review both sit off the tab bar with a back

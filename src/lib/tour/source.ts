@@ -34,8 +34,8 @@ import { SOURCE_BUCKET, checkBytes, maxBytesForKind, sourceObjectPath } from "@/
  * dropped file may be** — the content types, the byte ceiling, the bucket and the path convention —
  * is `src/lib/tour/upload.ts` (M2-08). Neither is `server-only`, because the controls in the browser
  * refuse against the same numbers these do, and a second copy of a number is the drift. **What
- * Sources a Tour already has** is `src/lib/tour/source-list.ts`, apart for the same reason
- * `changeset-list.ts` is: a read for one screen, not a rule about writing.
+ * Sources a Tour already has** is `src/lib/tour/source-list.ts`, apart because it is a read for
+ * one screen, not a rule about writing — as `thread.ts` is (M2-63).
  */
 
 /**

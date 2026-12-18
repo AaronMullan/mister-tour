@@ -96,9 +96,9 @@ const DAY_LINK = /\/day\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
  *     data, and that is cached.
  *   - **The paste box** (M2-07). Pressing it offline reaches a Server Function that goes to the
  *     network unconditionally — the refusal at the top of the fetch handler — so cached it is a
- *     button that cannot work. It also carries the list of Changesets still to decide, which cached
- *     is stale in the same way the review queue below is: it would name proposals as undecided that
- *     somebody has since applied.
+ *     button that cannot work. It also carries the reader's Thread (M2-63, a list of Changesets
+ *     still to decide before that), which cached is stale in the same way the review queue below
+ *     is: its cards would name proposals as undecided that somebody has since applied.
  *   - **The Changeset review** (M2-05, M2-06), which is the sharper one. Approve, reject and WRITE
  *     N CHANGES are all writes, and a cached copy would also show item statuses and a Source from
  *     whenever it was last online — an approval queue is a thing somebody else may have finished in

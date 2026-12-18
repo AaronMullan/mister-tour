@@ -1,6 +1,6 @@
 "use server";
 
-import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
 
 import { requireSignedInPerson } from "@/lib/auth/person";
 import { extractChangeset } from "@/lib/tour/extract";
@@ -38,7 +38,7 @@ import { ONE_AT_A_TIME, capReachedMessage, uploadMessage } from "./source-state"
  *
  * **Two ways in and one of everything after**, which is the shape M2-08 was careful about. The
  * branch is one `if` deciding which of `createTextSource` and `createFileSource` writes the row;
- * the deadline, the extraction, the `not-read` sentence and the redirect are shared, because the
+ * the deadline, the extraction, the `not-read` sentence and the answer are shared, because the
  * failure a reader can hit is the same failure in both cases and two copies of it would drift.
  */
 
@@ -97,10 +97,11 @@ const FAILED = "That didn't send. Check your signal and try again.";
  * connection on the way back looks identical to one on the way out — and deleting a Source cascades
  * its Changesets (M2-01), so the tidy-up would sometimes destroy the very proposal the reader was
  * about to be shown. The list of open proposals on this screen is where a Changeset written that
- * way turns up, which is the other half of why it is there.
+ * way turns up, which is the other half of why it is there. Since M2-63 that is the Source's own
+ * card in the Thread, which the trigger on `source` wrote in the same statement as the Source.
  */
 const NOT_READ =
-  "It's saved, but reading it didn't finish. Anything it proposed will be in the list below — " +
+  "It's saved, but reading it didn't finish. If it proposed anything, its card above opens it — " +
   "otherwise send it again.";
 
 export async function readSource(_previous: SourceState, formData: FormData): Promise<SourceState> {
@@ -253,21 +254,20 @@ export async function readSource(_previous: SourceState, formData: FormData): Pr
     deadline.abort();
   }, EXTRACTION_TIMEOUT_MS);
 
-  let changesetId: string;
-
   try {
-    const extraction = await extractChangeset(who.supabase, {
+    await extractChangeset(who.supabase, {
       sourceId: created.sourceId,
       // The instant the grounding context is built, passed in as every date decision in this app is
       // (`src/lib/tour/dates.ts`). It is not the date on the email, which is the model's problem.
       now: new Date(),
       signal: deadline.signal,
     });
-
-    changesetId = extraction.changesetId;
   } catch (thrown) {
     // The cap is not a failure: no call was made and nothing went wrong, so it is not logged as one
     // and the reader is told when, not "try again" (M2-66).
+    // The Source is written either way, so its card is in the Thread whatever happens below.
+    revalidatePath("/chat");
+
     if (thrown instanceof ModelCallCapReached) {
       return {
         status: "not-read",
@@ -289,9 +289,40 @@ export async function readSource(_previous: SourceState, formData: FormData): Pr
     clearTimeout(timer);
   }
 
-  // Outside the try, because `redirect` works by throwing and a `catch` around it would report the
-  // one path that succeeded as the one that failed.
-  redirect(`/changeset/${changesetId}`);
+  /*
+   * The reader stays in the Thread (M2-63, owner's decision 2026-12-17): the Source's card is
+   * already there, written by the trigger on `source`, and now has a Changeset behind it, so
+   * re-rendering `/chat` is what shows it. Until M2-63 this redirected to the review screen; the card
+   * is the way there now, as ADR 0006 draws it.
+   */
+  revalidatePath("/chat");
+
+  return { status: "sent" };
+}
+
+/**
+ * Take a card out of the reader's Thread (M2-63). The message goes and nothing else does: the
+ * Source and its Changesets stay, and `/sources` is where a Source is deleted (owner's decision,
+ * 2026-12-17).
+ *
+ * Public like every Server Function, so it starts with `requireSignedInPerson`, and whose card it
+ * may delete is RLS's answer: `thread_message_delete_own` matches the reader's own rows only, so
+ * another Person's id deletes nothing. Nothing to report back either way — the Thread re-renders,
+ * and a card that is still there is the answer.
+ */
+export async function deleteCard(formData: FormData): Promise<void> {
+  const id = String(formData.get("card") ?? "");
+  const who = await requireSignedInPerson();
+
+  if (!who || id === "") return;
+
+  const { error } = await who.supabase.from("thread_message").delete().eq("id", id);
+
+  if (error) {
+    console.error("[chat] could not delete a card", error.code, error.message);
+  }
+
+  revalidatePath("/chat");
 }
 
 /** As much of a filename as is worth keeping, or null when there is nothing left of it. */

@@ -11,9 +11,10 @@ import { MAX_IMAGE_BYTES, MAX_PDF_BYTES, fileSizeLabel } from "@/lib/tour/upload
  * that the hard way and both the day editor and the Changeset screen keep their state module apart
  * for the same reason.
  *
- * There is no `saved` here, which is the difference from those two. A Source that reads ends in a
- * redirect to the review screen and this state is never rendered; what remains are the ways it can
- * fail, and each of them has to hand the reader back what they were about to send.
+ * `sent` is the one success, and it carries nothing (M2-63). Until then a Source that read ended in
+ * a redirect to the review screen; now the screen stays where it is, the Source's card appears in
+ * the Thread above the box, and the box empties for the next message. Every other state is a way it
+ * can fail, and each of them has to hand the reader back what they were about to send.
  *
  * **`text` rides back and the file does not, which is a real asymmetry rather than an oversight.** A
  * `File` cannot go back through a Server Function's return value, and a file input cannot be set
@@ -23,6 +24,8 @@ import { MAX_IMAGE_BYTES, MAX_PDF_BYTES, fileSizeLabel } from "@/lib/tour/upload
  */
 export type SourceState =
   | { status: "idle" }
+  /** Read: the card is in the Thread and the box is empty again. */
+  | { status: "sent" }
   /** The paste or the file is wrong — empty, too long, too big, not a format this can read. */
   | { status: "invalid"; message: string; text: string }
   /** The database said no, and will say no again. Nothing was written. */

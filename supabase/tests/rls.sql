@@ -252,6 +252,19 @@ begin
     (org_a, p_admin, v_day1, now() - interval '1 hour'),
     (org_a, p_crew,  v_day1, now() - interval '1 hour');
 
+  -- The Thread (M2-63). The same Source in two Threads, admin's and crew's, and the second is the
+  -- whole assertion, as `day_view`'s pair is: a policy scoped to the Tour, or to the Source, would
+  -- read 2 for each of them. Written here as the owner because the trigger that writes a card in
+  -- the product only fires for the Person inserting the Source, and this fixture's Source was
+  -- inserted with no session at all; the trigger itself is exercised in the write block.
+  insert into public.thread_message (organization_id, tour_id, person_id, kind, source_id) values
+    (org_a, v_tour, p_admin, 'source', v_source),
+    (org_a, v_tour, p_crew,  'source', v_source)
+  -- Not a conflict today, since the trigger writes no card for an insert with no session. It is
+  -- here so that a trigger which trusted `created_by` alone fails at the case aimed at it below
+  -- rather than at this fixture.
+  on conflict (person_id, source_id) do nothing;
+
   insert into _fx values
     ('source', v_source), ('source_other', v_source_other), ('changeset', v_changeset),
     ('tour_other', v_tour_other),
@@ -353,6 +366,8 @@ insert into _expected (population, subject, expected) values
   -- One of the two `day_view` rows on this Day: their own. Two would mean a Person can read what
   -- their colleagues have and have not looked at (M1c-09).
   ('admin', 'day_view', 1),
+  -- Their own card and not crew's, on the same Source (M2-63).
+  ('admin', 'thread_message', 1),
 
   -- crew: the same Tour, minus the two records marked visibility = 'staff', minus the links
   ('crew', 'organization', 1), ('crew', 'person', 3), ('crew', 'venue', 2),
@@ -364,6 +379,9 @@ insert into _expected (population, subject, expected) values
   -- Sheet was extracted from carries the guarantee, the promoter's mobile and the deal memo.
   ('crew', 'source', 0), ('crew', 'changeset', 0), ('crew', 'changeset_item', 0),
   ('crew', 'venue_person', 1), ('crew', 'day_view', 1),
+  -- One: their own. The card points at a Source crew cannot read, which is the fixture's shortcut
+  -- rather than a state the app makes, and `source` above stays 0 over it.
+  ('crew', 'thread_message', 1),
   -- One of two on each, and this pair is the point of M2-22's policy: the assignment on the
   -- `staff` leg is invisible because the leg is, without either policy naming `visibility`.
   ('crew', 'travel_person', 1), ('crew', 'accommodation_booking_person', 1),
@@ -378,7 +396,7 @@ insert into _expected (population, subject, expected) values
   ('stranger', 'travel', 0), ('stranger', 'tour_person', 0), ('stranger', 'share_link', 0),
   ('stranger', 'person_invite', 0),
   ('stranger', 'source', 0), ('stranger', 'changeset', 0), ('stranger', 'changeset_item', 0),
-  ('stranger', 'venue_person', 1), ('stranger', 'day_view', 0),
+  ('stranger', 'venue_person', 1), ('stranger', 'day_view', 0), ('stranger', 'thread_message', 0),
   ('stranger', 'travel_person', 0), ('stranger', 'accommodation_booking_person', 0),
   -- In the organization and on no Tour, which is exactly the case `is_org_admin` answers false for:
   -- it tests administering at least one Tour there, not membership of the organization.
@@ -391,7 +409,7 @@ insert into _expected (population, subject, expected) values
   ('outsider', 'travel', 0), ('outsider', 'tour_person', 0), ('outsider', 'share_link', 0),
   ('outsider', 'person_invite', 0),
   ('outsider', 'source', 0), ('outsider', 'changeset', 0), ('outsider', 'changeset_item', 0),
-  ('outsider', 'venue_person', 0), ('outsider', 'day_view', 0),
+  ('outsider', 'venue_person', 0), ('outsider', 'day_view', 0), ('outsider', 'thread_message', 0),
   ('outsider', 'travel_person', 0), ('outsider', 'accommodation_booking_person', 0),
   ('outsider', 'model_call', 0),
 
@@ -423,6 +441,7 @@ insert into _expected (population, subject, expected) values
   -- The contact it draws is the **Tour's** manager, not the room's. So a promoter still cannot read
   -- who runs the venue, and this zero is now the artboard's decision rather than a side effect.
   ('share_link', 'venue_person', 0), ('share_link', 'day_view', 0),
+  ('share_link', 'thread_message', 0),
   -- Zero for the reason the two rows above it are zero, one step further out: a holder reads no
   -- Travel and no booking at all, so who is on one is not a question they can reach. `anon` holds
   -- no grant on either table either, which the catalog assertion below is what actually pins.
@@ -437,7 +456,7 @@ cross join unnest(array[
   'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
   'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite', 'source',
   'changeset', 'changeset_item', 'venue_person', 'travel_person',
-  'accommodation_booking_person', 'day_view', 'model_call'
+  'accommodation_booking_person', 'day_view', 'model_call', 'thread_message'
 ]) s;
 
 -- Measure --------------------------------------------------------------------------------------
@@ -456,7 +475,7 @@ declare
     'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
     'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite',
     'source', 'changeset', 'changeset_item', 'venue_person', 'travel_person',
-    'accommodation_booking_person', 'day_view', 'model_call'
+    'accommodation_booking_person', 'day_view', 'model_call', 'thread_message'
   ];
   pops text[] := array[
     'admin', 'crew', 'stranger', 'outsider',
@@ -1338,7 +1357,7 @@ begin
   select 'anon may select public.' || t, 'no',
          case when has_table_privilege('anon', 'public.' || t, 'select') then 'yes' else 'no' end
   from unnest(array['source', 'changeset', 'changeset_item', 'venue_person', 'model_call',
-                    'travel_person', 'accommodation_booking_person']) t;
+                    'travel_person', 'accommodation_booking_person', 'thread_message']) t;
 
   /*
    * THE COLUMN LIST, ASSERTED (M1c-08). The seven tables `anon` can reach are granted column by
@@ -1497,7 +1516,7 @@ begin
    * than a live bug — and it makes this match the function assertion below, which already uses oid.
    */
   insert into _writes
-  select 'public tables granting service_role DML', '21 of 21',
+  select 'public tables granting service_role DML', '22 of 22',
          count(*) filter (where granted)::text || ' of ' || count(*)::text
          || coalesce(', missing: ' || string_agg(c.relname, ', ') filter (where not granted), '')
   from (
@@ -1643,6 +1662,104 @@ begin
 
   perform set_config('request.jwt.claims', '', true);
   perform set_config('request.headers', '', true);
+end;
+$$;
+
+-- The Thread (M2-63) ------------------------------------------------------------------------------
+-- `thread_message` has one writer, the trigger on `source`, and a reader deletes only their own.
+-- The counts in the measure loop say who reads what; these say who writes what, and each one is
+-- aimed at a way the migration could be wrong: a trigger that trusted `created_by` alone, a delete
+-- policy scoped to the Tour, a grant put back, and a delete that reached the Source.
+
+do $$
+declare
+  org_a     uuid := (select v from _fx where k = 'org_a');
+  tour      uuid := (select v from _fx where k = 'tour');
+  p_admin   uuid := (select v from _fx where k = 'p_admin');
+  p_crew    uuid := (select v from _fx where k = 'p_crew');
+  src       uuid := (select v from _fx where k = 'source');
+  admin_claims text := json_build_object(
+    'sub', (select v from _fx where k = 'au_admin'), 'role', 'authenticated')::text;
+  crew_claims text := json_build_object(
+    'sub', (select v from _fx where k = 'au_crew'), 'role', 'authenticated')::text;
+  own_src   uuid;
+  named_src uuid;
+  n bigint;
+  affected bigint;
+begin
+  -- The table's grants, both directions: a later `grant insert` would let a caller put anything in
+  -- anybody's Thread and leave every count above green.
+  insert into _writes
+  select 'authenticated may ' || priv || ' public.thread_message', expected,
+         case when has_table_privilege('authenticated', 'public.thread_message', priv)
+              then 'yes' else 'no' end
+  from (values ('select', 'yes'), ('insert', 'no'), ('update', 'no'), ('delete', 'yes'))
+    as g(priv, expected);
+
+  -- An admin drops a Source in as themselves: it is in their Thread.
+  perform set_config('request.jwt.claims', admin_claims, true);
+  set local role authenticated;
+  own_src := gen_random_uuid();
+  insert into public.source (id, organization_id, tour_id, kind, content, created_by)
+  values (own_src, org_a, tour, 'text', 'Push the set to 21:15.', p_admin);
+  execute 'set local role none';
+
+  select count(*) into n from public.thread_message
+   where source_id = own_src and person_id = p_admin;
+  insert into _writes values ('a Source dropped in is a card in its creator''s Thread', '1', n::text);
+
+  -- The same admin writes a Source with crew's name on it. `source_insert_admin` does not check
+  -- `created_by`, so a trigger that trusted the column would put a card in crew's Thread.
+  set local role authenticated;
+  named_src := gen_random_uuid();
+  insert into public.source (id, organization_id, tour_id, kind, content, created_by)
+  values (named_src, org_a, tour, 'text', 'Not crew''s doing.', p_crew);
+  execute 'set local role none';
+
+  select count(*) into n from public.thread_message where source_id = named_src;
+  insert into _writes values (
+    'a Source written in another Person''s name makes no card', '0', n::text);
+
+  -- Crew deletes a message on the same Tour and the same Source that is not theirs. This holds by
+  -- two policies, not one: a DELETE only reaches rows SELECT admits, so with the select policy as
+  -- it is, a delete policy scoped to the Tour still deletes nothing here. Measured by mutation: the
+  -- delete policy alone widened to `is_tour_member(tour_id)` left this green; both policies widened
+  -- turned it red, with the two `thread_message` counts above.
+  perform set_config('request.jwt.claims', crew_claims, true);
+  set local role authenticated;
+  delete from public.thread_message where person_id = p_admin and source_id = src;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('crew deletes admin''s card', '0 rows', affected || ' rows');
+
+  -- The admin deletes their own card. The card goes and the Source stays.
+  perform set_config('request.jwt.claims', admin_claims, true);
+  set local role authenticated;
+  delete from public.thread_message where source_id = own_src;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values ('admin deletes their own card', '1 rows', affected || ' rows');
+
+  select count(*) into n from public.source where id = own_src;
+  insert into _writes values ('deleting a card keeps its Source', '1', n::text);
+
+  -- The other direction: a Source deleted takes its card. A Source of its own, because the fixture
+  -- Source is what the Changeset assertions below apply.
+  set local role authenticated;
+  own_src := gen_random_uuid();
+  insert into public.source (id, organization_id, tour_id, kind, content, created_by)
+  values (own_src, org_a, tour, 'text', 'Doors at 19:30.', p_admin);
+  execute 'set local role none';
+  select count(*) into n from public.thread_message where source_id = own_src;
+  insert into _writes values ('a second Source dropped in is a second card', '1', n::text);
+
+  set local role authenticated;
+  delete from public.source where id = own_src;
+  execute 'set local role none';
+  select count(*) into n from public.thread_message where source_id = own_src;
+  insert into _writes values ('deleting a Source deletes its card', '0', n::text);
+
+  perform set_config('request.jwt.claims', '', true);
 end;
 $$;
 
@@ -2063,7 +2180,8 @@ declare
     'person', 'tour_person'
   ];
   not_copied text[] := array[
-    'source', 'changeset', 'changeset_item', 'model_call', 'share_link', 'person_invite', 'day_view'
+    'source', 'changeset', 'changeset_item', 'model_call', 'share_link', 'person_invite', 'day_view',
+    'thread_message'
   ];
   tbl text;
   n_demo bigint;

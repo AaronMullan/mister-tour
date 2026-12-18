@@ -418,6 +418,39 @@ begin
   end;
   insert into _results values ('Model call traces to another org Changeset', 'refused', outcome);
 
+  -- The Thread (M2-63). A card has to sit on its Source's own Tour — a second Tour in the SAME
+  -- organization, which is the case `(source_id, tour_id)` exists for and an organization-only key
+  -- would let through — in the Thread of a Person in the same organization, and a Source card has
+  -- to carry a Source.
+  declare
+    tour_a2 uuid;
+  begin
+    insert into public.tour (organization_id, act_id, name)
+      values (org_a, (select id from public.act where organization_id = org_a limit 1), 'Tour A2')
+      returning id into tour_a2;
+    insert into public.thread_message (organization_id, tour_id, person_id, kind, source_id)
+      values (org_a, tour_a2, person_a, 'source', source_a);
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Thread card on a Tour its Source is not on', 'refused', outcome);
+
+  begin
+    insert into public.thread_message (organization_id, tour_id, person_id, kind, source_id)
+      values (org_a, (select v from _fx where k = 'tour_a'), person_b, 'source', source_a);
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Thread card in another org Person''s Thread', 'refused', outcome);
+
+  begin
+    insert into public.thread_message (organization_id, tour_id, person_id, kind)
+      values (org_a, (select v from _fx where k = 'tour_a'), person_a, 'source');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Thread Source card with no Source', 'refused', outcome);
+
   -- A Changeset on a call that did not produce one. The status and the reference say the same
   -- thing and a row where they disagree is half a fact, the way `changeset_applied_together` is.
   begin

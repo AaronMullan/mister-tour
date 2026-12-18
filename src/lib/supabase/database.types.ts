@@ -917,6 +917,65 @@ export type Database = {
           },
         ]
       }
+      thread_message: {
+        Row: {
+          created_at: string
+          id: string
+          kind: Database["public"]["Enums"]["thread_message_kind"]
+          organization_id: string
+          person_id: string
+          source_id: string | null
+          tour_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          kind: Database["public"]["Enums"]["thread_message_kind"]
+          organization_id: string
+          person_id: string
+          source_id?: string | null
+          tour_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          kind?: Database["public"]["Enums"]["thread_message_kind"]
+          organization_id?: string
+          person_id?: string
+          source_id?: string | null
+          tour_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "thread_message_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "thread_message_person_id_fkey"
+            columns: ["person_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "person"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "thread_message_source_id_fkey"
+            columns: ["source_id", "tour_id"]
+            isOneToOne: false
+            referencedRelation: "source"
+            referencedColumns: ["id", "tour_id"]
+          },
+          {
+            foreignKeyName: "thread_message_tour_id_fkey"
+            columns: ["tour_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "tour"
+            referencedColumns: ["id", "organization_id"]
+          },
+        ]
+      }
       tour: {
         Row: {
           act_id: string
@@ -1408,6 +1467,7 @@ export type Database = {
         | "error"
         | "started"
       source_kind: "text" | "image" | "pdf"
+      thread_message_kind: "source"
       tour_access: "admin" | "member"
       travel_mode: "flight" | "drive" | "bus" | "train" | "ferry" | "other"
       visibility: "tour" | "staff"
@@ -1565,6 +1625,7 @@ export const Constants = {
         "started",
       ],
       source_kind: ["text", "image", "pdf"],
+      thread_message_kind: ["source"],
       tour_access: ["admin", "member"],
       travel_mode: ["flight", "drive", "bus", "train", "ferry", "other"],
       visibility: ["tour", "staff"],
