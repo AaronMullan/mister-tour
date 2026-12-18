@@ -1115,6 +1115,31 @@ const TARGET_ID = z
   .nullable()
   .describe("The handle of the record being updated; null when operation is `create`");
 
+/**
+ * The words an item was read from, and whether the model doubts it (M2-65, slice 2 of #32).
+ *
+ * **Both required and neither nullable, so neither costs a parameter the API counts** — the limits
+ * `WIRE_ITEM` below is shaped by are on optional and union-typed parameters, and a plain string and
+ * a plain boolean are neither. `npm run probe:wire` prints the totals.
+ *
+ * **The quote comes before `proposed` and the doubt after it**, on M2-69's reasoning about property
+ * order: the model copies the words first and reads its values off them, then judges what it wrote.
+ * An empty quote means none; `groundQuotes` turns it into null, and on a text Source into a look.
+ */
+const SOURCE_QUOTE = z
+  .string()
+  .describe(
+    "The words in the Source this item was read from, copied exactly and as short as still holds " +
+      "every value proposed; empty only where no words in the Source carry it",
+  );
+
+const UNSURE = z
+  .boolean()
+  .describe(
+    "True where you chose between readings and may have chosen wrong; it asks a human to look " +
+      "at this item on its own",
+  );
+
 /** One branch of the union: an operation against one target, carrying only that table's columns. */
 function proposalFor<T extends ChangesetTarget>(target: T, proposed: (typeof COLUMNS)[T]) {
   return z.strictObject({
@@ -1122,7 +1147,9 @@ function proposalFor<T extends ChangesetTarget>(target: T, proposed: (typeof COL
     on_day: ON_DAY,
     target_id: TARGET_ID,
     operation: OPERATION,
+    source_quote: SOURCE_QUOTE,
     proposed,
+    unsure: UNSURE,
   });
 }
 
@@ -1243,12 +1270,14 @@ const WIRE_ITEM = z.strictObject({
   on_day: ON_DAY,
   target_id: TARGET_ID,
   operation: OPERATION,
+  source_quote: SOURCE_QUOTE,
   proposed: z
     .array(z.union(COLUMN_BRANCHES as unknown as [z.ZodType, z.ZodType, ...z.ZodType[]]))
     .describe(
       "The columns this item proposes, each at most once and only columns its target has; " +
         "a column left out is not proposed",
     ),
+  unsure: UNSURE,
 });
 
 /** The list form back to the object form, or an issue. Never a cast: `PROPOSALS` judges after. */
@@ -1581,6 +1610,22 @@ const INSTRUCTIONS = [
   "the Event you would hang off it, and above all not that Event moved onto some other Day so that",
   "it has somewhere to go. A set on the wrong night applies cleanly, reads correctly, and is",
   "discovered at the venue.",
+  "",
+  "# where each item came from, and when you are not sure",
+  "",
+  "Every item carries `source_quote`: the words in the Source it was read from, copied exactly —",
+  "the same characters, not a summary and not a paraphrase — and as short as still holds every",
+  "value you propose: one line of a running order, one sentence of an email. A human checks your",
+  "values against it instead of reopening the Source, so a quote that is not in the Source is worse",
+  "than none. From a picture or a PDF, copy the words as they are written there. Do not join two",
+  "passages with an ellipsis; quote the one that carries the values. Leave it empty only where no",
+  "words in the Source carry the item at all.",
+  "",
+  "`unsure` is true where you chose between readings and may have chosen wrong — a digit that reads",
+  "two ways, a time that could belong to either night, a record above that may or may not be the one",
+  "meant, a date the Source does not quite settle. Otherwise it is false. It puts that item in front",
+  "of a human on its own. It is not a licence to guess: where the Source does not give a value,",
+  "leave the field out whether or not you are sure of the rest.",
 ].join("\n");
 
 /** The instructions, exposed whole so M2-10's eval set can diff a prompt change rather than guess. */
@@ -1619,6 +1664,10 @@ type ResolvedItem = {
   target: ChangesetTarget;
   target_id: string | null;
   proposed: Record<string, unknown>;
+  /** The model's doubt, and from `groundQuotes` on, a text Source's missing quote as well. */
+  unsure: boolean;
+  /** The model's quote, as written until `groundQuotes`, then null where there is none to show. */
+  source_quote: string | null;
 };
 
 export type ResolvedProposals = {
@@ -1875,6 +1924,8 @@ export function resolveProposals(proposals: Proposals, index: GroundingIndex): R
       target: item.target,
       target_id: targetId,
       proposed,
+      unsure: item.unsure,
+      source_quote: item.source_quote,
     });
   });
 
@@ -1888,6 +1939,8 @@ export type Extraction = {
   sourceId: string;
   items: ResolvedItem[];
   refused: RefusedProposal[];
+  /** `groundQuotes`' tally, for the eval: the model's own doubts, and quotes not in the Source. */
+  quotes: { unsure: number; notFound: string[] };
   /** Rows the model was shown, per target — the log line beside the call (M2-03). */
   shown: Record<ChangesetTarget, number>;
   usage: {
@@ -2508,6 +2561,99 @@ async function extract(
 }
 
 /**
+ * The longest quote stored, and `changeset_item_source_quote_length`'s bound
+ * (`20261225120000_item_unsure_quote.sql`). Cut here rather than refused there, because a refused
+ * insert loses the whole Changeset over a sentence nobody needs all of.
+ */
+export const MAX_QUOTE = 600;
+
+/**
+ * What a quote and a Source are compared as: runs of spacing, typographic quote marks, and the
+ * `> ` a Correction's lines carry in front of the model (`correctionsBlock`), and nothing else.
+ *
+ * **Case and every other character count**, because the quote shown is the model's text and not
+ * the Source's. Folding case let "Confirmation XK9PQ7" stand under "From the source" for a Source
+ * reading `Xk9pQ7`, beside the same wrong value, which is the error the quote is there to catch
+ * (PR #92's review). Measured on that pass's eval Sources before this was changed: of 123 stored
+ * quotes, the case-sensitive comparison missed none that the folded one found, bar the one with an
+ * ellipsis below.
+ */
+function comparable(text: string): string {
+  return text
+    .replace(/^[ \t]*> ?/gm, "")
+    .replace(/[\u2018\u2019\u201B\u2032]/g, "'")
+    .replace(/[\u201C\u201D\u201F\u2033]/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Whether `quote` is in one of `texts`, in one piece.
+ *
+ * **An ellipsis is not read as a gap.** It was, and "Doors at 8...30" then passed against "Doors at
+ * 8. Set at 9:30.", a time the Source never gives (PR #92's review). A quote joining two passages
+ * is not found, so its item gets a look without it, which is what the prompt asks for anyway.
+ */
+export function quoteIsIn(quote: string, texts: readonly string[]): boolean {
+  const needle = comparable(quote);
+  if (needle === "") return false;
+
+  return texts.some((text) => comparable(text).includes(needle));
+}
+
+export type GroundedQuotes = {
+  items: ResolvedItem[];
+  /** Items the model itself marked unsure. */
+  unsure: number;
+  /**
+   * The quotes dropped as not found in a text Source, whose items were marked unsure; `""` for an
+   * item that gave none. Kept as text so the eval can show what the model wrote.
+   */
+  notFound: string[];
+};
+
+/**
+ * Check each item's quote against the words the model was given, and keep only what is there.
+ *
+ * **A quote is checked only where the Source is text.** `texts` is the Source's text and every
+ * Correction so far; for a picture or a PDF it is null, because the words the model read are not
+ * text this app holds, so a quote there is shown as the model's reading and nothing more.
+ *
+ * **A quote not found is dropped and the item marked unsure**, never shown. Showing a reader words
+ * nobody wrote, beside the value they are checking, is the quiet error this exists to catch
+ * (ADR 0003), so the item goes in front of them without one. An empty quote on a text Source is the
+ * same: every item is meant to come from the Source, and one that says it does not gets a look.
+ * This only ever adds to the must-look list (owner, #32).
+ */
+export function groundQuotes(
+  items: readonly ResolvedItem[],
+  texts: readonly string[] | null,
+): GroundedQuotes {
+  let unsure = 0;
+  const notFound: string[] = [];
+
+  const grounded = items.map((item) => {
+    if (item.unsure) unsure += 1;
+
+    const quote = item.source_quote?.trim() ?? "";
+    const missing = texts !== null && (quote === "" || !quoteIsIn(quote, texts));
+    if (missing) notFound.push(quote);
+
+    const kept = missing || quote === "" ? null : quote;
+    return {
+      ...item,
+      unsure: item.unsure || missing,
+      source_quote:
+        kept !== null && [...kept].length > MAX_QUOTE
+          ? `${[...kept].slice(0, MAX_QUOTE - 1).join("")}…`
+          : kept,
+    };
+  });
+
+  return { items: grounded, unsure, notFound };
+}
+
+/**
  * Write the Changeset and its items, and say what did not make it.
  *
  * **One statement, because two of them could not be undone.** `create_changeset` is a plpgsql
@@ -2537,7 +2683,15 @@ async function writeChangeset(
   served: ServedBy | null,
   revision: Revision | null,
 ): Promise<Extraction> {
-  const { items, refused } = resolveProposals(proposals, context.index);
+  const resolved = resolveProposals(proposals, context.index);
+  const refused = resolved.refused;
+  const quotes = groundQuotes(
+    resolved.items,
+    source.kind === "text" && source.content !== null
+      ? [source.content, ...(revision?.corrections ?? [])]
+      : null,
+  );
+  const items = quotes.items;
 
   // The two casts are the ones `proposed` and `refused` have always needed: the generated `Json`
   // type does not accept a plain object or array type without one. A revision is written by its own
@@ -2565,6 +2719,7 @@ async function writeChangeset(
     sourceId: source.id,
     items,
     refused,
+    quotes: { unsure: quotes.unsure, notFound: quotes.notFound },
     shown,
     usage: {
       inputTokens: usage?.inputTokens,

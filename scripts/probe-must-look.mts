@@ -44,6 +44,8 @@ function item(
     proposed,
     status: "proposed",
     applied_at: null,
+    unsure: false,
+    source_quote: null,
     ...extra,
   };
 }
@@ -51,7 +53,13 @@ function item(
 check(
   "a new Event with a time needs a look at the time",
   lookReason(item("event", { day_id: "d1", title: "Doors", starts_at_local: "19:00" })),
-  { edit: false, columns: ["starts_at_local"], flagged: [], dependsOnRejected: false },
+  {
+    edit: false,
+    columns: ["starts_at_local"],
+    flagged: [],
+    dependsOnRejected: false,
+    unsure: false,
+  },
 );
 
 check(
@@ -65,7 +73,7 @@ check(
 check(
   "an edit to notes alone still needs a look",
   lookReason(item("day", { notes: "Bring ear plugs" }, { operation: "update", target_id: "d1" })),
-  { edit: true, columns: [], flagged: [], dependsOnRejected: false },
+  { edit: true, columns: [], flagged: [], dependsOnRejected: false, unsure: false },
 );
 
 // Mutation: dropping the `value !== null` test answered `{"edit":false,"columns":["ends_at_local"],…}`.
@@ -78,7 +86,7 @@ check(
 check(
   "a flight number needs a look",
   lookReason(item("travel", { day_id: "d1", mode: "flight", reference: "AS 1129" })),
-  { edit: false, columns: ["reference"], flagged: [], dependsOnRejected: false },
+  { edit: false, columns: ["reference"], flagged: [], dependsOnRejected: false, unsure: false },
 );
 
 check(
@@ -96,13 +104,14 @@ check(
     columns: ["confirmation_code", "check_in_local"],
     flagged: [],
     dependsOnRejected: false,
+    unsure: false,
   },
 );
 
 check(
   "a phone number needs a look",
   lookReason(item("person", { full_name: "Sam Ortiz", phone: "+1 503 555 0147" })),
-  { edit: false, columns: ["phone"], flagged: [], dependsOnRejected: false },
+  { edit: false, columns: ["phone"], flagged: [], dependsOnRejected: false, unsure: false },
 );
 
 // Names are an accepted risk (owner, 2026-12-18, #32).
@@ -122,7 +131,7 @@ check(
       room: "412",
     }),
   ),
-  { edit: false, columns: ["room"], flagged: [], dependsOnRejected: false },
+  { edit: false, columns: ["room"], flagged: [], dependsOnRejected: false, unsure: false },
 );
 
 // Assignments are an accepted risk too.
@@ -135,19 +144,25 @@ check(
 check(
   "a new Day needs a look at its date and zone",
   lookReason(item("day", { date: "2026-09-04", day_type: "show", timezone: "America/Denver" })),
-  { edit: false, columns: ["date", "timezone"], flagged: [], dependsOnRejected: false },
+  {
+    edit: false,
+    columns: ["date", "timezone"],
+    flagged: [],
+    dependsOnRejected: false,
+    unsure: false,
+  },
 );
 
 check(
   "a new Venue's time zone needs a look",
   lookReason(item("venue", { name: "The Hall", timezone: "America/Phoenix" })),
-  { edit: false, columns: ["timezone"], flagged: [], dependsOnRejected: false },
+  { edit: false, columns: ["timezone"], flagged: [], dependsOnRejected: false, unsure: false },
 );
 
 check(
   "a seat number needs a look",
   lookReason(item("travel_person", { travel_id: "t1", person_id: "p1", seat: "12A" })),
-  { edit: false, columns: ["seat"], flagged: [], dependsOnRejected: false },
+  { edit: false, columns: ["seat"], flagged: [], dependsOnRejected: false, unsure: false },
 );
 
 // A value the card already draws amber, here an Event `kind` the column cannot hold. Its caveat says
@@ -156,7 +171,7 @@ check(
 check(
   "a value the screen flags needs a look",
   lookReason(item("event", { day_id: "d1", title: "Soundcheck", kind: "soundcheck" })),
-  { edit: false, columns: [], flagged: ["kind"], dependsOnRejected: false },
+  { edit: false, columns: [], flagged: ["kind"], dependsOnRejected: false, unsure: false },
 );
 
 // A reference column's handle is not a flagged value. Positive only: no reference column shares a
@@ -172,7 +187,7 @@ check(
 check(
   "an item naming a rejected item needs a look",
   lookReason(item("travel_person", { travel_id: "item/0", person_id: "p1" }), new Set([0])),
-  { edit: false, columns: [], flagged: [], dependsOnRejected: true },
+  { edit: false, columns: [], flagged: [], dependsOnRejected: true, unsure: false },
 );
 
 check(
@@ -207,6 +222,65 @@ check(
   "with every look done, the write approves the routine rest",
   setApproval([{ ...look, status: "approved" }, routine, rejectedLook]),
   { toLook: 0, routine: [routine.id], approved: 1 },
+);
+
+/*
+ * M2-65's second slice: the extraction's doubt adds to the list and never takes from it (owner, #32).
+ * The routine items here are the same shape as `routine` above, so the only thing that differs from
+ * an item that goes with the set is the flag.
+ */
+
+// Mutation: `const unsure = false` answered null.
+check(
+  "an item the extraction was unsure of needs a look",
+  lookReason(
+    item("venue_person", { venue_id: "v1", person_id: "p1", role: "Promoter" }, { unsure: true }),
+  ),
+  { edit: false, columns: [], flagged: [], dependsOnRejected: false, unsure: true },
+);
+
+// The column is fail-closed: a select that forgot it reads `undefined`. Mutation: `item.unsure ===
+// true` answered null.
+check(
+  "an item whose unsure was never read needs a look",
+  lookReason({
+    ...item("venue_person", { venue_id: "v1", person_id: "p1", role: "Promoter" }),
+    unsure: undefined as unknown as boolean,
+  }),
+  { edit: false, columns: [], flagged: [], dependsOnRejected: false, unsure: true },
+);
+
+// Never takes from it: a time the model was sure of still needs a look. Positive only — no
+// mutation of `unsure` can remove the `columns` reason, which is the point.
+check(
+  "being sure does not excuse a time",
+  lookReason(
+    item("event", { day_id: "d1", title: "Doors", starts_at_local: "19:00" }, { unsure: false }),
+  ),
+  {
+    edit: false,
+    columns: ["starts_at_local"],
+    flagged: [],
+    dependsOnRejected: false,
+    unsure: false,
+  },
+);
+
+const doubted = item(
+  "venue_person",
+  { venue_id: "v1", person_id: "p2", role: "Production" },
+  { unsure: true },
+);
+
+// Mutation: `const unsure = false` answered `{"toLook":0,"routine":["…","…"],…}`.
+check(
+  "an unsure item holds the write back rather than going with it",
+  setApproval([routine, doubted]),
+  {
+    toLook: 1,
+    routine: [routine.id],
+    approved: 0,
+  },
 );
 
 console.log(`\n${ran - failed} passed, ${failed} failed`);

@@ -2276,7 +2276,7 @@ begin
   select public.create_changeset(
            src,
            jsonb_build_array(jsonb_build_object(
-             'sort_order', 0, 'operation', 'create', 'target', 'venue',
+             'unsure', false, 'sort_order', 0, 'operation', 'create', 'target', 'venue',
              'target_id', null, 'proposed', jsonb_build_object('name', 'Opened By The Suite'))),
            jsonb_build_array(jsonb_build_object(
              'index', 2, 'target', 'day', 'operation', 'create', 'reason', 'no date'))

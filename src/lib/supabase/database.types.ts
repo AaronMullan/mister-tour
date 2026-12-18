@@ -329,9 +329,11 @@ export type Database = {
           organization_id: string
           proposed: Json
           sort_order: number
+          source_quote: string | null
           status: Database["public"]["Enums"]["changeset_item_status"]
           target: Database["public"]["Enums"]["changeset_target"]
           target_id: string | null
+          unsure: boolean
           updated_at: string
         }
         Insert: {
@@ -344,9 +346,11 @@ export type Database = {
           organization_id: string
           proposed: Json
           sort_order?: number
+          source_quote?: string | null
           status?: Database["public"]["Enums"]["changeset_item_status"]
           target: Database["public"]["Enums"]["changeset_target"]
           target_id?: string | null
+          unsure?: boolean
           updated_at?: string
         }
         Update: {
@@ -359,9 +363,11 @@ export type Database = {
           organization_id?: string
           proposed?: Json
           sort_order?: number
+          source_quote?: string | null
           status?: Database["public"]["Enums"]["changeset_item_status"]
           target?: Database["public"]["Enums"]["changeset_target"]
           target_id?: string | null
+          unsure?: boolean
           updated_at?: string
         }
         Relationships: [

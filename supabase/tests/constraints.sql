@@ -1385,6 +1385,36 @@ begin
   end;
   insert into _results values ('Opening a Changeset with refusals that are not an array',
                                'Refusals must be a JSON array', outcome);
+
+  /*
+   * M2-65's second slice: an item that does not say whether the extraction was unsure of it is
+   * stored as unsure, so it asks for a look rather than going with the set unseen. Not refused: that
+   * left no safe deploy order (PR #92's review). Mutation: `coalesce(…, false)` in
+   * `create_changeset` answered 'false'.
+   */
+  declare
+    made uuid;
+  begin
+    made := public.create_changeset(src, jsonb_build_array(jsonb_build_object(
+      'sort_order', 0, 'operation', 'create', 'target', 'venue',
+      'proposed', jsonb_build_object('name', 'Said Nothing'))));
+    select ci.unsure::text into outcome from public.changeset_item ci where ci.changeset_id = made;
+    delete from public.changeset where id = made;
+  end;
+  insert into _results values ('An item that does not say whether it is unsure', 'true', outcome);
+
+  declare
+    made uuid;
+  begin
+    made := public.create_changeset(src, jsonb_build_array(jsonb_build_object(
+      'sort_order', 0, 'operation', 'create', 'target', 'venue', 'unsure', true,
+      'source_quote', 'Load in at the Hall', 'proposed', jsonb_build_object('name', 'The Hall'))));
+    select ci.unsure::text || ' · ' || ci.source_quote into outcome
+      from public.changeset_item ci where ci.changeset_id = made;
+    delete from public.changeset where id = made;
+  end;
+  insert into _results values ('An item keeps its doubt and its quote',
+                               'true · Load in at the Hall', outcome);
 end;
 $$;
 
@@ -1834,11 +1864,11 @@ begin
   -- The Set comes back identical with its keys in another order, the Doors come back changed and
   -- in a different position, and a Merch item is new.
   select public.revise_changeset(cs, corr, jsonb_build_array(
-    jsonb_build_object('sort_order', 0, 'operation', 'create', 'target', 'event',
+    jsonb_build_object('unsure', false, 'sort_order', 0, 'operation', 'create', 'target', 'event',
       'proposed', jsonb_build_object('starts_at_local', '21:00', 'title', 'Set')),
-    jsonb_build_object('sort_order', 1, 'operation', 'create', 'target', 'event',
+    jsonb_build_object('unsure', false, 'sort_order', 1, 'operation', 'create', 'target', 'event',
       'proposed', jsonb_build_object('title', 'Merch', 'starts_at_local', '18:30')),
-    jsonb_build_object('sort_order', 2, 'operation', 'create', 'target', 'event',
+    jsonb_build_object('unsure', false, 'sort_order', 2, 'operation', 'create', 'target', 'event',
       'proposed', jsonb_build_object('title', 'Doors', 'starts_at_local', '19:30'))
   )) into rev;
 
@@ -1993,11 +2023,11 @@ begin
     insert into public.thread_message (organization_id, tour_id, person_id, kind, correction_id)
       values (org_a, tour_a, person_a, 'correction', corr3);
     select public.revise_changeset(cs2, corr3, jsonb_build_array(
-      jsonb_build_object('sort_order', 0, 'operation', 'create', 'target', 'day',
+      jsonb_build_object('unsure', false, 'sort_order', 0, 'operation', 'create', 'target', 'day',
         'proposed', jsonb_build_object('date', '2026-09-05')),
-      jsonb_build_object('sort_order', 1, 'operation', 'create', 'target', 'day',
+      jsonb_build_object('unsure', false, 'sort_order', 1, 'operation', 'create', 'target', 'day',
         'proposed', jsonb_build_object('date', '2026-09-04')),
-      jsonb_build_object('sort_order', 2, 'operation', 'create', 'target', 'event',
+      jsonb_build_object('unsure', false, 'sort_order', 2, 'operation', 'create', 'target', 'event',
         'proposed', jsonb_build_object('day_id', 'item/1', 'title', 'Show'))
     )) into rev3;
     select ci.status into got from public.changeset_item ci

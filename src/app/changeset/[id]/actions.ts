@@ -257,7 +257,7 @@ export async function applyChangeset(
    */
   const { data: items, error: readError } = await who.supabase
     .from("changeset_item")
-    .select("id, sort_order, operation, target, target_id, proposed, status, applied_at")
+    .select("id, sort_order, operation, target, target_id, proposed, status, applied_at, unsure")
     .eq("changeset_id", changesetId);
 
   if (readError) {

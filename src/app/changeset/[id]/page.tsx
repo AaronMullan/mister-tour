@@ -65,8 +65,9 @@ import { ApplyChangeset, ItemDecision, RejectRemaining } from "./decision";
  *
  * **Approved as a set since M2-65** (ADR 0006). Items where an error is quiet — times, dates, time
  * zones, confirmation, flight, phone, room and seat numbers, any edit to an existing record — are
- * marked and need their own APPROVE or REJECT, as are items with a value the screen flags and items
- * naming a rejected item; that press is the look. Every other item goes with the set, and
+ * marked and need their own APPROVE or REJECT, as are items with a value the screen flags, items
+ * naming a rejected item, and items the extraction was unsure of or could not quote from a text
+ * Source (slice 2 of #32); that press is the look. Every other item goes with the set, and
  * WRITE approves it as it writes. `lookReason` in `src/lib/tour/changeset-review.ts` is the list.
  *
  * **The entity-resolution choice is shown and not offered**, which is a decision worth stating
@@ -315,6 +316,7 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
                       description={describeItem(item, targets, itemsBySortOrder)}
                       decidable={changeset.status === "proposed"}
                       look={lookReason(item, rejected)}
+                      sourceKind={changeset.source?.kind ?? null}
                       mark={mark}
                       before={
                         mark?.kind === "changed"
@@ -595,6 +597,7 @@ function ItemCard({
   description,
   decidable,
   look,
+  sourceKind,
   mark,
   before,
 }: {
@@ -604,6 +607,8 @@ function ItemCard({
   decidable: boolean;
   /** Why this item needs its own decision before the set is written; null when it does not. */
   look: LookReason | null;
+  /** What the Source is, which decides whether its quote was checked (`groundQuotes`). */
+  sourceKind: ReviewSource["kind"] | null;
   /** How this item stands against the version a Correction replaced; null on an extraction. */
   mark: VersionMark | null;
   /** For a `changed` item, what each changed column said before the Correction. */
@@ -748,6 +753,8 @@ function ItemCard({
           </div>
         )}
 
+        {look !== null && <SourceQuote quote={item.source_quote} look={look} kind={sourceKind} />}
+
         {description.caveats.map((caveat) => (
           <div key={caveat} className="flex items-start gap-2 pt-0.5">
             <span className="text-unresolved shrink-0 pt-0.5">
@@ -788,8 +795,57 @@ function ItemCard({
 function lookLabel(look: LookReason): string {
   if (look.dependsOnRejected) return "Needs a look · depends on a rejected item";
   if (look.flagged.length > 0) return "Needs a look · a value looks wrong";
+  if (look.unsure) return "Needs a look · the reading was unsure";
   if (look.edit) return "Needs a look · edits a record";
   return "Needs a look";
+}
+
+/**
+ * The Source's own words beside a must-look item, so its values are checked against them rather
+ * than against the reader's memory of the email (M2-65, slice 2 of #32). Not a link into the Source
+ * pane: the owner asked for the words here, where the value is.
+ *
+ * **What the quote is worth depends on the Source.** From a text Source it was found in the Source,
+ * in one piece and case and all, before it was stored (`groundQuotes`), so it is the Source's words
+ * up to spacing and quote marks. From a picture or a PDF it is the model's reading of them and
+ * nothing checked it, so it says so. A text Source's item with no quote either had none or quoted
+ * words that are not there, and both were marked unsure, so the reader is told to go to the Source
+ * instead.
+ */
+function SourceQuote({
+  quote,
+  look,
+  kind,
+}: {
+  quote: string | null;
+  look: LookReason;
+  kind: ReviewSource["kind"] | null;
+}) {
+  if (quote === null) {
+    if (kind !== "text" || !look.unsure) return null;
+
+    return (
+      <p className="border-rule-soft text-dim text-13 border-t pt-2.5 text-pretty">
+        No words in the source were found for this. Check it against the source.
+      </p>
+    );
+  }
+
+  const label =
+    kind === "image"
+      ? "As read from the picture"
+      : kind === "pdf"
+        ? "As read from the PDF"
+        : "From the source";
+
+  return (
+    <figure className="border-rule-soft flex flex-col gap-1.5 border-t pt-2.5">
+      <figcaption className="font-label text-dim text-12 tracking-14 uppercase">{label}</figcaption>
+      <blockquote className="border-rule text-ink-soft text-14 border-l-2 pl-3 text-pretty whitespace-pre-line">
+        {quote}
+      </blockquote>
+    </figure>
+  );
 }
 
 /**

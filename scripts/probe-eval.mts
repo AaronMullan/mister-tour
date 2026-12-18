@@ -445,6 +445,11 @@ type RunOutcome = {
   usage: { input: number | null; output: number | null; cacheRead: number | null };
   /** Who served the call, or null where nothing answered or the gateway did not say (M3-11). */
   served: ServedBy | null;
+  /**
+   * What `groundQuotes` found on the last version (M2-65, #32): items written, the ones the model
+   * marked unsure, and the quotes dropped as not in the Source. Null where nothing was written.
+   */
+  quotes: { items: number; unsure: number; notFound: string[] } | null;
   ms: number;
   /**
    * The call never answered — a gateway 429, a dropped connection. Not a result about a prompt, and
@@ -507,6 +512,7 @@ async function runOnce(
       passed: false,
       usage: blank,
       served: null,
+      quotes: null,
       ms: 0,
       broke: source.error.message,
       unusable: null,
@@ -516,6 +522,7 @@ async function runOnce(
   const started = Date.now();
   let result: EvalResult;
   let served: ServedBy | null;
+  let quotes: RunOutcome["quotes"] = null;
   /*
    * Whether a model has answered in this run yet. In a Correction case (M2-64) a later step can
    * fail after the first extraction was paid for, and retrying the run would pay for it again —
@@ -569,6 +576,11 @@ async function runOnce(
     }
 
     result = { items: current.items, refused: current.refused };
+    quotes = {
+      items: current.items.length,
+      unsure: current.quotes.unsure,
+      notFound: current.quotes.notFound,
+    };
     served =
       servers.find(
         (each) =>
@@ -612,6 +624,7 @@ async function runOnce(
       passed: false,
       usage: blank,
       served: null,
+      quotes: null,
       ms: Date.now() - started,
       broke: badOutput || afterTheAnswer ? null : said,
       unusable: badOutput || afterTheAnswer ? said : null,
@@ -668,6 +681,7 @@ async function runOnce(
       cacheRead: total("cache_read_tokens"),
     },
     served,
+    quotes,
     ms,
     broke: null,
     unusable: null,
@@ -753,6 +767,10 @@ async function main(): Promise<void> {
   /** Answered runs the gateway said who served, and the ones it said the wrong thing about. */
   let servedKnown = 0;
   const wronglyServed: string[] = [];
+  /** `groundQuotes` across every answered run (M2-65): how often a look comes from the model. */
+  let quotedItems = 0;
+  let unsureItems = 0;
+  const quotesNotFound: string[] = [];
 
   const summary: {
     probe: EvalCase;
@@ -830,6 +848,13 @@ async function main(): Promise<void> {
       if (outcome.usage.cacheRead !== null) {
         cacheReadTotal += outcome.usage.cacheRead;
         cacheReadKnown += 1;
+      }
+      if (outcome.quotes !== null) {
+        quotedItems += outcome.quotes.items;
+        unsureItems += outcome.quotes.unsure;
+        for (const quote of outcome.quotes.notFound) {
+          quotesNotFound.push(`${probe.id} run ${run + 1}: ${JSON.stringify(quote)}`);
+        }
       }
 
       graded += 1;
@@ -1002,6 +1027,11 @@ async function main(): Promise<void> {
     `served on ${PAID_BY_THE_PLAN} with a BYOK key: ${servedKnown - wronglyServed.length} of ` +
       `${servedKnown} run(s) the gateway reported on (${runsAnswered} answered)`,
   );
+  console.log(
+    `of ${quotedItems} item(s) written: ${unsureItems} marked unsure by the model, ` +
+      `${quotesNotFound.length} with a quote not found in the Source — each one a look (M2-65)`,
+  );
+  for (const line of quotesNotFound) console.log(`  quote not found  ${line}`);
   if (broken > 0) {
     console.log(
       `${broken} run(s) gave up after ${ATTEMPTS_PER_RUN} attempts each and are counted in nothing ` +

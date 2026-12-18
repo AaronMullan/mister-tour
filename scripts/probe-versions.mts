@@ -44,6 +44,8 @@ function item(
     proposed,
     status: "proposed",
     applied_at: null,
+    unsure: false,
+    source_quote: null,
     ...extra,
   };
 }
