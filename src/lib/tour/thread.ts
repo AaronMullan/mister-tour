@@ -29,7 +29,7 @@ export const THREAD_LIMIT = 20;
  * no hint, and `source` reaches `changeset` through one too.
  */
 // prettier-ignore
-const THREAD_COLUMNS = "id, created_at, source(id, kind, label, content, created_at, changeset(id, status, created_at, changeset_item(status, target)))";
+const THREAD_COLUMNS = "id, created_at, source(id, kind, label, content, created_at, changeset(id, status, created_at, changeset_item(status, target)), model_call(purpose, status, created_at))";
 
 type SourceKind = Database["public"]["Enums"]["source_kind"];
 type ChangesetStatus = Database["public"]["Enums"]["changeset_status"];
@@ -37,6 +37,8 @@ type ChangesetTarget = Database["public"]["Enums"]["changeset_target"];
 
 /** What a card says about its Changeset: one of four states, each drawn differently. */
 export type CardChangeset =
+  /** No Changeset yet, and an extraction call started recently and has not finished. */
+  | { status: "reading" }
   /** No Changeset: the reading failed or was stopped, and the Source is all there is. */
   | { status: "not-read" }
   | {
@@ -90,8 +92,20 @@ type Row = {
           changeset_item: { status: string; target: ChangesetTarget }[] | null;
         }[]
       | null;
+    model_call: { purpose: string; status: string; created_at: string }[] | null;
   } | null;
 };
+
+/**
+ * How long a `started` extraction counts as still running. The card is written when the Source is,
+ * before the call, so a card with no Changeset is either being read or was not read, and the
+ * meter's `started` row is what tells them apart (M2-66 reserves it before the call and finishes it
+ * after, whatever happened). Bounded, because a function the platform killed never finishes its
+ * row: past the 120-second deadline in `src/app/chat/actions.ts` plus a margin, a `started` row is
+ * one that will not finish, and the card says not read. Found by PR #85's review, which caught the
+ * first version telling a reader to resend a Source that was still being read.
+ */
+const READING_FOR_AT_MOST_MS = 180_000;
 
 /** How much of a text Source a card shows. The card clamps it to three lines as well. */
 const PREVIEW_CHARACTERS = 280;
@@ -99,6 +113,7 @@ const PREVIEW_CHARACTERS = 280;
 export async function readThread(
   supabase: SupabaseClient<Database>,
   tourId: string,
+  now: Date,
 ): Promise<Thread | null> {
   const { data, error } = await supabase
     .from("thread_message")
@@ -120,11 +135,14 @@ export async function readThread(
 
   return {
     older: rows.length > THREAD_LIMIT,
-    cards: rows.slice(0, THREAD_LIMIT).reverse().map(cardOf),
+    cards: rows
+      .slice(0, THREAD_LIMIT)
+      .reverse()
+      .map((row) => cardOf(row, now)),
   };
 }
 
-function cardOf(row: Row): ThreadCard {
+function cardOf(row: Row, now: Date): ThreadCard {
   const source = row.source;
 
   return {
@@ -136,7 +154,12 @@ function cardOf(row: Row): ThreadCard {
       label: source.label,
       preview: source.content === null ? null : previewOf(source.content),
     },
-    changeset: changesetOf(source?.changeset ?? []),
+    changeset:
+      source === null
+        ? // Unreadable: the Source policy hid it, and with it anything that could say what happened.
+          // The card draws no state line for this case, so this value is never shown.
+          { status: "not-read" }
+        : changesetOf(source.changeset ?? [], readingNow(source.model_call ?? [], now)),
   };
 }
 
@@ -147,6 +170,7 @@ function cardOf(row: Row): ThreadCard {
  */
 function changesetOf(
   changesets: NonNullable<NonNullable<Row["source"]>["changeset"]>,
+  reading: boolean,
 ): CardChangeset {
   const newest = changesets.reduce<(typeof changesets)[number] | null>(
     (best, each) => (best === null || each.created_at > best.created_at ? each : best),
@@ -154,7 +178,7 @@ function changesetOf(
   );
 
   if (newest === null) {
-    return { status: "not-read" };
+    return { status: reading ? "reading" : "not-read" };
   }
 
   const items = newest.changeset_item ?? [];
@@ -166,6 +190,19 @@ function changesetOf(
     undecided: items.filter((item) => item.status === "proposed").length,
     summary: summaryOf(items.map((item) => item.target)),
   };
+}
+
+/** Whether an extraction of this Source started recently and has not finished. */
+function readingNow(
+  calls: NonNullable<NonNullable<Row["source"]>["model_call"]>,
+  now: Date,
+): boolean {
+  return calls.some(
+    (call) =>
+      call.purpose === "extraction" &&
+      call.status === "started" &&
+      now.getTime() - new Date(call.created_at).getTime() < READING_FOR_AT_MOST_MS,
+  );
 }
 
 /** "2 Events · 1 Day", counted per target in the order each first appears. */
@@ -180,11 +217,12 @@ export function summaryOf(targets: ChangesetTarget[]): string {
 }
 
 /**
- * The nouns in `TARGET_NOUN` take an "s", with one exception: Travel is a mass noun in CONTEXT.md's
- * sense, and "2 Travels" is not English.
+ * The nouns in `TARGET_NOUN` take an "s", with two exceptions: Travel is a mass noun, and the
+ * plural of Person is People, as CONTEXT.md writes it.
  */
 function plural(noun: string, n: number): string {
   if (n === 1 || noun === "Travel") return noun;
+  if (noun === "Person") return "People";
   return `${noun}s`;
 }
 

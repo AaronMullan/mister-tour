@@ -24,8 +24,9 @@ import { PanelButton } from "@/components/panel-button";
  * **What it must not claim is that the text was lost, or that it was saved.** Neither is knowable
  * from here: a boundary is handed an error and no idea which of the Source write, the gateway or
  * the Changeset write it came after. The Source may exist with no proposal hanging off it, which is
- * exactly the `not-read` state, and the way to find out is the list on the screen this links back
- * to. So the copy points there rather than guessing, and nothing here re-presses anything —
+ * exactly the `not-read` state, and the way to find out is the Thread on the screen this links back
+ * to, where every Source the reader dropped in has a card from the moment it is written (M2-63). So
+ * the copy points there rather than guessing, and nothing here re-presses anything —
  * re-running an unknown mutation is how you get two Sources and two model calls.
  *
  * Scoped to this route rather than added at the root, for the reason the editor's copy gives: the
@@ -52,8 +53,7 @@ export default function ChatError({
           say so, item by item.
         </p>
         <p className="text-dim text-15 max-w-125 text-pretty">
-          Reload and check the list of proposals still to decide. If what you sent is not there,
-          send it again.
+          Reload and look at your thread. If what you sent has no card there, send it again.
         </p>
       </div>
 

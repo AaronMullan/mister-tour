@@ -45,9 +45,11 @@ export function ThreadCardView({ card }: { card: ThreadCard }) {
       )}
 
       <div className="flex items-center gap-3">
-        <div className="min-w-0 grow">
-          <CardState card={card} />
-        </div>
+        {/*
+          No state line under an unreadable Source: what became of it is behind the same policy, so
+          any line here would be a guess, and "send it again" is advice to a reader with no box.
+        */}
+        <div className="min-w-0 grow">{source !== null && <CardState card={card} />}</div>
 
         <form action={deleteCard}>
           <input type="hidden" name="card" value={card.id} />
@@ -74,10 +76,23 @@ const KIND_WORD: Record<NonNullable<ThreadCard["source"]>["kind"], string> = {
 function CardState({ card }: { card: ThreadCard }) {
   const changeset = card.changeset;
 
+  /*
+   * The card exists from the moment the Source does, before the reading finishes, so a reload or a
+   * second tab during it lands here. Saying "not read" then would invite a second Source and a
+   * second paid call (PR #85's review).
+   */
+  if (changeset.status === "reading") {
+    return <p className="text-dim text-13 text-pretty">Reading. Reload in a moment.</p>;
+  }
+
   if (changeset.status === "not-read") {
     return (
       <p className="text-unresolved text-13 text-pretty">
-        Not read. Nothing was proposed — send it again.
+        {/*
+          No advice here: why it was not read, and so when to send it again, is the notice's to say
+          (a cap names a wait, a timeout says try again), and the card outlives that notice.
+        */}
+        Not read. Nothing was proposed from it.
       </p>
     );
   }
@@ -104,7 +119,9 @@ function CardState({ card }: { card: ThreadCard }) {
  * Green is "confirmed, saved", which an applied Changeset is; a pending one is blue, which is
  * navigation; a discarded one is dim.
  */
-function stateOf(changeset: Exclude<ThreadCard["changeset"], { status: "not-read" }>): {
+function stateOf(
+  changeset: Exclude<ThreadCard["changeset"], { status: "not-read" } | { status: "reading" }>,
+): {
   line: string;
   tone: string;
 } {

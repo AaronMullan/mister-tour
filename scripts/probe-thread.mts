@@ -37,6 +37,7 @@ check(
 check("one of a kind takes no s", summaryOf(["accommodation_booking"]), "1 Booking");
 check("Travel does not take an s", summaryOf(["travel", "travel"]), "2 Travel");
 check("an empty Changeset has no summary", summaryOf([]), "");
+check("the plural of Person is People", summaryOf(["person", "person"]), "2 People");
 
 /* revisionTarget ------------------------------------------------------------------------------- */
 

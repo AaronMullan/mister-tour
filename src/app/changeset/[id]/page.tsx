@@ -47,11 +47,11 @@ import { ApplyChangeset, ItemDecision, RejectRemaining } from "./decision";
  * M1c-04's rule, and it matters here for the same reason it matters on a Day: a distinguishable 403
  * would tell anyone with a URL bar which Changesets exist.
  *
- * **M2-07 answered how anybody gets here, and it is two routes rather than one.** Pasting an email
- * at `/chat` redirects here the moment the extraction returns, which is the ordinary way in. The
- * other is `/chat`'s own list of Changesets still to decide, which exists because this screen is
- * decided item by item over minutes: an approver who leaves halfway has written some decisions and
- * finished nothing, and applying needs every item decided (M2-06). Neither is chrome on an approved
+ * **How anybody gets here is a card in `/chat`'s Thread** (M2-63), which links here for its
+ * Source's newest Changeset, and `/sources` for every Source on the Tour. Until M2-63 reading a
+ * Source redirected here and `/chat` listed the Tour's Changesets still to decide (M2-07); the card
+ * keeps that list's reason, which is that this screen is decided item by item over minutes and an
+ * approver who leaves halfway needs a way back, since applying needs every item decided (M2-06). Neither is chrome on an approved
  * screen — this file was untouched by that task, which is the shape M2-05 wanted.
  *
  * **The entity-resolution choice is shown and not offered**, which is a decision worth stating

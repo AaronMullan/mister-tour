@@ -105,7 +105,7 @@ export default async function ChatPage() {
    */
   const [mayAdd, thread] = await Promise.all([
     canAdminTour(supabase, tour.id),
-    readThread(supabase, tour.id),
+    readThread(supabase, tour.id, new Date()),
   ]);
 
   return (
