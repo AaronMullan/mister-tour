@@ -133,9 +133,15 @@ check(
 );
 
 check(
-  "a new Day needs a look at its date",
+  "a new Day needs a look at its date and zone",
   lookReason(item("day", { date: "2026-09-04", day_type: "show", timezone: "America/Denver" })),
-  { edit: false, columns: ["date"], flagged: [], dependsOnRejected: false },
+  { edit: false, columns: ["date", "timezone"], flagged: [], dependsOnRejected: false },
+);
+
+check(
+  "a new Venue's time zone needs a look",
+  lookReason(item("venue", { name: "The Hall", timezone: "America/Phoenix" })),
+  { edit: false, columns: ["timezone"], flagged: [], dependsOnRejected: false },
 );
 
 check(

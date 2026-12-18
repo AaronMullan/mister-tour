@@ -63,9 +63,10 @@ import { ApplyChangeset, ItemDecision, RejectRemaining } from "./decision";
  * leaves halfway needs a way back. Neither is chrome on an approved screen — this file was untouched
  * by that task, which is the shape M2-05 wanted.
  *
- * **Approved as a set since M2-65** (ADR 0006). Items where an error is quiet — times, dates,
- * confirmation, flight, phone and room numbers, any edit to an existing record — are marked and need
- * their own APPROVE or REJECT; that press is the look. Every other item goes with the set, and
+ * **Approved as a set since M2-65** (ADR 0006). Items where an error is quiet — times, dates, time
+ * zones, confirmation, flight, phone, room and seat numbers, any edit to an existing record — are
+ * marked and need their own APPROVE or REJECT, as are items with a value the screen flags and items
+ * naming a rejected item; that press is the look. Every other item goes with the set, and
  * WRITE approves it as it writes. `lookReason` in `src/lib/tour/changeset-review.ts` is the list.
  *
  * **The entity-resolution choice is shown and not offered**, which is a decision worth stating

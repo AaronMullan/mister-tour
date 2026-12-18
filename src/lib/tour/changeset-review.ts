@@ -1559,8 +1559,9 @@ export function countDecisions(items: ReviewItem[]): ReviewCounts {
  * set is approved (ADR 0006). A fixed list in code, by the ADR's own words.
  *
  * - **Times and dates**: every `_local` column, a Day's `date`, and the two after-midnight offsets,
- *   which decide which night a time falls on. `_EveryTimeColumnNeedsALook` below asserts this part
- *   covers every proposable column of that shape.
+ *   which decide which night a time falls on, and the time zones, because a wrong zone shifts every
+ *   time it governs (owner, 2026-12-18, from PR #91's review). `_EveryTimeColumnNeedsALook` below
+ *   asserts this part covers every proposable column of those shapes.
  * - **Confirmation and flight numbers**: `confirmation_code` on a booking, and `reference` on Travel,
  *   which is where a flight number goes (`AS 1129`). Neither name is a column on any other target.
  * - **Phone, room and seat numbers**: `phone` on a Person, `room` on a booking's Assignment and
@@ -1583,6 +1584,9 @@ const MUST_LOOK_COLUMN_NAMES = [
   "arrive_day_offset",
   "check_in_local",
   "check_out_local",
+  "timezone",
+  "depart_timezone",
+  "arrive_timezone",
   "confirmation_code",
   "reference",
   "phone",
@@ -1593,7 +1597,7 @@ const MUST_LOOK_COLUMN_NAMES = [
 const MUST_LOOK_COLUMNS: ReadonlySet<string> = new Set(MUST_LOOK_COLUMN_NAMES);
 
 export type _EveryTimeColumnNeedsALook = Assert<
-  [Exclude<TimeOrDateColumn, (typeof MUST_LOOK_COLUMN_NAMES)[number]>] extends [never]
+  [Exclude<TimeOrDateColumn | ZoneColumn, (typeof MUST_LOOK_COLUMN_NAMES)[number]>] extends [never]
     ? true
     : false
 >;
