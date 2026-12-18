@@ -998,6 +998,8 @@ export type Database = {
       }
       thread_message: {
         Row: {
+          about_message_id: string | null
+          content: string | null
           correction_id: string | null
           created_at: string
           id: string
@@ -1006,8 +1008,11 @@ export type Database = {
           person_id: string
           source_id: string | null
           tour_id: string
+          typed_answers: number
         }
         Insert: {
+          about_message_id?: string | null
+          content?: string | null
           correction_id?: string | null
           created_at?: string
           id?: string
@@ -1016,8 +1021,11 @@ export type Database = {
           person_id: string
           source_id?: string | null
           tour_id: string
+          typed_answers?: number
         }
         Update: {
+          about_message_id?: string | null
+          content?: string | null
           correction_id?: string | null
           created_at?: string
           id?: string
@@ -1026,8 +1034,16 @@ export type Database = {
           person_id?: string
           source_id?: string | null
           tour_id?: string
+          typed_answers?: number
         }
         Relationships: [
+          {
+            foreignKeyName: "thread_message_about_message_id_fkey"
+            columns: ["about_message_id", "person_id", "tour_id"]
+            isOneToOne: false
+            referencedRelation: "thread_message"
+            referencedColumns: ["id", "person_id", "tour_id"]
+          },
           {
             foreignKeyName: "thread_message_correction_id_fkey"
             columns: ["correction_id", "tour_id"]
@@ -1571,7 +1587,7 @@ export type Database = {
         | "error"
         | "started"
       source_kind: "text" | "image" | "pdf"
-      thread_message_kind: "source" | "correction"
+      thread_message_kind: "source" | "correction" | "clarification"
       tour_access: "admin" | "member"
       travel_mode: "flight" | "drive" | "bus" | "train" | "ferry" | "other"
       visibility: "tour" | "staff"
@@ -1735,7 +1751,7 @@ export const Constants = {
         "started",
       ],
       source_kind: ["text", "image", "pdf"],
-      thread_message_kind: ["source", "correction"],
+      thread_message_kind: ["source", "correction", "clarification"],
       tour_access: ["admin", "member"],
       travel_mode: ["flight", "drive", "bus", "train", "ferry", "other"],
       visibility: ["tour", "staff"],

@@ -619,6 +619,11 @@ allowed` unless `storage.allow_delete_query` is `'true'`. It fires before any po
   `setTimeout(…, 0)` runs before it too, since the reset arrives with the server's answer tens of
   milliseconds later. What works is making the select uncontrolled — `defaultValue` puts the
   attribute there — with a `key` on it, so a value the app changes still takes.
+  **`defaultValue` is read when the select mounts and not after**, which matters once the reader
+  picks something: measured on `next dev` in PR #88, a `defaultValue` following a picked value in
+  state left `defaultSelected` on the old option, so the reset snapped back anyway. The chip in
+  `src/app/chat/source-box.tsx` writes `option.defaultSelected` in its change handler instead;
+  re-keying on the pick works too, at the cost of the reader's focus.
   **This is a refusal-path bug and therefore an invisible one**: on the happy path the form is meant
   to clear, so nothing looks wrong until somebody is told to fix a field and the form has answered by
   forgetting what they typed.

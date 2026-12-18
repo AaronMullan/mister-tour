@@ -3,14 +3,23 @@
 import { revalidatePath } from "next/cache";
 
 import { requireSignedInPerson } from "@/lib/auth/person";
-import { extractChangeset } from "@/lib/tour/extract";
+import { extractChangeset, reviseChangeset } from "@/lib/tour/extract";
 import { ModelCallCapReached } from "@/lib/tour/model-call";
 import { MAX_SOURCE_CHARACTERS, checkPaste } from "@/lib/tour/paste";
+import { READINGS, type Reading, afterUnmatched, matchAnswer, sortMessage } from "@/lib/tour/sort";
 import type { SourceCreation } from "@/lib/tour/source";
-import { createFileSource, createTextSource } from "@/lib/tour/source";
+import { canAdminTour, createFileSource, createTextSource } from "@/lib/tour/source";
+import {
+  type ClarificationCard,
+  type ThreadCard,
+  openQuestion,
+  pendingCards,
+  readThread,
+  sortCardOf,
+} from "@/lib/tour/thread";
 import { checkUpload } from "@/lib/tour/upload";
 
-import type { SourceState } from "./source-state";
+import type { CapOutcome, SourceState } from "./source-state";
 import { ONE_AT_A_TIME, capReachedMessage, uploadMessage } from "./source-state";
 
 /**
@@ -35,6 +44,16 @@ import { ONE_AT_A_TIME, capReachedMessage, uploadMessage } from "./source-state"
  * they do this is the same act as switching tours in the UI. There is nothing to gain by looking
  * the Tour up again here — the second read would be the same RLS answering the same question, one
  * request later.
+ *
+ * **A typed message is sorted first, since M2-64** (#31, docs/adr/0008). With a card named above the
+ * input, a tour admin's message goes to `sortMessage`, which says whether it is a new Source or a
+ * Correction to that card, or that it cannot tell. Sure, it comes back to the box as `sorted`, which
+ * says how it was read and sends it back with `reading` set after a moment, unless the reader switches
+ * or stops it; unsure, a clarifying question goes in the Thread and nothing is extracted until it is
+ * answered, by a button (`answer`) or in words (`matchAnswer`). A dropped file, a message with no
+ * card named, and anybody's message who is not a tour admin are never sorted. So pressing the
+ * button can now be one, two or three calls against the same daily cap, which is why the cap moved
+ * to 60 with this (`20261223120003_model_call_cap_60.sql`).
  *
  * **Two ways in and one of everything after**, which is the shape M2-08 was careful about. The
  * branch is one `if` deciding which of `createTextSource` and `createFileSource` writes the row;
@@ -104,9 +123,45 @@ const NOT_READ =
   "It's saved, but reading it didn't finish. If it proposed anything, its card above opens it — " +
   "otherwise send it again.";
 
+/**
+ * How long the sorter gets (M2-64). A small model choosing among four labels, measured at 31
+ * seconds for 55 calls four at a time (`scripts/eval-sort.ts`), so thirty seconds is far past any
+ * answer it gives; a sort that does not answer is asked about rather than guessed (`sortMessage`).
+ */
+const SORT_TIMEOUT_MS = 30_000;
+
+const NOT_WAITING =
+  "The proposal named above isn't waiting any more — it was approved, discarded or removed. " +
+  "Your message is still here; send it again to make it a new proposal.";
+
+const QUESTION_MOOT =
+  "The proposal that question was about stopped waiting just now. Nothing was sent — press again " +
+  "and this is read as a message of its own.";
+
+const ASK_AGAIN =
+  "Couldn't tell which of the two that means. Tap one above, or say it another way. What you " +
+  "typed is still in the box.";
+
+const BUTTONS_ONLY =
+  "Still couldn't tell. Tap one of the two above — what you typed is still in the box, and is " +
+  "read as a message of its own if you send it again.";
+
+/** A Correction written and its revision not made. Its card says "Not applied" too. */
+const NOT_APPLIED =
+  "Your correction is in the thread, but revising didn't finish, so it changed nothing. Send it " +
+  "again.";
+
 export async function readSource(_previous: SourceState, formData: FormData): Promise<SourceState> {
   const raw = String(formData.get("text") ?? "");
   const tourId = String(formData.get("tour") ?? "");
+
+  /*
+   * A clarifying question's button posts through this form (`form="chat-box"` on the button), so
+   * its answer and its notice land where every other answer does. It does not read the box: the
+   * message it answers is the one the question holds (M2-64).
+   */
+  const answer = String(formData.get("answer") ?? "");
+  if (answer !== "") return answerQuestion(answer, tourId, raw);
 
   /*
    * An empty file input still posts a part, and **the one thing every empty shape has in common is
@@ -192,13 +247,6 @@ export async function readSource(_previous: SourceState, formData: FormData): Pr
     return { status: "refused", message: REFUSED, text: raw };
   }
 
-  /*
-   * `SourceCreation` and not `FileSourceCreation`, which is the type saying what the shape of this
-   * function is: the file branch answers its own fourth state and returns, so everything past the
-   * `if` is the three answers both ways in share (M2-09).
-   */
-  let created: SourceCreation;
-
   if (file) {
     const written = await createFileSource(who.supabase, {
       tourId,
@@ -223,16 +271,346 @@ export async function readSource(_previous: SourceState, formData: FormData): Pr
       return { status: "invalid", message: uploadMessage(written.problem, file.size), text: raw };
     }
 
-    created = written;
-  } else {
-    created = await createTextSource(who.supabase, {
-      tourId,
-      text: paste && "text" in paste ? paste.text : raw.trim(),
-      // Who dropped this — the Person the session resolved to, not anything the form posted.
-      createdBy: who.personId,
-    });
+    // A dropped file is always a new Source, and is never sorted (ADR 0008).
+    return readCreated(who, written, raw);
   }
 
+  const text = paste && "text" in paste ? paste.text : raw.trim();
+  const target = String(formData.get("target") ?? "") || null;
+  const posted = String(formData.get("reading") ?? "");
+
+  /*
+   * The reading is set when the box sends a message back after saying how it was read, and when the
+   * reader switched it (ADR 0008). Not trusted for anything: either reading is one the reader may
+   * choose, and each is the policies' answer from here on.
+   */
+  if (isReading(posted)) return act(who, tourId, posted, text, target, raw);
+
+  return sortAndAct(who, tourId, text, target, raw);
+}
+
+type Who = NonNullable<Awaited<ReturnType<typeof requireSignedInPerson>>>;
+
+/**
+ * A typed message with no reading yet: sort it, or answer the open question with it, or, when there
+ * is no choice to make, act on it at once (M2-64, ADR 0008).
+ */
+async function sortAndAct(
+  who: Who,
+  tourId: string,
+  text: string,
+  target: string | null,
+  raw: string,
+): Promise<SourceState> {
+  /*
+   * **Only a tour admin's message is sorted** (ADR 0008; PR #86's review). Anybody else's is a
+   * question once M2-68 (#35) builds questions. Until then it goes the way it always went, where
+   * `source_insert_admin` refuses it. `sortMessage` would turn its refused reservation into an `ask`,
+   * which would put a question in the Thread of somebody who cannot answer it.
+   */
+  if ((await canAdminTour(who.supabase, tourId)) !== "yes") {
+    return readText(who, tourId, text, raw);
+  }
+
+  const thread = await readThread(who.supabase, tourId, new Date());
+
+  if (!thread) return { status: "failed", message: FAILED, text: raw };
+
+  const open = openQuestion(thread.cards);
+  if (open) return matchReply(who, tourId, open, thread.cards, text, raw);
+
+  // Nothing was named above the input, so there is nothing to correct and no call to make.
+  if (target === null) return readText(who, tourId, text, raw);
+
+  const pending = pendingCards(thread.cards);
+  const card = pending.find((each) => each.id === target);
+
+  if (!card) return { status: "invalid", message: NOT_WAITING, text: raw };
+
+  let sorted: Awaited<ReturnType<typeof sortMessage>>;
+
+  try {
+    sorted = await sortMessage(who.supabase, {
+      tourId,
+      message: text,
+      card: sortCardOf(card),
+      others: pending
+        .filter((each) => each.id !== card.id)
+        .map(sortCardOf)
+        .filter((each) => each !== null),
+      signal: AbortSignal.timeout(SORT_TIMEOUT_MS),
+    });
+  } catch (thrown) {
+    if (thrown instanceof ModelCallCapReached) {
+      return { status: "failed", message: capped(thrown, "not-sent"), text: raw };
+    }
+    throw thrown;
+  }
+
+  if ("act" in sorted) {
+    // A reading the code decided without a call has nothing to say about how it read the message,
+    // so it is acted on. Unreachable here today: `sortWithoutModel` acts only when no card is named.
+    if (!sorted.called) return act(who, tourId, sorted.act, text, card.id, raw);
+    return { status: "sorted", reading: sorted.act, target: card.id, text: raw };
+  }
+
+  return ask(who, tourId, card.id, text, raw);
+}
+
+/** Put a clarifying question about `text` in the reader's Thread (ADR 0008). Nothing is extracted. */
+async function ask(
+  who: Who,
+  tourId: string,
+  aboutId: string,
+  text: string,
+  raw: string,
+): Promise<SourceState> {
+  const organizationId = await organizationOf(who, tourId);
+
+  if (!organizationId) return { status: "failed", message: FAILED, text: raw };
+
+  const { error } = await who.supabase.from("thread_message").insert({
+    organization_id: organizationId,
+    tour_id: tourId,
+    person_id: who.personId,
+    kind: "clarification",
+    content: text,
+    about_message_id: aboutId,
+  });
+
+  if (error) {
+    console.error("[chat] could not ask about a message", error.code, error.message);
+    return { status: "failed", message: FAILED, text: raw };
+  }
+
+  revalidatePath("/chat");
+  return { status: "asked" };
+}
+
+/**
+ * A typed reply to the open question, matched against the readings it offered and only those
+ * (`matchAnswer`). A reply that matches none is counted, and after `TYPED_ANSWERS_PER_QUESTION` of
+ * them the question takes only its buttons.
+ */
+async function matchReply(
+  who: Who,
+  tourId: string,
+  open: ClarificationCard,
+  cards: ThreadCard[],
+  reply: string,
+  raw: string,
+): Promise<SourceState> {
+  const about = pendingCards(cards).find((each) => each.id === open.aboutId);
+  const card = about ? sortCardOf(about) : null;
+
+  // `openQuestion` returns only a question about a pending card, so this is a card that stopped
+  // waiting between the two reads. The reply is the reader's to keep, and the question stays.
+  if (!card) return { status: "invalid", message: QUESTION_MOOT, text: raw };
+
+  let match: Awaited<ReturnType<typeof matchAnswer>>;
+
+  try {
+    match = await matchAnswer(who.supabase, {
+      tourId,
+      message: open.content,
+      card,
+      offered: READINGS,
+      reply,
+      signal: AbortSignal.timeout(SORT_TIMEOUT_MS),
+    });
+  } catch (thrown) {
+    if (thrown instanceof ModelCallCapReached) {
+      return { status: "failed", message: capped(thrown, "not-sent"), text: raw };
+    }
+    throw thrown;
+  }
+
+  if (match.reading === null) {
+    const typed = open.typedAnswers + 1;
+    const { error } = await who.supabase
+      .from("thread_message")
+      .update({ typed_answers: typed })
+      .eq("id", open.id);
+
+    if (error) console.error("[chat] could not count a reply", error.code, error.message);
+
+    revalidatePath("/chat");
+    // The reply goes back in the box: it may not have been an answer at all, but a new message
+    // typed past the question, and a reply the model could not place is still the reader's
+    // (PR #88's review).
+    return {
+      status: "unmatched",
+      message: afterUnmatched(typed) === "ask-again" ? ASK_AGAIN : BUTTONS_ONLY,
+      text: raw,
+    };
+  }
+
+  await deleteQuestion(who, open.id);
+  revalidatePath("/chat");
+
+  return {
+    status: "sorted",
+    reading: match.reading,
+    target: open.aboutId,
+    // "No, make it the Marlowe" picks the Correction and is part of it, so both go (ADR 0008).
+    text: match.adds ? `${open.content}\n\n${reply}` : open.content,
+  };
+}
+
+/** A clarifying question answered with its button: the reader chose, so nothing is held. */
+async function answerQuestion(answer: string, tourId: string, raw: string): Promise<SourceState> {
+  const [questionId, reading] = answer.split(":");
+  const who = await requireSignedInPerson();
+
+  if (!who || !tourId || !isReading(reading ?? "")) {
+    return { status: "refused", message: REFUSED, text: raw };
+  }
+
+  const thread = await readThread(who.supabase, tourId, new Date());
+  const open = thread?.cards.find(
+    (card): card is ClarificationCard => card.kind === "clarification" && card.id === questionId,
+  );
+
+  // Answered already, in another tab or by a double tap. Nothing to do, and nothing to say.
+  if (!open) {
+    revalidatePath("/chat");
+    return { status: "answered", text: raw };
+  }
+
+  /*
+   * Deleted before acting, so a second tap finds nothing to answer. From here the message lives in
+   * the Source or the Correction this writes. When the answer fails before either is written, the
+   * question goes back in the Thread instead, and the box keeps what the reader had typed there,
+   * which the question's message is not (PR #88's review).
+   */
+  await deleteQuestion(who, open.id);
+
+  const done = await act(who, tourId, reading as Reading, open.content, open.aboutId, raw);
+
+  if (done.status === "sent") return { status: "answered", text: raw };
+
+  if (done.status === "invalid" || done.status === "refused" || done.status === "failed") {
+    await ask(who, tourId, open.aboutId, open.content, raw);
+  }
+
+  return done;
+}
+
+/** Do what the reading says: draft a new proposal, or revise the named card. */
+async function act(
+  who: Who,
+  tourId: string,
+  reading: Reading,
+  text: string,
+  target: string | null,
+  raw: string,
+): Promise<SourceState> {
+  const checked = checkPaste(text);
+  if ("problem" in checked) {
+    return {
+      status: "invalid",
+      message: checked.problem === "empty" ? EMPTY : TOO_LONG,
+      text: raw,
+    };
+  }
+
+  if (reading === "source") return readText(who, tourId, checked.text, raw);
+
+  return correct(who, tourId, checked.text, target, raw);
+}
+
+/**
+ * A Correction to the named card: written, then the card's pending version revised from it
+ * (`reviseChangeset`, slice 1). Only a card in the reader's own Thread and still pending, which is
+ * what `pendingCards` over their Thread is; `correction_insert_own_thread` and `revise_changeset`
+ * hold the same rules in the database (owner, #31).
+ *
+ * **A Correction whose revision fails stays in the Thread as not applied, and is left out of later
+ * revisions** (PR #87's review, deferred here). Its card says so and its text comes back to the box,
+ * so sending it again is one tap and makes a second Correction. Retrying the first in place, or
+ * folding it into the next one, would apply a change the screen had already said was not applied.
+ */
+async function correct(
+  who: Who,
+  tourId: string,
+  text: string,
+  target: string | null,
+  raw: string,
+): Promise<SourceState> {
+  const thread = await readThread(who.supabase, tourId, new Date());
+  const card = thread && pendingCards(thread.cards).find((each) => each.id === target);
+
+  if (!card || card.source === null || card.changeset.status !== "proposed") {
+    return { status: "invalid", message: NOT_WAITING, text: raw };
+  }
+
+  const organizationId = await organizationOf(who, tourId);
+  if (!organizationId) return { status: "failed", message: FAILED, text: raw };
+
+  // The id is made here so the insert needs no `RETURNING`, which would be a read of the new row
+  // under `correction_select_admin` for nothing this function uses.
+  const correctionId = crypto.randomUUID();
+  const { error } = await who.supabase.from("correction").insert({
+    id: correctionId,
+    organization_id: organizationId,
+    tour_id: tourId,
+    source_id: card.source.id,
+    content: text,
+    created_by: who.personId,
+  });
+
+  if (error) {
+    console.error("[chat] could not write a correction", error.code, error.message);
+    return {
+      status: error.code === "42501" ? "refused" : "failed",
+      message: error.code === "42501" ? REFUSED : FAILED,
+      text: raw,
+    };
+  }
+
+  const changesetId = card.changeset.id;
+  const outcome = await bounded((signal) =>
+    reviseChangeset(who.supabase, { changesetId, correctionId, now: new Date(), signal }),
+  );
+
+  // The Correction's card is in the Thread whatever happened below.
+  revalidatePath("/chat");
+
+  if (outcome.ok) return { status: "sent" };
+
+  if (outcome.thrown instanceof ModelCallCapReached) {
+    return { status: "not-read", message: capped(outcome.thrown, "correction"), text: raw };
+  }
+
+  console.error("[chat] revision failed", outcome.thrown);
+
+  return {
+    status: "not-read",
+    message: outcome.timedOut
+      ? "Your correction is in the thread, but revising took too long and was stopped. It changed " +
+        "nothing — send it again in a moment."
+      : NOT_APPLIED,
+    text: raw,
+  };
+}
+
+/** A text Source, written and read. */
+async function readText(who: Who, tourId: string, text: string, raw: string): Promise<SourceState> {
+  const created = await createTextSource(who.supabase, {
+    tourId,
+    text,
+    // Who dropped this — the Person the session resolved to, not anything the form posted.
+    createdBy: who.personId,
+  });
+
+  return readCreated(who, created, raw);
+}
+
+/**
+ * The shared tail of both ways in (M2-08): a Source written, then read. `SourceCreation` and not
+ * `FileSourceCreation`, which is the type saying the file branch has answered its own fourth state.
+ */
+async function readCreated(who: Who, created: SourceCreation, raw: string): Promise<SourceState> {
   if (created.status !== "created") {
     return {
       status: created.status,
@@ -241,52 +619,36 @@ export async function readSource(_previous: SourceState, formData: FormData): Pr
     };
   }
 
-  /*
-   * Own controller rather than `AbortSignal.timeout`, so that whether the deadline fired is a
-   * boolean this function set and not a claim about which error class the SDK raises through the
-   * gateway. Cleared on every path, including the throwing one: a Server Function that returns with
-   * a 60-second timer still armed keeps the invocation alive for no reason.
-   */
-  const deadline = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    deadline.abort();
-  }, EXTRACTION_TIMEOUT_MS);
-
-  try {
-    await extractChangeset(who.supabase, {
-      sourceId: created.sourceId,
+  const sourceId = created.sourceId;
+  const outcome = await bounded((signal) =>
+    extractChangeset(who.supabase, {
+      sourceId,
       // The instant the grounding context is built, passed in as every date decision in this app is
       // (`src/lib/tour/dates.ts`). It is not the date on the email, which is the model's problem.
       now: new Date(),
-      signal: deadline.signal,
-    });
-  } catch (thrown) {
+      signal,
+    }),
+  );
+
+  if (!outcome.ok) {
     // The cap is not a failure: no call was made and nothing went wrong, so it is not logged as one
     // and the reader is told when, not "try again" (M2-66).
     // The Source is written either way, so its card is in the Thread whatever happens below.
     revalidatePath("/chat");
 
-    if (thrown instanceof ModelCallCapReached) {
-      return {
-        status: "not-read",
-        message: capReachedMessage(thrown.cap, thrown.freesAt, new Date(), thrown.whose),
-        text: raw,
-      };
+    if (outcome.thrown instanceof ModelCallCapReached) {
+      return { status: "not-read", message: capped(outcome.thrown, "saved"), text: raw };
     }
 
-    console.error("[chat] extraction failed", thrown);
+    console.error("[chat] extraction failed", outcome.thrown);
 
     return {
       status: "not-read",
-      message: timedOut
+      message: outcome.timedOut
         ? "It's saved, but reading it took too long and was stopped. Try again in a moment."
         : NOT_READ,
       text: raw,
     };
-  } finally {
-    clearTimeout(timer);
   }
 
   /*
@@ -329,4 +691,78 @@ export async function deleteCard(formData: FormData): Promise<void> {
 function fileLabel(name: string): string | null {
   const trimmed = name.trim().slice(0, 200);
   return trimmed === "" ? null : trimmed;
+}
+
+/**
+ * Take back a Correction's revision and put the version before it back, decisions and all
+ * (`undo_revision`, slice 1; ADR 0008). Who may is the function's answer: a revision whose
+ * Correction is in the caller's own Thread, still pending. Nothing to report back: the Thread
+ * re-renders, and a card still offering Undo is the answer.
+ */
+export async function undoCorrection(formData: FormData): Promise<void> {
+  const changesetId = String(formData.get("changeset") ?? "");
+  const who = await requireSignedInPerson();
+
+  if (!who || changesetId === "") return;
+
+  const { error } = await who.supabase.rpc("undo_revision", { p_changeset_id: changesetId });
+
+  if (error) console.error("[chat] could not undo a revision", error.code, error.message);
+
+  revalidatePath("/chat");
+}
+
+function isReading(value: string): value is Reading {
+  return (READINGS as readonly string[]).includes(value);
+}
+
+/**
+ * Run one paid call under the deadline, and say whether the deadline is what stopped it.
+ *
+ * Own controller rather than `AbortSignal.timeout`, so that whether the deadline fired is a boolean
+ * this function set and not a claim about which error class the SDK raises through the gateway.
+ * Cleared on every path, including the throwing one: a Server Function that returns with a timer
+ * still armed keeps the invocation alive for no reason.
+ */
+async function bounded(
+  run: (signal: AbortSignal) => Promise<unknown>,
+): Promise<{ ok: true } | { ok: false; thrown: unknown; timedOut: boolean }> {
+  const deadline = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    deadline.abort();
+  }, EXTRACTION_TIMEOUT_MS);
+
+  try {
+    await run(deadline.signal);
+    return { ok: true };
+  } catch (thrown) {
+    return { ok: false, thrown, timedOut };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function capped(thrown: ModelCallCapReached, outcome: CapOutcome): string {
+  return capReachedMessage(thrown.cap, thrown.freesAt, new Date(), thrown.whose, outcome);
+}
+
+/** The Tour's organization, read under RLS, for a row the app writes about it. */
+async function organizationOf(who: Who, tourId: string): Promise<string | null> {
+  const { data, error } = await who.supabase
+    .from("tour")
+    .select("organization_id")
+    .eq("id", tourId)
+    .maybeSingle();
+
+  if (error) console.error("[chat] could not read the tour", error.code, error.message);
+
+  return data?.organization_id ?? null;
+}
+
+async function deleteQuestion(who: Who, id: string): Promise<void> {
+  const { error } = await who.supabase.from("thread_message").delete().eq("id", id);
+
+  if (error) console.error("[chat] could not take a question down", error.code, error.message);
 }

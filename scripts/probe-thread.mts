@@ -9,7 +9,15 @@
  * fail"): the results are in the comments beside them.
  */
 
-import { revisionTarget, summaryOf, type ThreadCard } from "@/lib/tour/thread";
+import {
+  openQuestion,
+  pendingCards,
+  revisionTarget,
+  summaryOf,
+  type ClarificationCard,
+  type SourceCard,
+  type ThreadCard,
+} from "@/lib/tour/thread";
 
 let ran = 0;
 let failed = 0;
@@ -41,8 +49,9 @@ check("the plural of Person is People", summaryOf(["person", "person"]), "2 Peop
 
 /* revisionTarget ------------------------------------------------------------------------------- */
 
-function card(id: string, status: ThreadCard["changeset"]["status"]): ThreadCard {
+function card(id: string, status: SourceCard["changeset"]["status"]): SourceCard {
   return {
+    kind: "source",
     id,
     createdAt: "2026-12-17T20:00:00Z",
     source: { id: `s-${id}`, kind: "text", label: null, preview: id },
@@ -68,6 +77,62 @@ check(
   revisionTarget([card("a", "applied"), card("b", "not-read"), card("c", "discarded")], null),
   null,
 );
+
+/* pendingCards and openQuestion (M2-64) --------------------------------------------------------- */
+
+function question(id: string, typedAnswers: number): ClarificationCard {
+  return {
+    kind: "clarification",
+    id,
+    createdAt: "2026-12-17T20:00:00Z",
+    content: "make it 6pm",
+    aboutId: "a",
+    typedAnswers,
+  };
+}
+
+const correction: ThreadCard = {
+  kind: "correction",
+  id: "r",
+  createdAt: "2026-12-17T20:00:00Z",
+  content: "no, the 4th",
+  state: { status: "live", changesetId: "c-r" },
+};
+
+// A live Correction's card is not a card a Correction revises, even though its revision is pending.
+// Mutated to drop the `kind === "source"` test, the probe died on the Correction card, which has no
+// `changeset` to read: red, though by a TypeError rather than by a wrong answer.
+check(
+  "only Source cards are pending cards",
+  pendingCards([card("a", "proposed"), correction, question("q", 0)]).map((each) => each.id),
+  ["a"],
+);
+check(
+  "a card whose Source is unreadable is not pending",
+  pendingCards([{ ...card("a", "proposed"), source: null }]).map((each) => each.id),
+  [],
+);
+
+// Mutated to return the first clarification rather than the newest: answered "q1".
+check(
+  "the newest open question takes a typed reply",
+  openQuestion([question("q1", 0), card("a", "proposed"), question("q2", 1)])?.id,
+  "q2",
+);
+// Mutated to ignore `afterUnmatched`: answered "q2". Two unmatched replies and it takes only taps.
+check(
+  "a question past its typed replies takes none",
+  openQuestion([card("a", "proposed"), question("q1", 0), question("q2", 2)])?.id,
+  "q1",
+);
+// Mutated to drop the pending check: answered "q2". A question about a card that stopped waiting
+// must not capture the next message, which the reader typed past it (PR #88's review).
+check(
+  "a question about a card no longer pending takes no reply",
+  openQuestion([card("a", "applied"), card("b", "proposed"), question("q2", 0)]),
+  null,
+);
+check("no question: nothing to answer", openQuestion([card("a", "proposed")]), null);
 
 console.log(`\n${ran - failed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

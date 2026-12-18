@@ -1,0 +1,178 @@
+-- M2-64 (#31), slice 2 — a decision written while a Correction revises the version is not lost.
+--
+-- Deferred here from PR #87's review. `revise_changeset` carries each item's approve or reject onto
+-- the revision by reading the version it replaces, and a decision that commits during that read
+-- could land on the superseded version only: the screen said "saved", and the live card had
+-- forgotten it. Two halves, one per order the two writes can come in.
+--
+--   - A decision already being written when the revision starts. `revise_changeset` now locks the
+--     items of the version it replaces before anything else, so it waits for that decision to
+--     commit and then reads it. The function is the slice-1 one verbatim plus that statement, which
+--     is why this file repeats it (a function body is schema, AGENTS.md).
+--
+--   - A decision that starts while the revision holds those locks. It waits on the lock and then
+--     goes ahead, and its policy was checked against a snapshot from before the revision, so
+--     `changeset_item_update_admin`'s "only while proposed" still read `proposed`. A BEFORE UPDATE
+--     trigger asks again: a statement inside a PL/pgSQL function takes a fresh snapshot under READ
+--     COMMITTED, which is PostgREST's level, so it sees the version superseded and the update
+--     matches nothing. The app counts the rows it changed, and says the changeset changed since it
+--     was loaded (PR #87).
+--
+-- `apply_changeset` stamps items while its Changeset is still `proposed` and closes it last
+-- (`20261222120001_correction.sql`), so the trigger never refuses one of its writes.
+
+create or replace function public.revise_changeset(
+  p_changeset_id  uuid,
+  p_correction_id uuid,
+  p_items         jsonb,
+  p_refused       jsonb default '[]'::jsonb
+)
+returns uuid
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_organization_id uuid;
+  v_source_id       uuid;
+  v_status          public.changeset_status;
+  v_revision_id     uuid;
+  v_rows            integer;
+begin
+  -- Read under RLS: `changeset_select_admin` decides, and a caller it does not admit gets the same
+  -- answer as a Changeset that does not exist.
+  select c.organization_id, c.source_id, c.status
+    into v_organization_id, v_source_id, v_status
+    from public.changeset c
+   where c.id = p_changeset_id;
+
+  if v_organization_id is null then
+    raise exception 'No such changeset' using errcode = 'no_data_found';
+  end if;
+
+  -- A closed card is never revised (owner, #31).
+  if v_status <> 'proposed' then
+    raise exception 'This changeset is %, so a Correction cannot revise it', v_status
+      using errcode = 'object_not_in_prerequisite_state';
+  end if;
+
+  if not exists (
+    select 1 from public.correction r where r.id = p_correction_id and r.source_id = v_source_id
+  ) then
+    raise exception 'No such correction on this source' using errcode = 'no_data_found';
+  end if;
+
+  -- Only a Correction in the caller's own Thread revises anything (owner, #31). `thread_message` is
+  -- read under `thread_message_select_own`, so a card for this Correction exists only for the
+  -- Person who wrote it; this is how an invoker body asks "is it mine" without `private`.
+  if not exists (
+    select 1 from public.thread_message m where m.correction_id = p_correction_id
+  ) then
+    raise exception 'That correction is not in your thread' using errcode = 'insufficient_privilege';
+  end if;
+
+  if pg_catalog.jsonb_typeof(p_items) <> 'array' then
+    raise exception 'Items must be a JSON array' using errcode = 'invalid_parameter_value';
+  end if;
+
+  if pg_catalog.jsonb_typeof(p_refused) <> 'array' then
+    raise exception 'Refusals must be a JSON array' using errcode = 'invalid_parameter_value';
+  end if;
+
+  -- Wait for any decision being written on the version being replaced, so the carry-over below
+  -- reads it (PR #87's review, deferred here). A row lock on each item: an UPDATE of one that is
+  -- in flight holds it, so this waits for that to commit, and the INSERT below is a new statement
+  -- with a new snapshot that sees it. The other direction, a decision that starts while this holds
+  -- the locks, is `changeset_item_decided_while_pending` below.
+  perform 1 from public.changeset_item o where o.changeset_id = p_changeset_id for update;
+
+  -- The version being replaced goes first, and only if it is still pending. A row lock, so a second
+  -- revision of the same version waits here and then matches nothing. That is the refusal below
+  -- rather than a second live revision, which the partial unique index would also refuse.
+  update public.changeset
+     set status = 'superseded', updated_at = now()
+   where id = p_changeset_id
+     and status = 'proposed';
+
+  get diagnostics v_rows = row_count;
+
+  if v_rows <> 1 then
+    raise exception 'This changeset changed while it was being revised'
+      using errcode = 'object_not_in_prerequisite_state';
+  end if;
+
+  insert into public.changeset (organization_id, source_id, refused, revises_id, correction_id)
+  values (v_organization_id, v_source_id, p_refused, p_changeset_id, p_correction_id)
+  returning id into v_revision_id;
+
+  -- An item that exactly matches one in the version it replaces keeps that item's decision: the
+  -- same target, the same operation, the same record, the same proposed values (`jsonb` equality
+  -- ignores key order). Anything else comes back undecided, because a decision was about a value
+  -- and this is a different one (owner, #31).
+  --
+  -- EXCEPT AN ITEM THAT NAMES ANOTHER ITEM. `item/<n>` in `proposed` is a reference to item n of
+  -- the same Changeset (M2-04), so two equal values can name different records: a booking at
+  -- `item/0` is at whichever hotel item 0 now creates. Such an item always comes back undecided.
+  -- Found by PR #87's review, which reproduced an approved Show carried onto the wrong Day.
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, target_id, proposed, status)
+  select v_organization_id,
+         v_revision_id,
+         (i ->> 'sort_order')::integer,
+         (i ->> 'operation')::public.changeset_operation,
+         (i ->> 'target')::public.changeset_target,
+         (i ->> 'target_id')::uuid,
+         i -> 'proposed',
+         coalesce((
+           select o.status
+             from public.changeset_item o
+            where o.changeset_id = p_changeset_id
+              and o.target = (i ->> 'target')::public.changeset_target
+              and o.operation = (i ->> 'operation')::public.changeset_operation
+              and o.target_id is not distinct from (i ->> 'target_id')::uuid
+              and o.proposed = i -> 'proposed'
+              and not exists (
+                select 1 from pg_catalog.jsonb_each_text(i -> 'proposed') e
+                 where e.value ~ '^item/[0-9]+$'
+              )
+            order by o.sort_order
+            limit 1
+         ), 'proposed')
+    from pg_catalog.jsonb_array_elements(p_items) i;
+
+  return v_revision_id;
+end;
+$$;
+
+comment on function public.revise_changeset(uuid, uuid, jsonb, jsonb) is
+  'Replaces a pending Changeset with a revision a Correction made, keeping the old one as '
+  'superseded and carrying decisions on exactly matching items (M2-64). Tour admins only, by RLS.';
+
+
+create or replace function private.changeset_item_decided_while_pending()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not exists (
+    select 1 from public.changeset c where c.id = new.changeset_id and c.status = 'proposed'
+  ) then
+    -- Skipped, not raised: the policy's answer to the same question is "matches no rows", and the
+    -- app reads the two the same way.
+    return null;
+  end if;
+
+  return new;
+end;
+$$;
+
+comment on function private.changeset_item_decided_while_pending() is
+  'Skips an update to an item whose Changeset stopped being pending since the statement began '
+  '(M2-64). BEFORE UPDATE on changeset_item.';
+
+create trigger changeset_item_decided_while_pending
+  before update on public.changeset_item
+  for each row
+  execute function private.changeset_item_decided_while_pending();
