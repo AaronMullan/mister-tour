@@ -805,11 +805,12 @@ function lookLabel(look: LookReason): string {
  * than against the reader's memory of the email (M2-65, slice 2 of #32). Not a link into the Source
  * pane: the owner asked for the words here, where the value is.
  *
- * **What the quote is worth depends on the Source.** From a text Source it was found in the Source
- * before it was stored (`groundQuotes`), so it is the Source's words. From a picture or a PDF it is
- * the model's reading of them and nothing checked it, so it says so. A text Source's item with no
- * quote either had none or quoted words that are not there, and both were marked unsure, so the
- * reader is told to go to the Source instead.
+ * **What the quote is worth depends on the Source.** From a text Source it was found in the Source,
+ * in one piece and case and all, before it was stored (`groundQuotes`), so it is the Source's words
+ * up to spacing and quote marks. From a picture or a PDF it is the model's reading of them and
+ * nothing checked it, so it says so. A text Source's item with no quote either had none or quoted
+ * words that are not there, and both were marked unsure, so the reader is told to go to the Source
+ * instead.
  */
 function SourceQuote({
   quote,

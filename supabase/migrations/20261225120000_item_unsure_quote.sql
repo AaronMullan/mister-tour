@@ -9,15 +9,17 @@
 -- TWO COLUMNS AND NOT TWO KEYS IN `proposed`. `apply_changeset` writes every key of `proposed` as a
 -- column of `target`, so a key there that is not a column is refused at apply time.
 --
--- `unsure` IS NOT DEFAULTED BY THE FUNCTIONS. The column default is for the rows written before this
--- migration, which no model was asked about. An item written from now on must say, so both functions
--- below pass `i ->> 'unsure'` through as it came and an item without one fails the NOT NULL rather
--- than arriving as "sure". The failure is loud, the alternative is a must-look item quietly approved
--- with the set.
+-- AN ITEM THAT DOES NOT SAY IS UNSURE. The column default, false, is for the rows written before
+-- this migration, which no model was asked about. An item written through either function below
+-- without `unsure` is stored as unsure, so it is put in front of the reader rather than approved with
+-- the set. Not refused, which the first version of this did: that left no safe order to deploy in
+-- (PR #92's review). With the migration first, the code still running knows nothing of `unsure`,
+-- and every extraction it made would have failed; this way its items each ask for a look until the
+-- new code is live. So: push this migration, then merge.
 --
 -- `source_quote` is null when there is none to show: the model gave none, or the extraction found the
 -- quote is not in a text Source and dropped it rather than show the reader words nobody wrote
--- (`checkQuote` in `src/lib/tour/extract.ts`, which then marks the item unsure). 600 characters is
+-- (`groundQuotes` in `src/lib/tour/extract.ts`, which then marks the item unsure). 600 characters is
 -- `MAX_QUOTE` in that file, which cuts a longer quote to fit before it gets here.
 --
 -- Both function bodies are the previous ones verbatim plus the two columns, which is why this file
@@ -81,7 +83,7 @@ begin
   values (v_organization_id, p_source_id, p_refused)
   returning id into v_changeset_id;
 
-  -- `unsure` as it came, never coalesced: an item without one fails NOT NULL (see the header).
+  -- An item that does not say is unsure (see the header).
   insert into public.changeset_item
     (organization_id, changeset_id, sort_order, operation, target, target_id, proposed,
      unsure, source_quote)
@@ -92,7 +94,7 @@ begin
          (i ->> 'target')::public.changeset_target,
          (i ->> 'target_id')::uuid,
          i -> 'proposed',
-         (i ->> 'unsure')::boolean,
+         coalesce((i ->> 'unsure')::boolean, true),
          i ->> 'source_quote'
     from pg_catalog.jsonb_array_elements(p_items) i;
 
@@ -221,7 +223,7 @@ begin
             order by o.sort_order
             limit 1
          ), 'proposed'),
-         (i ->> 'unsure')::boolean,
+         coalesce((i ->> 'unsure')::boolean, true),
          i ->> 'source_quote'
     from pg_catalog.jsonb_array_elements(p_items) i;
 

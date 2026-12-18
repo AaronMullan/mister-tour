@@ -2567,39 +2567,38 @@ async function extract(
  */
 export const MAX_QUOTE = 600;
 
-/** What a quote and a Source are compared as: spacing, case and typographic quotes ignored. */
+/**
+ * What a quote and a Source are compared as: runs of spacing, typographic quote marks, and the
+ * `> ` a Correction's lines carry in front of the model (`correctionsBlock`), and nothing else.
+ *
+ * **Case and every other character count**, because the quote shown is the model's text and not
+ * the Source's. Folding case let "Confirmation XK9PQ7" stand under "From the source" for a Source
+ * reading `Xk9pQ7`, beside the same wrong value, which is the error the quote is there to catch
+ * (PR #92's review). Measured on that pass's eval Sources before this was changed: of 123 stored
+ * quotes, the case-sensitive comparison missed none that the folded one found, bar the one with an
+ * ellipsis below.
+ */
 function comparable(text: string): string {
   return text
-    .normalize("NFKC")
+    .replace(/^[ \t]*> ?/gm, "")
     .replace(/[\u2018\u2019\u201B\u2032]/g, "'")
     .replace(/[\u201C\u201D\u201F\u2033]/g, '"')
     .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
+    .trim();
 }
 
 /**
- * Whether `quote` is in one of `texts`. An ellipsis the model left in despite being told not to is
- * read as a gap, so each piece has to be found, in order, in the same text.
+ * Whether `quote` is in one of `texts`, in one piece.
+ *
+ * **An ellipsis is not read as a gap.** It was, and "Doors at 8...30" then passed against "Doors at
+ * 8. Set at 9:30.", a time the Source never gives (PR #92's review). A quote joining two passages
+ * is not found, so its item gets a look without it, which is what the prompt asks for anyway.
  */
 export function quoteIsIn(quote: string, texts: readonly string[]): boolean {
-  const pieces = quote
-    .split(/\.\.\.|\u2026/)
-    .map(comparable)
-    .filter((piece) => piece !== "");
+  const needle = comparable(quote);
+  if (needle === "") return false;
 
-  if (pieces.length === 0) return false;
-
-  return texts.some((text) => {
-    const haystack = comparable(text);
-    let from = 0;
-    for (const piece of pieces) {
-      const at = haystack.indexOf(piece, from);
-      if (at === -1) return false;
-      from = at + piece.length;
-    }
-    return true;
-  });
+  return texts.some((text) => comparable(text).includes(needle));
 }
 
 export type GroundedQuotes = {

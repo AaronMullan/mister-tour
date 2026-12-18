@@ -61,10 +61,17 @@ check("a quote copied exactly is kept", one("Doors at 7:30, set at 9.", [EMAIL])
 });
 
 check(
-  "spacing, case and typographic quotes do not count against it",
-  one('set at 9. curfew is 11 SHARP. the "green room"', [EMAIL]),
-  { quote: 'set at 9. curfew is 11 SHARP. the "green room"', unsure: false },
+  "spacing and typographic quote marks do not count against it",
+  one('set at 9. Curfew is 11 sharp. The "green room"', [EMAIL]),
+  { quote: 'set at 9. Curfew is 11 sharp. The "green room"', unsure: false },
 );
+
+// The quote shown is the model's text, so a different case is different words (PR #92's review).
+// Mutation: the comparison as first shipped, lower-casing both sides, answered the quote kept.
+check("a quote in another case is not the Source's words", one("doors at 7:30", [EMAIL]), {
+  quote: null,
+  unsure: true,
+});
 
 // Mutation: `const missing = false` answered `{"quote":"Doors at 8:30","unsure":false}`.
 check(
@@ -104,17 +111,21 @@ check(
   },
 );
 
+// Not a gap (PR #92's review): this joins "Doors at 8" to the set's ":30". Mutation: the
+// split-on-ellipsis comparison as first shipped answered true.
 check(
-  "pieces either side of an ellipsis are found in order",
-  quoteIsIn("Doors at 7:30 … 11 sharp", [EMAIL]),
-  true,
+  "a quote stitched across an ellipsis is not found",
+  quoteIsIn("Doors at 8...30", ["Doors at 8. Set at 9:30."]),
+  false,
 );
 
-// Mutation: dropping `from = at + piece.length` (searching each piece from 0) answered true.
-check("pieces out of order are not", quoteIsIn("11 sharp... Doors at 7:30", [EMAIL]), false);
-
-// Mutation: returning true for no pieces answered true.
-check("an ellipsis alone is not a quote", quoteIsIn("…", [EMAIL]), false);
+// A Correction reaches the model with `> ` before each line (`correctionsBlock`). Mutation:
+// dropping the `> ` replace in `comparable` answered false.
+check(
+  "a Correction quoted with its > markers is found",
+  quoteIsIn("> No —\n> make it 8.", [EMAIL, "No —\nmake it 8."]),
+  true,
+);
 
 const long = `${"Curfew is 11 sharp. ".repeat(40)}`.trim();
 const cut = one(long, [long]).quote ?? "";

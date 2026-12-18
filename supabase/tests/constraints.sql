@@ -1387,19 +1387,21 @@ begin
                                'Refusals must be a JSON array', outcome);
 
   /*
-   * M2-65's second slice: an item says whether the extraction was unsure of it, and an item that
-   * does not say is refused rather than read as sure — `unsure` would otherwise put it with the set,
-   * unseen. Mutation: `coalesce((i ->> 'unsure')::boolean, false)` in `create_changeset` answered
-   * 'accepted'.
+   * M2-65's second slice: an item that does not say whether the extraction was unsure of it is
+   * stored as unsure, so it asks for a look rather than going with the set unseen. Not refused: that
+   * left no safe deploy order (PR #92's review). Mutation: `coalesce(…, false)` in
+   * `create_changeset` answered 'false'.
    */
+  declare
+    made uuid;
   begin
-    perform public.create_changeset(src, jsonb_build_array(jsonb_build_object(
+    made := public.create_changeset(src, jsonb_build_array(jsonb_build_object(
       'sort_order', 0, 'operation', 'create', 'target', 'venue',
       'proposed', jsonb_build_object('name', 'Said Nothing'))));
-    outcome := 'accepted';
-  exception when not_null_violation then outcome := 'refused';
+    select ci.unsure::text into outcome from public.changeset_item ci where ci.changeset_id = made;
+    delete from public.changeset where id = made;
   end;
-  insert into _results values ('An item that does not say whether it is unsure', 'refused', outcome);
+  insert into _results values ('An item that does not say whether it is unsure', 'true', outcome);
 
   declare
     made uuid;
