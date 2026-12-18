@@ -63,7 +63,10 @@ A single advance email can describe a flight, a hotel and a schedule change, and
 refer to each other and to records that already exist. So extraction is **one model call**,
 given the tour's existing records as context. It proposes operations that refer to those records
 by id ([ADR 0003](docs/adr/0003-one-grounded-extraction-call-behind-an-approved-changeset.md)).
-Nothing is written until a person approves each item of the resulting **Changeset**.
+Nothing is written until a person approves the resulting **Changeset**. It is approved as a set
+in one action, but the items where an error is quiet (times, dates, confirmation, flight, phone and
+room numbers, and any edit to an existing record) each need their own approval first
+([ADR 0006](docs/adr/0006-chat-is-a-conversation-of-proposals.md)).
 
 That call can be made again. A message about a pending card in `/chat` is a **Correction**: a fresh
 grounded call over the Source and every Correction so far, whose result replaces the pending

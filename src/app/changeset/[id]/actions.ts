@@ -5,12 +5,13 @@ import { revalidatePath } from "next/cache";
 
 import { requireSignedInPerson, type SignedInPerson } from "@/lib/auth/person";
 import { CHANGESET_ITEM_STATUSES, type ChangesetItemStatus } from "@/lib/supabase/types";
+import { type ReviewItem, setApproval } from "@/lib/tour/changeset-review";
 
 import type { WriteState } from "./write-state";
 
 /**
  * What this screen writes: a decision on one item, a decision on the rest, and the apply (M2-05,
- * M2-06).
+ * M2-06), which since M2-65 approves the set as it writes.
  *
  * **The first two do not touch the tour and the third is the only thing in the app that does.** A
  * decision moves `changeset_item.status` and nothing else; `applied_at` and `applied_id` are set by
@@ -199,13 +200,23 @@ export async function rejectRemaining(
 }
 
 /**
- * WRITE N CHANGES — the artboard's footer button, and the only thing in this app that writes an
- * approved proposal to the tour (M2-06).
+ * WRITE N CHANGES — the footer button, and the only thing in this app that writes an approved
+ * proposal to the tour (M2-06). Since M2-65 it approves the set as it writes.
  *
- * **All of it happens in `public.apply_changeset`**, which is where it has to happen: PostgREST
- * gives one statement per request, and this is up to eight tables in one act. Halfway through is
- * the state that must not exist — a booking written against a Day whose creation failed is worse
- * than nothing written, because nobody is told to look for it.
+ * **What it approves.** Every undecided item that does not need a look, which is `setApproval`'s
+ * `routine` in `src/lib/tour/changeset-review.ts`. Items that need a look are decided one by one,
+ * and while any is undecided `apply_changeset` refuses and nothing is approved or written. So the
+ * must-look rule is enforced here, against items read back under RLS, and not by which buttons the
+ * screen draws: a POST naming a must-look item's id does not approve it.
+ *
+ * **The form names the items too, and only those are approved.** The reader approves what they saw.
+ * If another tab put a rejected item back to undecided since this one loaded, it is not on the form,
+ * so it stays undecided and the write is refused with the database's sentence about it, rather than
+ * approving something this reader saw as rejected.
+ *
+ * **One transaction, in `public.approve_and_apply_changeset`**, so a refused write approves nothing:
+ * the reader is looking at the screen they pressed the button on, and an error should not change it.
+ * Its migration says why this is not two requests.
  *
  * **This does not use `write` above**, and the difference is what the two are listening for. A
  * decision is an `UPDATE` that RLS can refuse by matching zero rows and reporting success, so that
@@ -234,7 +245,32 @@ export async function applyChangeset(
     return { status: "refused", message: REFUSED };
   }
 
-  const { error } = await who.supabase.rpc("apply_changeset", { p_changeset_id: changesetId });
+  const seen = new Set(
+    formData.getAll("item_id").filter((value): value is string => typeof value === "string"),
+  );
+
+  /*
+   * The items as they stand, read under RLS. A reader who may not review this Changeset reads no
+   * items, approves nothing, and is then refused by `apply_changeset`'s own read, so there is no
+   * separate check here. A failed read is not treated as "no items": that would write the
+   * Changeset with only what was already approved.
+   */
+  const { data: items, error: readError } = await who.supabase
+    .from("changeset_item")
+    .select("id, sort_order, operation, target, target_id, proposed, status, applied_at")
+    .eq("changeset_id", changesetId);
+
+  if (readError) {
+    console.error("[changeset] could not read items to apply", readError.code, readError.message);
+    return { status: "failed", message: FAILED };
+  }
+
+  const routine = setApproval((items ?? []) as ReviewItem[]).routine.filter((id) => seen.has(id));
+
+  const { error } = await who.supabase.rpc("approve_and_apply_changeset", {
+    p_changeset_id: changesetId,
+    p_item_ids: routine,
+  });
 
   if (error) {
     console.error("[changeset] apply failed", error.code, error.message);

@@ -24,6 +24,7 @@ import {
   NUMERIC_COLUMNS,
   REFERENCE_COLUMNS,
   type RefusedProposal,
+  type TimeOrDateColumn,
   type ZoneColumn,
 } from "./extract";
 
@@ -1343,7 +1344,7 @@ export function describeItem(
 
   /*
    * A forward reference to an item the human has just rejected. M2-06 owns what applying that does;
-   * saying it here is the point of reviewing item by item at all, because the two cards are
+   * saying it here is the point of the review screen at all, because the two cards are
    * frequently not on screen together and approving the second alone is silently incomplete.
    */
   for (const [column, referencedTarget] of references) {
@@ -1548,6 +1549,95 @@ export function countDecisions(items: ReviewItem[]): ReviewCounts {
     approved,
     rejected,
     undecided: items.length - approved - rejected,
+  };
+}
+
+/* Which items need a look (M2-65) ----------------------------------------------------------------- */
+
+/**
+ * The columns where an error is quiet, so an item proposing one needs its own decision before the
+ * set is approved (ADR 0006). A fixed list in code, by the ADR's own words.
+ *
+ * - **Times and dates**: every `_local` column, a Day's `date`, and the two after-midnight offsets,
+ *   which decide which night a time falls on. `_EveryTimeColumnNeedsALook` below asserts this part
+ *   covers every proposable column of that shape.
+ * - **Confirmation and flight numbers**: `confirmation_code` on a booking, and `reference` on Travel,
+ *   which is where a flight number goes (`AS 1129`). Neither name is a column on any other target.
+ * - **Phone numbers and room numbers**: `phone` on a Person and `room` on a booking's Assignment. The
+ *   owner added these on 2026-12-18 (#32): a swapped digit there is as plausible as in a
+ *   confirmation number. Names, addresses and Assignments themselves are an accepted risk, because
+ *   a wrong name or a wrong person is easy to spot.
+ *
+ * Read against `information_schema` on 2026-12-18: `reference` is on `travel` only, `room` on
+ * `accommodation_booking_person` only, `phone` on `person` only, `confirmation_code` on
+ * `accommodation_booking` only.
+ */
+const MUST_LOOK_COLUMN_NAMES = [
+  "date",
+  "starts_at_local",
+  "ends_at_local",
+  "day_offset",
+  "depart_at_local",
+  "arrive_at_local",
+  "arrive_day_offset",
+  "check_in_local",
+  "check_out_local",
+  "confirmation_code",
+  "reference",
+  "phone",
+  "room",
+] as const;
+
+const MUST_LOOK_COLUMNS: ReadonlySet<string> = new Set(MUST_LOOK_COLUMN_NAMES);
+
+export type _EveryTimeColumnNeedsALook = Assert<
+  [Exclude<TimeOrDateColumn, (typeof MUST_LOOK_COLUMN_NAMES)[number]>] extends [never]
+    ? true
+    : false
+>;
+
+/**
+ * Whether an item needs its own decision before the set can be approved, and why.
+ *
+ * An edit (`operation` is `update`; nothing proposes a delete) always does, whatever it touches: ADR 0006 lists "any edit to an existing
+ * record", because it changes something a crew may already be acting on. A create needs one when it
+ * proposes a value in a must-look column. A null there proposes nothing to check, so it does not
+ * count; neither does an empty string, which the screen draws as nothing.
+ *
+ * `columns` is in the order the item's own `proposed` lists them, which is not the screen's order;
+ * the card reads it as a set.
+ */
+export type LookReason = { edit: boolean; columns: string[] };
+
+export function lookReason(item: ReviewItem): LookReason | null {
+  const columns = Object.entries(item.proposed)
+    .filter(
+      ([column, value]) =>
+        MUST_LOOK_COLUMNS.has(column) && value !== null && value !== undefined && value !== "",
+    )
+    .map(([column]) => column);
+  const edit = item.operation !== "create";
+
+  return edit || columns.length > 0 ? { edit, columns } : null;
+}
+
+/**
+ * What the WRITE button can do with a pending Changeset (M2-65).
+ *
+ * `toLook` is the must-look items nobody has decided yet: while any are left, nothing is written.
+ * `routine` is the undecided items that do not need a look, which WRITE approves as it writes. So
+ * the number written is `approved + routine.length`, where `approved` counts items already approved
+ * one by one, must-look or not.
+ */
+export type SetApproval = { toLook: number; routine: string[]; approved: number };
+
+export function setApproval(items: ReviewItem[]): SetApproval {
+  const undecided = items.filter((item) => item.status === "proposed");
+
+  return {
+    toLook: undecided.filter((item) => lookReason(item) !== null).length,
+    routine: undecided.filter((item) => lookReason(item) === null).map((item) => item.id),
+    approved: items.filter((item) => item.status === "approved").length,
   };
 }
 

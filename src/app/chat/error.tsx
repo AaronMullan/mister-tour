@@ -50,7 +50,7 @@ export default function ChatError({
         <p className="text-dim text-15 max-w-125 text-pretty">
           It did not reach the tour, or it did and the answer did not come back. Nothing has been
           approved and nothing has been written to the tour either way — that only happens when you
-          say so, item by item.
+          say so.
         </p>
         <p className="text-dim text-15 max-w-125 text-pretty">
           Reload and look at your thread. If what you sent has no card there, send it again.

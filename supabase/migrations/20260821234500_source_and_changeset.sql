@@ -2,8 +2,9 @@
 --
 -- docs/adr/0003 is the decision this schema exists to serve, and it makes three demands that are
 -- not obvious from the table names. Extraction is ONE model call over one Source, so a Source is
--- the unit and a Changeset hangs off it. Nothing is written until a human approves it ITEM BY
--- ITEM, so a proposal has to be an addressable row with its own decision on it. And "every
+-- the unit and a Changeset hangs off it. Nothing is written until a human approves it, and any
+-- single item may be rejected (approved item by item until M2-65 made it a set, docs/adr/0006), so
+-- a proposal has to be an addressable row with its own decision on it. And "every
 -- written record retains a reference to its Source", so the tables extraction can write each gain
 -- a `source_id`.
 --
@@ -151,8 +152,9 @@ create index source_created_by_organization_id_idx
   where created_by is not null;
 
 -- Changeset ------------------------------------------------------------------------------------
--- The set of creations and edits proposed from one Source, reviewed item by item before anything
--- is written.
+-- The set of creations and edits proposed from one Source, reviewed before anything is written.
+-- The COMMENT below said "item by item" and was corrected in
+-- `20261224120000_approve_and_apply.sql` (M2-65).
 --
 -- WHY NOT `unique (source_id)`. A Source may be extracted more than once — the prompt changes, a
 -- call times out, M2-10's eval set replays the same email — and a Changeset that has been reviewed

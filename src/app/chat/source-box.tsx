@@ -612,7 +612,7 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
                   : "Reading the tour, then the source. This takes a few seconds."
               : text.trim().length >= COUNT_FROM
                 ? `${text.trim().length.toLocaleString("en-GB")} of ${MAX_SOURCE_CHARACTERS.toLocaleString("en-GB")} characters.`
-                : "Nothing is written until you approve it, item by item."}
+                : "Nothing is written until you approve it."}
       </p>
     </form>
   );
