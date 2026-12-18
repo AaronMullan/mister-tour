@@ -1,17 +1,17 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { PastedAt } from "@/components/pasted-at";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { openChangesets } from "@/lib/tour/changeset-list";
 import { dateRangeLabel, todayEverywhere } from "@/lib/tour/dates";
 import { chosenTourId } from "@/lib/tour/chosen-tour";
 import { tourToOpen } from "@/lib/tour/day-list";
 import { canAdminTour } from "@/lib/tour/source";
+import { THREAD_LIMIT, readThread } from "@/lib/tour/thread";
 
-import { ArrowRightIcon } from "../icons";
 import { TourHeader, TourNav } from "../tour-chrome";
+import { ScrollToEnd } from "./scroll-to-end";
 import { SourceBox } from "./source-box";
+import { ThreadCardView } from "./thread-card";
 
 /**
  * Where an email or a photograph becomes a proposal (M2-07, M2-08) — the CHAT tab, and the front of
@@ -43,8 +43,13 @@ import { SourceBox } from "./source-box";
  * nothing else was invented. What the drawing does not cover is written out in `source-box.tsx`.
  *
  * **Read entirely through RLS** (docs/adr/0002). The Tour query is the Tour view's own, so a reader
- * on no Tour reaches the same empty state by the same route, and `openChangesets` is scoped by
- * `changeset_select_admin` before this screen scopes it to a Tour.
+ * on no Tour reaches the same empty state by the same route, and the Thread is the reader's own by
+ * `thread_message_select_own` before this screen scopes it to a Tour.
+ *
+ * **A Thread since M2-63** (docs/adr/0006): the cards for the Sources this reader dropped in, oldest
+ * first, with the box under the newest. It replaced a list of the Tour's Changesets still to decide,
+ * which was every admin's; another admin's open Changeset is now reached from `/sources`, linked at
+ * the foot of the screen.
  */
 
 export const metadata: Metadata = {
@@ -98,9 +103,9 @@ export default async function ChatPage() {
    * Neither depends on the other, and the second is a round trip nobody should watch happen after
    * the first.
    */
-  const [mayAdd, open] = await Promise.all([
+  const [mayAdd, thread] = await Promise.all([
     canAdminTour(supabase, tour.id),
-    openChangesets(supabase, tour.id),
+    readThread(supabase, tour.id),
   ]);
 
   return (
@@ -123,7 +128,42 @@ export default async function ChatPage() {
       </div>
 
       <div className="px-gutter flex flex-col gap-8 py-6">
+        {/*
+          Said rather than dropped, as the list this replaced did: the oldest cards are the ones off
+          the top, and `/sources` has every one of them.
+        */}
+        {thread?.older && (
+          <p className="text-dim text-13 text-pretty">
+            Only the latest {THREAD_LIMIT} are shown here. Every source is on{" "}
+            <Link href="/sources" className="text-blue">
+              the sources list
+            </Link>
+            .
+          </p>
+        )}
+
+        {thread !== null && thread.cards.length > 0 && (
+          <ol aria-label="Your thread" className="flex flex-col gap-3">
+            {thread.cards.map((card) => (
+              <ThreadCardView key={card.id} card={card} />
+            ))}
+          </ol>
+        )}
+
+        {/*
+          A failed read says so, rather than drawing an empty Thread over a reader who has cards.
+          The box is still drawn under it: sending does not depend on reading.
+        */}
+        {thread === null && (
+          <p className="border-rule bg-panel text-ink-soft text-15 border p-4 text-pretty">
+            Couldn&rsquo;t load your thread. Reload and it will most likely be here.
+          </p>
+        )}
+
         {mayAdd === "yes" && <SourceBox tourId={tour.id} />}
+
+        {/* A chat opens at its newest message, which is the bottom of the Thread. */}
+        {thread !== null && thread.cards.length > 0 && <ScrollToEnd />}
 
         {/*
           A member of the tour reads every Day on it and may add to none of them — Sources are
@@ -151,56 +191,6 @@ export default async function ChatPage() {
           </p>
         )}
 
-        {open.changesets.length > 0 && (
-          <section className="flex flex-col gap-3">
-            <h2 className="font-label text-blue text-13 tracking-22 font-bold uppercase">
-              Still to decide
-            </h2>
-
-            <ul className="flex flex-col">
-              {open.changesets.map((changeset) => (
-                <li key={changeset.id} className="border-rule border-t last:border-b">
-                  <Link
-                    href={`/changeset/${changeset.id}`}
-                    className="h-touch text-ink flex items-center gap-3 py-2"
-                  >
-                    <span className="flex min-w-0 grow flex-col gap-0.5">
-                      <span className="text-15 truncate">{changeset.label ?? "Pasted text"}</span>
-                      <span className="text-dim text-12 font-mono">
-                        {changeset.undecided} of {changeset.items}{" "}
-                        {changeset.items === 1 ? "change" : "changes"} undecided
-                      </span>
-                    </span>
-                    {/*
-                      "added" for every kind, as `/sources` and the review screen also say it. A
-                      file was never "pasted" (M2-09), and since M2-62 a `text` Source may have been
-                      typed rather than pasted, so the one word true of all of them is this. The instant is the Changeset's rather than the Source's, which
-                      is within a second of it and is what this list is ordered by.
-                    */}
-                    <PastedAt at={changeset.createdAt} verb="added" />
-                    <span className="text-blue shrink-0">
-                      <ArrowRightIcon size={16} />
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-
-            {/*
-              Said rather than dropped. `created_at desc` puts the oldest abandoned queue off the
-              bottom first, which is exactly the one somebody has forgotten — so a silent cap would
-              hide the rows this list exists for. Where the rest live is the Sources inbox (M2-02),
-              linked at the foot of this screen for anybody the policy has not already said no to.
-            */}
-            {open.older && (
-              <p className="text-dim text-13 text-pretty">
-                Older ones aren&rsquo;t shown. They are still there, and still reachable by their
-                own link.
-              </p>
-            )}
-          </section>
-        )}
-
         {/*
           The way to the Sources inbox (M2-02), withheld from a member and NOT from `unknown` — which
           is the opposite of what the box beside it does, and the difference is worth the sentence.
@@ -213,8 +203,9 @@ export default async function ChatPage() {
 
           The first version drew it on `yes` alone under a comment saying the inbox was "linked below
           whether or not this line appears", which a review caught: an admin whose RPC blipped still
-          saw the still-to-decide list, because `changeset_select_admin` had answered, and had no way
-          from there to the rest.
+          saw the list of open Changesets this screen had then, because `changeset_select_admin` had
+          answered, and had no way from there to the rest. Since M2-63 this link is also the way to
+          another admin's open Changeset, which the Thread does not show.
         */}
         {mayAdd !== "no" && (
           <Link href="/sources" className="text-blue text-14">

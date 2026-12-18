@@ -124,7 +124,7 @@ export function SourceBox({ tourId }: { tourId: string }) {
    * are the same object and the sync below is skipped by design. So the notice would appear over an
    * empty box, on the connection this progressive enhancement exists for.
    */
-  const [text, setText] = useState(state.status === "idle" ? "" : state.text);
+  const [text, setText] = useState("text" in state ? state.text : "");
   const [answered, setAnswered] = useState(state);
   /** What the reader picked, mirrored out of the input so the row below can name it. */
   const [chosen, setChosen] = useState<File | null>(null);
@@ -147,8 +147,14 @@ export function SourceBox({ tourId }: { tourId: string }) {
   if (answered !== state) {
     setAnswered(state);
 
-    if (state.status !== "idle") {
+    /*
+     * A failure hands the reader's text back; `sent` empties the box, because what was in it is now
+     * the card above it (M2-63).
+     */
+    if ("text" in state) {
       setText(state.text);
+    } else if (state.status === "sent") {
+      setText("");
     }
 
     /*
@@ -270,7 +276,7 @@ export function SourceBox({ tourId }: { tourId: string }) {
     >
       <input type="hidden" name="tour" value={tourId} />
 
-      {state.status !== "idle" && (
+      {"message" in state && (
         <p
           ref={notice}
           tabIndex={-1}
