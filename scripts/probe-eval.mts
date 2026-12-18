@@ -59,7 +59,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@supabase/supabase-js";
 
 import type { Database } from "@/lib/supabase/database.types";
-import { extractChangeset, type ServedBy } from "@/lib/tour/extract";
+import { extractChangeset, reviseChangeset, type ServedBy } from "@/lib/tour/extract";
 import { type GroundingDay, groundingRows } from "@/lib/tour/grounding";
 import { bookingsForNight } from "@/lib/tour/nights";
 
@@ -477,6 +477,7 @@ async function runOnce(
   supabase: SupabaseClient<Database>,
   tourId: string,
   organizationId: string,
+  personId: string,
   probe: EvalCase,
 ): Promise<RunOutcome> {
   const blank = { input: null, output: null, cacheRead: null };
@@ -489,6 +490,13 @@ async function runOnce(
       kind: "text",
       label: `${LABEL} ${probe.id}`,
       content: probe.source,
+      /*
+       * Only a case with Corrections puts its Source in the probe account's Thread, because a
+       * Correction is refused on a Source that is not in its writer's own Thread (M2-64,
+       * `correction_insert_own_thread`), and the card is written by the trigger on `source` only
+       * when `created_by` is the writer. The sweep by label takes the cards with the Sources.
+       */
+      created_by: probe.corrections ? personId : null,
     })
     .select("id")
     .single();
@@ -515,8 +523,40 @@ async function runOnce(
       now: probe.now ? new Date(probe.now) : new Date(),
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
-    result = { items: extraction.items, refused: extraction.refused };
-    served = extraction.servedBy;
+    let current = extraction;
+
+    /*
+     * A Correction case (M2-64) is graded on the last revision, made the way `/chat` makes one: the
+     * Correction is written, then the pending version is revised from it. One extraction plus one
+     * call per Correction, and only the last is what the assertions read.
+     */
+    for (const content of probe.corrections ?? []) {
+      const written = await supabase
+        .from("correction")
+        .insert({
+          organization_id: organizationId,
+          tour_id: tourId,
+          source_id: source.data.id,
+          content,
+          created_by: personId,
+        })
+        .select("id")
+        .single();
+
+      if (written.error) {
+        throw new Error(`[eval] could not write the correction: ${written.error.message}`);
+      }
+
+      current = await reviseChangeset(supabase, {
+        changesetId: current.changesetId,
+        correctionId: written.data.id,
+        now: probe.now ? new Date(probe.now) : new Date(),
+        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+      });
+    }
+
+    result = { items: current.items, refused: current.refused };
+    served = current.servedBy;
   } catch (thrown) {
     /*
      * Three outcomes wearing one exception, and telling them apart is most of what this block is
@@ -639,11 +679,25 @@ async function main(): Promise<void> {
 
   const ground = await requireFixture(supabase, tourId);
 
+  // Whose Thread a Correction case's Source goes in: the probe account's own Person (M2-64).
+  const claims = await supabase.auth.getClaims();
+  const me = await supabase
+    .from("person")
+    .select("id")
+    .eq("auth_user_id", String(claims.data?.claims?.sub ?? ""))
+    .eq("organization_id", tour.data.organization_id)
+    .single();
+  if (me.error) throw me.error;
+  const personId = me.data.id;
+
   const swept = await supabase.from("source").delete().like("label", `${LABEL}%`).select("id");
   if (swept.error) throw swept.error;
 
+  // A Correction case is one call for the Source and one per Correction (M2-64).
+  const perRun = chosen.reduce((sum, probe) => sum + 1 + (probe.corrections?.length ?? 0), 0);
+
   console.log(
-    `${chosen.length} case(s) × ${runs} run(s) = ${chosen.length * runs} model calls, ` +
+    `${chosen.length} case(s) × ${runs} run(s) = ${perRun * runs} model calls, ` +
       `against ${ground.days} days and ${ground.events} events` +
       (swept.data.length > 0 ? `, after sweeping ${swept.data.length} earlier eval source(s)` : ""),
   );
@@ -702,7 +756,7 @@ async function main(): Promise<void> {
         if (calls > 0) await pause(attempt === 0 ? BETWEEN_CALLS_MS : RETRY_MS);
         calls += 1;
 
-        outcome = await runOnce(supabase, tourId, tour.data.organization_id, probe);
+        outcome = await runOnce(supabase, tourId, tour.data.organization_id, personId, probe);
 
         // Answered — kept, whatever it says. Only a call that produced nothing is attempted again.
         if (!outcome.broke) break;

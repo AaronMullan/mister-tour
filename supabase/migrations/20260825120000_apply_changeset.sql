@@ -17,7 +17,8 @@
 --
 -- SECURITY INVOKER, AND IT IS THE DECISION IN THIS FILE.
 --
--- Every other function this repo puts in `public` is `security definer`, because each has a rule of
+-- Every other function this repo put in `public` was `security definer` (M2-64's `revise_changeset`
+-- and `undo_revision` are invoker since, for this file's reason), because each has a rule of
 -- its own to enforce that no policy expresses — who may mint a Share Link, who may claim an invite.
 -- This one has no such rule. It writes `day`, `event`, `venue`, `accommodation`,
 -- `accommodation_booking`, `travel`, `person` and `venue_person`, and who may write each of those

@@ -167,9 +167,10 @@ const KIND_LABEL: Record<InboxSource["kind"], string> = {
 /**
  * What became of one Changeset, as a link's worth of words.
  *
- * The three statuses are not three shades of the same thing: `proposed` is work outstanding and
- * says how much, `applied` is a record of what was written, and `discarded` is a decision somebody
- * made. Only the first is a reason to press the link today, which is why only it carries a count.
+ * The statuses are not shades of the same thing: `proposed` is work outstanding and says how much,
+ * `applied` is a record of what was written, and `discarded` is a decision somebody made.
+ * `superseded` and `undone` (M2-64) are versions a Correction replaced or the reader took back. Only
+ * `proposed` is a reason to press the link today, which is why only it carries a count.
  *
  * **A Changeset with no items at all is the fourth case, and this screen is where it was first
  * seen.** The general sentence rendered it as "0 changes · all decided, none written yet", which
@@ -197,6 +198,10 @@ function describe(changeset: InboxChangeset): string {
     return changeset.items === 0 ? "Applied, empty" : `${changes} · applied`;
   if (changeset.status === "discarded")
     return changeset.items === 0 ? "Discarded, empty" : `${changes} · discarded`;
+  // A version a Correction replaced, and a revision the reader took back (M2-64). Both are kept
+  // as a record and neither is the card's live version, which is why they say so.
+  if (changeset.status === "superseded") return `${changes} · replaced by a correction`;
+  if (changeset.status === "undone") return `${changes} · correction undone`;
 
   if (changeset.items === 0) {
     return changeset.refusals > 0

@@ -2081,6 +2081,162 @@ export async function extractChangeset(
   supabase: SupabaseClient<Database>,
   { sourceId, now, signal }: { sourceId: string; now: Date; signal?: AbortSignal },
 ): Promise<Extraction> {
+  return extract(supabase, { sourceId, now, signal, revision: null });
+}
+
+/**
+ * Revise a pending Changeset from a Correction (M2-64, #31; docs/adr/0006): **one fresh extraction
+ * from the original Source, every Correction so far and the Tour's current records**, written as a
+ * revision that replaces the pending version and keeps it (`public.revise_changeset`).
+ *
+ * Not a conversation. The model is not shown what it proposed before, because a task spread over
+ * turns is where a model holds onto its early assumptions (Laban et al., ADR 0006); it reads the
+ * Source again with the Corrections beside it. "Every Correction so far" is the chain of revisions
+ * from `changesetId` back to the original extraction, plus this one. An undone revision is not on
+ * that chain, so its Correction is not resent.
+ *
+ * `correctionId` is a Correction already written, on the same Source, by this reader: the insert
+ * policy (`correction_insert_own_thread`) and `revise_changeset` both check it, so this does not.
+ */
+export async function reviseChangeset(
+  supabase: SupabaseClient<Database>,
+  {
+    changesetId,
+    correctionId,
+    now,
+    signal,
+  }: { changesetId: string; correctionId: string; now: Date; signal?: AbortSignal },
+): Promise<Extraction> {
+  // No `requireSessionClient` here: nothing reaches a model before `extract` checks it, and the
+  // reads below are policed the same way whichever client makes them.
+  const { data: pending, error } = await supabase
+    .from("changeset")
+    .select("id, source_id, status")
+    .eq("id", changesetId)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(
+      `[extract] could not read changeset ${changesetId}: ${error.code} ${error.message}`,
+    );
+  }
+
+  if (!pending) {
+    throw new Error(`[extract] no readable changeset ${changesetId}`);
+  }
+
+  // Said before a call is spent on it. `revise_changeset` refuses it too, after the call.
+  if (pending.status !== "proposed") {
+    throw new Error(`[extract] changeset ${changesetId} is ${pending.status}, not pending`);
+  }
+
+  const corrections = await correctionsSoFar(supabase, pending.source_id, changesetId);
+  const { data: correction, error: correctionError } = await supabase
+    .from("correction")
+    .select("content")
+    .eq("id", correctionId)
+    .eq("source_id", pending.source_id)
+    .maybeSingle();
+
+  if (correctionError || !correction) {
+    throw new Error(
+      `[extract] no readable correction ${correctionId} on this source` +
+        (correctionError ? `: ${correctionError.code} ${correctionError.message}` : ""),
+    );
+  }
+
+  return extract(supabase, {
+    sourceId: pending.source_id,
+    now,
+    signal,
+    revision: { changesetId, correctionId, corrections: [...corrections, correction.content] },
+  });
+}
+
+/**
+ * The Corrections behind a version, oldest first: walk `revises_id` from it back to the original
+ * extraction, collecting each revision's Correction. Read under RLS, so an admin reads them all.
+ */
+async function correctionsSoFar(
+  supabase: SupabaseClient<Database>,
+  sourceId: string,
+  changesetId: string,
+): Promise<string[]> {
+  const [versions, corrections] = await Promise.all([
+    supabase.from("changeset").select("id, revises_id, correction_id").eq("source_id", sourceId),
+    supabase.from("correction").select("id, content").eq("source_id", sourceId),
+  ]);
+
+  const failed = versions.error ?? corrections.error;
+
+  if (failed) {
+    throw new Error(`[extract] could not read the corrections so far: ${failed.message}`);
+  }
+
+  const byId = new Map((versions.data ?? []).map((version) => [version.id, version]));
+  const contentOf = new Map((corrections.data ?? []).map((each) => [each.id, each.content]));
+  const chain: string[] = [];
+  const seen = new Set<string>();
+
+  for (let at = byId.get(changesetId); at && !seen.has(at.id); at = byId.get(at.revises_id ?? "")) {
+    seen.add(at.id);
+
+    if (at.correction_id !== null) {
+      const content = contentOf.get(at.correction_id);
+      if (content === undefined) {
+        throw new Error(`[extract] correction ${at.correction_id} is not readable`);
+      }
+      chain.push(content);
+    }
+  }
+
+  return chain.reverse();
+}
+
+/**
+ * What a revision adds after the Source (M2-64). Only a revision's request carries it, so an
+ * extraction's request is exactly what it was, which matters because `npm run probe:eval`'s
+ * baselines were measured against it. After the Source rather than in `INSTRUCTIONS`, for the same
+ * reason and so the cached prefix stays one prefix.
+ */
+export function correctionsBlock(corrections: readonly string[]): string {
+  return [
+    "# corrections",
+    "",
+    "This Source was read once already, and the admin who sent it replied to what was proposed " +
+      "from it. You are not shown that proposal: each reply below was written in answer to it, so " +
+      'a reply such as "no, the 5th" means one value in it was wrong and names the right one. ' +
+      "A reply that names only a value replaces the value of that kind the Source gives: a date " +
+      "replaces the date, so the record goes on that Day; a time replaces the time; an ordinal " +
+      '("the second one") picks among things the Source lists. Their replies follow, oldest ' +
+      "first. Where a reply and the Source disagree, the reply is right, and a later reply " +
+      "overrides an earlier one.",
+    "",
+    "Propose the whole set of changes again from the Source as corrected: everything the Source " +
+      "describes, with the replies applied, not only what the replies touch. Leave something out " +
+      "only when a reply says to drop it.",
+    "",
+    'A reply was typed by the admin a moment ago, so a relative day in one ("tomorrow") ' +
+      "counts from today, as a typed instruction's does, even when the Source is an email.",
+    "",
+    ...corrections.map((each) => `> ${each.trim().replace(/\n/g, "\n> ")}`),
+    "",
+    "Answer with the changes for the Source as corrected, in the same form as always.",
+  ].join("\n");
+}
+
+type Revision = { changesetId: string; correctionId: string; corrections: string[] };
+
+/** One extraction, or one revision when `revision` names the version and its Corrections. */
+async function extract(
+  supabase: SupabaseClient<Database>,
+  {
+    sourceId,
+    now,
+    signal,
+    revision,
+  }: { sourceId: string; now: Date; signal?: AbortSignal; revision: Revision | null },
+): Promise<Extraction> {
   await requireSessionClient(supabase);
 
   const { data, error } = await supabase
@@ -2103,7 +2259,13 @@ export async function extractChangeset(
 
   const rows = await groundingRows(supabase, source.tour_id);
   const context = groundingContext(rows, now);
-  const content = await sourceAsPrompt(supabase, source, context.text);
+  const read = await sourceAsPrompt(supabase, source, context.text);
+  const content: UserContent =
+    revision === null
+      ? read
+      : typeof read === "string"
+        ? [read, correctionsBlock(revision.corrections)].join("\n\n")
+        : [...read, { type: "text", text: correctionsBlock(revision.corrections) }];
 
   /*
    * The cap, before anything is spent (M2-66). Reserved after the reads and before the gateway, so
@@ -2113,7 +2275,7 @@ export async function extractChangeset(
    */
   const callId = await beginModelCall(supabase, {
     tourId: source.tour_id,
-    purpose: "extraction",
+    purpose: revision === null ? "extraction" : "correction",
     model: EXTRACTION_MODEL,
     sourceId: source.id,
   });
@@ -2303,6 +2465,7 @@ export async function extractChangeset(
       proposals,
       context,
       served,
+      revision,
     );
 
     changesetId = extraction.changesetId;
@@ -2355,16 +2518,26 @@ async function writeChangeset(
   proposals: Proposals,
   context: { index: GroundingIndex },
   served: ServedBy | null,
+  revision: Revision | null,
 ): Promise<Extraction> {
   const { items, refused } = resolveProposals(proposals, context.index);
 
   // The two casts are the ones `proposed` and `refused` have always needed: the generated `Json`
-  // type does not accept a plain object or array type without one.
-  const { data: changesetId, error } = await supabase.rpc("create_changeset", {
-    p_source_id: source.id,
-    p_items: items as unknown as Json,
-    p_refused: refused as unknown as Json,
-  });
+  // type does not accept a plain object or array type without one. A revision is written by its own
+  // function, which keeps the version it replaces (M2-64).
+  const { data: changesetId, error } =
+    revision === null
+      ? await supabase.rpc("create_changeset", {
+          p_source_id: source.id,
+          p_items: items as unknown as Json,
+          p_refused: refused as unknown as Json,
+        })
+      : await supabase.rpc("revise_changeset", {
+          p_changeset_id: revision.changesetId,
+          p_correction_id: revision.correctionId,
+          p_items: items as unknown as Json,
+          p_refused: refused as unknown as Json,
+        });
 
   if (error) {
     throw new Error(`[extract] could not write changeset: ${error.code} ${error.message}`);

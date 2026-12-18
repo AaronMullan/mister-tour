@@ -97,12 +97,16 @@ export const CHANGESET_TARGETS = Constants.public.Enums.changeset_target;
  * `_EveryProvenanceIsATarget` with no human having thought about it, and the answer was that a
  * meter is not a record extracted out of an email. M2-63 was the second: `thread_message.source_id`
  * names the Source a card in a Thread is *for*, and a card is not extracted out of anything.
+ * M2-64 was the third: `correction.source_id` names the Source a Correction *amends*.
  */
 type PublicTables = Database["public"]["Tables"];
 type TableWithSourceId = {
   [K in keyof PublicTables & string]: "source_id" extends keyof PublicTables[K]["Row"] ? K : never;
 }[keyof PublicTables & string];
-type ProvenanceTable = Exclude<TableWithSourceId, "changeset" | "model_call" | "thread_message">;
+type ProvenanceTable = Exclude<
+  TableWithSourceId,
+  "changeset" | "correction" | "model_call" | "thread_message"
+>;
 
 /**
  * Both directions, because each catches a different mistake: the first fails when a target has no

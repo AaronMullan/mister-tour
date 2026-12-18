@@ -1721,6 +1721,175 @@ $$;
 
 -- Report -----------------------------------------------------------------------------------------
 
+-- Revising a Changeset from a Correction (M2-64) ----------------------------------------------
+-- `public.revise_changeset` and `public.undo_revision`, as the table owner, so these are about
+-- their logic and not about who may call them (`rls.sql` asks that). Each assertion is aimed at a
+-- way the logic could be wrong: carrying no decisions, carrying them by position rather than by
+-- value, revising a closed card, two live revisions of one version, and an undo that loses the
+-- decisions it exists to put back.
+
+do $$
+declare
+  org_a   uuid := (select v from _fx where k = 'org_a');
+  tour_a  uuid := (select v from _fx where k = 'tour_a');
+  person_a uuid := (select id from public.person where organization_id = org_a limit 1);
+  src     uuid;
+  other   uuid;
+  cs      uuid;
+  rev     uuid;
+  rev2    uuid;
+  corr    uuid;
+  corr2   uuid;
+  back    uuid;
+  got     text;
+  outcome text;
+begin
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Set 21:00, doors 19:00, catering 18:00.') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values
+    (org_a, cs, 0, 'create', 'event',
+     jsonb_build_object('title', 'Set', 'starts_at_local', '21:00'), 'approved'),
+    (org_a, cs, 1, 'create', 'event',
+     jsonb_build_object('title', 'Doors', 'starts_at_local', '19:00'), 'rejected'),
+    (org_a, cs, 2, 'create', 'event',
+     jsonb_build_object('title', 'Catering', 'starts_at_local', '18:00'), 'proposed');
+
+  insert into public.correction (organization_id, tour_id, source_id, content, created_by)
+    values (org_a, tour_a, src, 'doors at 19:30', person_a) returning id into corr;
+
+  -- The Set comes back identical with its keys in another order, the Doors come back changed and
+  -- in a different position, and a Merch item is new.
+  select public.revise_changeset(cs, corr, jsonb_build_array(
+    jsonb_build_object('sort_order', 0, 'operation', 'create', 'target', 'event',
+      'proposed', jsonb_build_object('starts_at_local', '21:00', 'title', 'Set')),
+    jsonb_build_object('sort_order', 1, 'operation', 'create', 'target', 'event',
+      'proposed', jsonb_build_object('title', 'Merch', 'starts_at_local', '18:30')),
+    jsonb_build_object('sort_order', 2, 'operation', 'create', 'target', 'event',
+      'proposed', jsonb_build_object('title', 'Doors', 'starts_at_local', '19:30'))
+  )) into rev;
+
+  select string_agg(ci.proposed ->> 'title' || '=' || ci.status, ', ' order by ci.sort_order)
+    into got from public.changeset_item ci where ci.changeset_id = rev;
+  insert into _results values (
+    'Revision carries a decision only onto an identical item',
+    'Set=approved, Merch=proposed, Doors=proposed', got);
+
+  select c.status || ', ' || string_agg(ci.status::text, ' ' order by ci.sort_order)
+    into got
+    from public.changeset c join public.changeset_item ci on ci.changeset_id = c.id
+   where c.id = cs group by c.status;
+  insert into _results values (
+    'The version a revision replaces is kept with its decisions',
+    'superseded, approved rejected proposed', got);
+
+  begin
+    perform public.revise_changeset(cs, corr, '[]'::jsonb);
+    outcome := 'accepted';
+  exception when object_not_in_prerequisite_state then outcome := 'refused';
+  end;
+  insert into _results values ('Revising a version that is not pending', 'refused', outcome);
+
+  begin
+    perform public.apply_changeset(cs);
+    outcome := 'accepted';
+  exception when others then outcome := 'refused';
+  end;
+  insert into _results values ('Applying a superseded version', 'refused', outcome);
+
+  begin
+    insert into public.changeset (organization_id, source_id, revises_id, correction_id)
+      values (org_a, src, cs, corr);
+    outcome := 'accepted';
+  exception when unique_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A second live revision of one version', 'refused', outcome);
+
+  -- Undo: the revision is undone and the version it replaced is pending again, decisions intact.
+  select public.undo_revision(rev) into back;
+
+  select (select status::text from public.changeset where id = rev) || ', ' ||
+         c.status || ', ' || string_agg(ci.status::text, ' ' order by ci.sort_order)
+    into got
+    from public.changeset c join public.changeset_item ci on ci.changeset_id = c.id
+   where c.id = back and back = cs group by c.status;
+  insert into _results values (
+    'Undo puts the replaced version back with its decisions',
+    'undone, proposed, approved rejected proposed', got);
+
+  begin
+    perform public.undo_revision(rev);
+    outcome := 'accepted';
+  exception when object_not_in_prerequisite_state then outcome := 'refused';
+  end;
+  insert into _results values ('Undoing a revision twice', 'refused', outcome);
+
+  begin
+    perform public.undo_revision(cs);
+    outcome := 'accepted';
+  exception when object_not_in_prerequisite_state then outcome := 'refused';
+  end;
+  insert into _results values ('Undoing a version no Correction made', 'refused', outcome);
+
+  -- After an undo the version can be corrected again: the undone revision is not live.
+  insert into public.correction (organization_id, tour_id, source_id, content, created_by)
+    values (org_a, tour_a, src, 'doors at 19:15', person_a) returning id into corr2;
+  begin
+    select public.revise_changeset(cs, corr2, '[]'::jsonb) into rev2;
+    outcome := 'accepted';
+  exception when others then outcome := 'refused';
+  end;
+  insert into _results values ('Correcting again after an undo', 'accepted', outcome);
+
+  -- The shape: a revision names both its version and its Correction, only a revision is undone,
+  -- and its Correction is on its own Source.
+  begin
+    insert into public.changeset (organization_id, source_id, revises_id)
+      values (org_a, src, rev2);
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A revision with no Correction', 'refused', outcome);
+
+  begin
+    insert into public.changeset (organization_id, source_id, status)
+      values (org_a, src, 'undone');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('An undone Changeset that revised nothing', 'refused', outcome);
+
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Another advance') returning id into other;
+  begin
+    insert into public.changeset (organization_id, source_id, revises_id, correction_id)
+      values (org_a, other, rev2, corr2);
+    outcome := 'accepted';
+  exception when foreign_key_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A revision of another Source''s Changeset', 'refused', outcome);
+
+  begin
+    insert into public.thread_message (organization_id, tour_id, person_id, kind)
+      values (org_a, tour_a, person_a, 'correction');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('Thread Correction card with no Correction', 'refused', outcome);
+
+  begin
+    insert into public.correction (organization_id, tour_id, source_id, content)
+      values (org_a, tour_a, src, '   ');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('An empty Correction', 'refused', outcome);
+end;
+$$;
+
 create temporary table _report on commit drop as
 select subject, expected, actual, actual = expected as ok from _results;
 

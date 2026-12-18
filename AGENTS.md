@@ -430,9 +430,10 @@ model_call_status`, because the Supabase CLI runs a file in one transaction and 
   helpers work at all. Measured: an invoker function calling `private.can_admin_changeset` as
   `authenticated` fails with `42501 permission denied for schema private`, while `auth.uid()` from
   the same body is fine. So an invoker function authorizes by _reading under RLS and finding no
-  row_, never by calling a helper. `public.apply_changeset` and `public.create_changeset` are the
-  two functions built that way and the comment at the top of their migration says why they are not
-  `security definer` like every other function in `public`.
+  row_, never by calling a helper. `public.apply_changeset` and `public.create_changeset` were the
+  first two functions built that way, and the comment at the top of their migration says why they
+  are not `security definer`; M2-64's `revise_changeset` and `undo_revision` are built the same way
+  for the same reason.
 - **A file convention added while `next dev` is running may not be picked up, and the symptom is a
   blank page rather than an error.** Turbopack served a bare `<html id="__next_error__">` for a
   `notFound()` with the new `not-found.tsx` sitting right there on disk — the copy was in the HTML

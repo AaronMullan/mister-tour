@@ -58,8 +58,9 @@ export function ItemDecision({
    * the value the row already holds, and the only thing that would achieve is asking RLS a
    * question whose answer this page already has.
    *
-   * **`decidable` is false once the Changeset stops being `proposed`** — applied or discarded,
-   * and both for the same reason: the queue is closed and the decisions are history.
+   * **`decidable` is false once the Changeset stops being `proposed`** — applied, discarded, or
+   * since M2-64 replaced by a revision or undone, all for the same reason: this version's queue is
+   * closed and its decisions are history.
    * `changeset_item_applied_only_when_approved` refuses an applied item moved back to `proposed`,
    * so UNDO on one would be a button whose only outcome is an error — the same call M1c-07 made on ADD DAY and M2-05 made on WRITE N CHANGES, from the
    * other end of this task.

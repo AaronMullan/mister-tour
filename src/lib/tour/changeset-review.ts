@@ -71,7 +71,7 @@ import {
  * `person!source_created_by_fkey(full_name)` or it is a PGRST201, not a result (M2-01).
  */
 export const CHANGESET_REVIEW_COLUMNS = `
-  id, status, created_at, refused,
+  id, status, created_at, refused, revises_id,
   source(id, kind, label, content, created_at, tour(id, name)),
   changeset_item(id, sort_order, operation, target, target_id, proposed, status, applied_at)
 ` as const;
@@ -102,6 +102,8 @@ export type ReviewChangeset = {
   created_at: string;
   /** Raw jsonb. `refusalsOf` is what turns it into something safe to render — never cast it. */
   refused: unknown;
+  /** The version this one replaced, when a Correction made it (M2-64). */
+  revises_id: string | null;
   source: ReviewSource | null;
   changeset_item: ReviewItem[];
 };
