@@ -51,6 +51,11 @@ async function releaseTheCap(tourId: string, since: string): Promise<void> {
     .update({ person_id: null })
     .eq("tour_id", tourId)
     .eq("purpose", "sort")
+    // Finished rows only. Cases run four at a time, so another case's call can be between
+    // `beginModelCall` and `finishModelCall`, and `finish_model_call` finds a row only while it is
+    // still the caller's. Releasing it early left 162 of 264 rows `started` with no tokens (PR #86's
+    // review, counted on the local stack). Each case releases after its own call has finished.
+    .neq("status", "started")
     .gte("created_at", since);
   if (error) console.error("[eval:sort] could not take a call back off the cap", error.message);
 }

@@ -187,15 +187,19 @@ for (const [minutes, wait] of [
   [61, "in about 2 hours."],
   [23 * 60 + 59, "in about 24 hours."],
 ] as const) {
-  const message = capReachedMessage(30, at(minutes), now, "person");
+  const message = capReachedMessage(PERSON_CAP, at(minutes), now, "person");
   check(`${minutes} minutes reads "${wait}"`, message.endsWith(wait), message);
 }
 
 // Whose cap it was is in the sentence, since only one of the two is the reader's own doing.
 {
-  const own = capReachedMessage(30, at(90), now, "person");
+  const own = capReachedMessage(PERSON_CAP, at(90), now, "person");
   const demo = capReachedMessage(60, at(90), now, "sandboxes");
-  check("the reader's own cap says it is theirs", own.includes("you've used all 30"), own);
+  check(
+    "the reader's own cap says it is theirs",
+    own.includes(`you've used all ${PERSON_CAP}`),
+    own,
+  );
   check(
     "the Sandboxes' cap says it is the demo's",
     demo.includes("the demo has used all 60") && demo.endsWith("in about 2 hours."),
