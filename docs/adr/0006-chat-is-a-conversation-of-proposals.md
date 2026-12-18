@@ -6,8 +6,7 @@ deferral of confidence-gating, which the must-look list below partly is. Its gro
 Decided in M2-61 (#28).
 
 **Amended in part by [ADR 0008](./0008-the-model-sorts-a-typed-message-and-asks-when-unsure.md)**
-(M2-63): "the model never guesses which one is meant" no longer holds for what kind of message it
-is. Which card a Correction revises is still the reader's choice.
+(M2-63): "a reply is a Correction" and "it is a typed instruction" below no longer hold as written: a typed message is sorted by a model into a question, a new Source or a Correction. Which card a Correction revises is still the reader's choice, and a revision keeps the version it replaced.
 
 `/chat` becomes a Thread: one per Person per Tour, kept as long as the Tour. Anything that starts a
 proposal — a pasted email, a dropped image or PDF, or a typed instruction such as "push the set to
@@ -83,8 +82,7 @@ for its original reason.
 
 ## Not decided here
 
-Each is settled by the task that builds it, and recorded on its issue. How a typed message becomes
-a question, a new Source or a Correction without the model guessing (M2-63). What a Correction does
+Each is settled by the task that builds it, and recorded on its issue. How a typed message becomes a question, a new Source or a Correction (M2-63, settled by ADR 0008: a model sorts it and asks when unsure). What a Correction does
 to items the reader has already rejected, how an item is matched across two extractions, whether a
 second admin may correct a pending Changeset from their own Thread, and what a reply to a rejected
 card does (M2-64). Whether names, phone numbers, addresses, room numbers and Assignments join the
