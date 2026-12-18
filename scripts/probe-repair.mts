@@ -39,6 +39,11 @@
  * the item's own target, by a script that parsed each one-line item and re-serialised it. Key order within items and the line breaks between them are
  * unchanged.
  *
+ * **A third: M2-65 (#32) added a required `source_quote` and `unsure` to every item**, so each item
+ * gained `"source_quote":""` before `proposed` and `"unsure":false` after it, by text substitution
+ * counted at 27 of 27 each and checked by parsing both layers back. The empty quote is the honest
+ * value: the capture predates the field and carries no quote.
+ *
  * `npm run probe:repair`, gating the App job in CI through `probe:pure`, which discovers it (M2-50)
  * rather than naming it. Needs no database, no
  * network and no model call.
@@ -69,11 +74,13 @@ const ONE_ITEM = {
   on_day: "day/4",
   target_id: null,
   operation: "create",
+  source_quote: "Set at 8.",
   proposed: [
     { column: "event.day_id", value: "day/4" },
     { column: "event.kind", value: "set" },
     { column: "event.starts_at_local", value: "20:00" },
   ],
+  unsure: false,
 };
 
 /** `items` is `n` when the repair should return null, or the number of proposals it should yield. */
@@ -82,7 +89,7 @@ const CASES: { what: string; text: string | undefined; items: number | "n"; why:
     what: "the captured double-encoded response",
     text: CAPTURED,
     items: 27,
-    why: "the one shape this exists for, off a real NoObjectGeneratedError (plus M2-69's on_day)",
+    why: "the one shape this exists for, off a real NoObjectGeneratedError (plus M2-69's on_day and M2-65's quote and doubt)",
   },
   {
     what: "an empty envelope, double-encoded",

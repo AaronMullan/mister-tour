@@ -75,7 +75,7 @@ export const CHANGESET_REVIEW_COLUMNS = `
   id, status, created_at, refused, revises_id,
   correction(content, created_at),
   source(id, kind, label, content, created_at, tour(id, name)),
-  changeset_item(id, sort_order, operation, target, target_id, proposed, status, applied_at)
+  changeset_item(id, sort_order, operation, target, target_id, proposed, status, applied_at, unsure, source_quote)
 ` as const;
 
 export type ReviewItem = {
@@ -87,6 +87,10 @@ export type ReviewItem = {
   proposed: Record<string, unknown>;
   status: ChangesetItemStatus;
   applied_at: string | null;
+  /** The extraction doubted it, or its quote was not in the Source (M2-65, slice 2 of #32). */
+  unsure: boolean;
+  /** The Source text it was read from, shown beside a must-look value. Null when there is none. */
+  source_quote: string | null;
 };
 
 export type ReviewSource = {
@@ -1603,7 +1607,7 @@ export type _EveryTimeColumnNeedsALook = Assert<
 >;
 
 /**
- * Whether an item needs its own decision before the set can be approved, and why. Four reasons:
+ * Whether an item needs its own decision before the set can be approved, and why. Five reasons:
  *
  * - `edit`: an edit (`operation` is `update`; nothing proposes a delete) always does, whatever it
  *   touches. ADR 0006 lists "any edit to an existing record", because it changes something a crew
@@ -1620,6 +1624,12 @@ export type _EveryTimeColumnNeedsALook = Assert<
  *   approved again. Also raised by PR #91's review: before M2-65 the reader pressed APPROVE on it and
  *   met the caveat; with set approval nobody would have.
  *
+ * - `unsure`: the extraction said it was unsure of this item, or quoted words that are not in the
+ *   Source (`groundQuotes` in `extract.ts`). The model may add to this list and never take from it
+ *   (owner, #32), which is why this is one more reason beside the others rather than a filter on
+ *   them. **Anything but `false` counts**: a select that forgot the column reads `undefined`, and
+ *   that puts every item in front of the reader rather than quietly approving them with the set.
+ *
  * `rejected` is the sort orders of the Changeset's rejected items. `columns` and `flagged` are in
  * the order the item's own `proposed` lists them, which is not the screen's order; the card reads
  * them as sets.
@@ -1629,12 +1639,13 @@ export type LookReason = {
   columns: string[];
   flagged: string[];
   dependsOnRejected: boolean;
+  unsure: boolean;
 };
 
 /** What `lookReason` reads of an item: enough for `/chat`'s card, which reads no more than this. */
 export type LookItem = Pick<
   ReviewItem,
-  "id" | "sort_order" | "operation" | "target" | "proposed" | "status"
+  "id" | "sort_order" | "operation" | "target" | "proposed" | "status" | "unsure"
 >;
 
 export function lookReason(
@@ -1657,9 +1668,10 @@ export function lookReason(
     return forward !== null && rejected.has(Number(forward[1]));
   });
   const edit = item.operation !== "create";
+  const unsure = item.unsure !== false;
 
-  return edit || columns.length > 0 || flagged.length > 0 || dependsOnRejected
-    ? { edit, columns, flagged, dependsOnRejected }
+  return edit || columns.length > 0 || flagged.length > 0 || dependsOnRejected || unsure
+    ? { edit, columns, flagged, dependsOnRejected, unsure }
     : null;
 }
 

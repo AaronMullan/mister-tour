@@ -80,9 +80,17 @@ check(
   `${branches.length} branches`,
 );
 check(
-  "the item writes on_day before target_id and operation (M2-69)",
+  "the item writes on_day before target_id and operation (M2-69), the quote before its values (M2-65)",
   JSON.stringify(Object.keys(item.properties as Node)) ===
-    JSON.stringify(["target", "on_day", "target_id", "operation", "proposed"]),
+    JSON.stringify([
+      "target",
+      "on_day",
+      "target_id",
+      "operation",
+      "source_quote",
+      "proposed",
+      "unsure",
+    ]),
   Object.keys(item.properties as Node).join(", "),
 );
 
@@ -127,7 +135,9 @@ function wire(target: string, operation: string, onDay: string | null, proposed:
         on_day: onDay,
         target_id: operation === "update" ? "event/1" : null,
         operation,
+        source_quote: "",
         proposed,
+        unsure: false,
       },
     ],
   };

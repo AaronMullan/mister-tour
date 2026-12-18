@@ -32,7 +32,7 @@ export const THREAD_LIMIT = 20;
  * `changeset_correction_id_fkey` and its Source's meter rows through `source`.
  */
 // prettier-ignore
-const THREAD_COLUMNS = "id, created_at, kind, content, about_message_id, typed_answers, source(id, kind, label, content, created_at, changeset(id, status, created_at, changeset_item(id, sort_order, operation, target, proposed, status)), model_call(purpose, status, created_at)), correction(id, content, created_at, changeset(id, status), source(model_call(purpose, status, created_at)))";
+const THREAD_COLUMNS = "id, created_at, kind, content, about_message_id, typed_answers, source(id, kind, label, content, created_at, changeset(id, status, created_at, changeset_item(id, sort_order, operation, target, proposed, status, unsure)), model_call(purpose, status, created_at)), correction(id, content, created_at, changeset(id, status), source(model_call(purpose, status, created_at)))";
 
 type SourceKind = Database["public"]["Enums"]["source_kind"];
 type ChangesetStatus = Database["public"]["Enums"]["changeset_status"];
