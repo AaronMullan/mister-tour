@@ -152,6 +152,24 @@ function summary(previous: ReviewItem[], current: ReviewItem[]) {
 }
 
 {
+  // Mutation: dropping `!namesAnItem(item)` from the exact match -> FAIL ("unchanged" — the
+  // booking now books Hotel B, which `revise_changeset` knows and does not carry a decision onto).
+  // Found by PR #89's review. The column is listed although its text is equal.
+  const booking = { accommodation_id: "item/0", check_in_local: "2026-09-04T15:00" };
+  check(
+    "an item naming another item is never unchanged",
+    summary(
+      [item(0, "accommodation", { name: "Hotel A" }), item(1, "accommodation_booking", booking)],
+      [
+        item(0, "accommodation", { name: "Hotel B" }),
+        item(1, "accommodation_booking", { ...booking }),
+      ],
+    ),
+    { marks: ["changed:name", "changed:accommodation_id"], removed: [] },
+  );
+}
+
+{
   const kept = item(0, "event", { day_id: "d1", kind: "show" });
   const gone = item(1, "travel", { mode: "van" });
   check(

@@ -848,11 +848,12 @@ function RevisionBand({
       )}
       {/*
         Changed items come back undecided, and only an exact match keeps what was decided on it
-        (owner, #31). Said once here rather than on every card, because the decision buttons on
+        (owner, #31) — except an item naming another item, which `revise_changeset` never carries. Said once here rather than on every card, because the decision buttons on
         each card already show which is which.
       */}
       <p className="text-dim text-13 text-pretty">
-        Only an item that is exactly the same keeps the decision made on it.{" "}
+        Only an item that is exactly the same keeps the decision made on it, and never one that
+        points at another proposed item, since what it points at may have changed.{" "}
         <Link href={`/changeset/${changesetId}`} className="text-blue">
           Open the version it replaced
         </Link>

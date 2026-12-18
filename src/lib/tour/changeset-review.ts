@@ -1395,9 +1395,10 @@ export function describeItem(
  * How one item of a revision stands against the version it replaced (M2-64).
  *
  * - `unchanged`: the same target, operation, record and proposed values as an item of the old
- *   version. The same test `public.revise_changeset` carries a decision across with, minus that
- *   function's exception for an item naming another item — that exception is about whether a
- *   decision still means the same thing, and this is about whether the values are the same.
+ *   version — the test `public.revise_changeset` carries a decision across with, exception and
+ *   all. An item holding an `item/<n>` value is never unchanged, because `item/0` names whatever
+ *   item 0 of *this* version creates, which a Correction may have changed: the same text can book
+ *   a different hotel. PR #89's review reproduced exactly that being drawn "Unchanged".
  * - `changed`: no exact match, but exactly one leftover item of the old version proposes the same
  *   operation on the same target and record, so the two are read as one proposal, revised.
  *   `columns` are the ones whose values differ, in either direction.
@@ -1440,6 +1441,7 @@ export function compareVersions(previous: ReviewItem[], current: ReviewItem[]): 
     const match = left.find(
       (old) =>
         !used.has(old.id) &&
+        !namesAnItem(item) &&
         pairKey(old) === pairKey(item) &&
         canonicalJson(old.proposed) === canonicalJson(item.proposed),
     );
@@ -1471,11 +1473,27 @@ export function compareVersions(previous: ReviewItem[], current: ReviewItem[]): 
   return { marks, removed: leftovers.filter((old) => !used.has(old.id)) };
 }
 
+/** `item/<n>`: a reference to another item of the same version (M2-04). */
+const ITEM_REFERENCE = /^item\/[0-9]+$/;
+
+function isItemReference(value: unknown): boolean {
+  return typeof value === "string" && ITEM_REFERENCE.test(value);
+}
+
+/** The same test as `revise_changeset`'s exception: any top-level value is an item reference. */
+function namesAnItem(item: ReviewItem): boolean {
+  return Object.values(item.proposed).some(isItemReference);
+}
+
 function pairKey(item: ReviewItem): string {
   return `${item.target}|${item.operation}|${item.target_id ?? ""}`;
 }
 
-/** Columns proposed on either side whose values differ, the revision's order first. */
+/**
+ * Columns proposed on either side whose values differ, the revision's order first. A column holding
+ * an item reference on either side counts as changed even when the text is equal, since the two
+ * texts name items of two different versions; the strip then shows what it named before.
+ */
 function changedColumns(old: ReviewItem, item: ReviewItem): string[] {
   const columns = [
     ...Object.keys(item.proposed),
@@ -1486,6 +1504,8 @@ function changedColumns(old: ReviewItem, item: ReviewItem): string[] {
     (column) =>
       !Object.hasOwn(old.proposed, column) ||
       !Object.hasOwn(item.proposed, column) ||
+      isItemReference(old.proposed[column]) ||
+      isItemReference(item.proposed[column]) ||
       canonicalJson(old.proposed[column]) !== canonicalJson(item.proposed[column]),
   );
 }
