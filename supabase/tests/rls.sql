@@ -265,6 +265,12 @@ begin
   -- rather than at this fixture.
   on conflict (person_id, source_id) do nothing;
 
+  -- A Correction to the fixture Source (M2-64), admin's. Read as the Source is read, so the counts
+  -- below are the Source's: one for admin and none for anybody else. Written as the owner, so the
+  -- trigger writes no card for it and `thread_message` stays one each.
+  insert into public.correction (organization_id, tour_id, source_id, content, created_by)
+  values (org_a, v_tour, v_source, 'No, doors at 19:30.', p_admin);
+
   insert into _fx values
     ('source', v_source), ('source_other', v_source_other), ('changeset', v_changeset),
     ('tour_other', v_tour_other),
@@ -368,6 +374,8 @@ insert into _expected (population, subject, expected) values
   ('admin', 'day_view', 1),
   -- Their own card and not crew's, on the same Source (M2-63).
   ('admin', 'thread_message', 1),
+  -- The fixture Source's Correction, which only a tour admin reads (M2-64).
+  ('admin', 'correction', 1),
 
   -- crew: the same Tour, minus the two records marked visibility = 'staff', minus the links
   ('crew', 'organization', 1), ('crew', 'person', 3), ('crew', 'venue', 2),
@@ -382,6 +390,7 @@ insert into _expected (population, subject, expected) values
   -- One: their own. The card points at a Source crew cannot read, which is the fixture's shortcut
   -- rather than a state the app makes, and `source` above stays 0 over it.
   ('crew', 'thread_message', 1),
+  ('crew', 'correction', 0),
   -- One of two on each, and this pair is the point of M2-22's policy: the assignment on the
   -- `staff` leg is invisible because the leg is, without either policy naming `visibility`.
   ('crew', 'travel_person', 1), ('crew', 'accommodation_booking_person', 1),
@@ -397,6 +406,7 @@ insert into _expected (population, subject, expected) values
   ('stranger', 'person_invite', 0),
   ('stranger', 'source', 0), ('stranger', 'changeset', 0), ('stranger', 'changeset_item', 0),
   ('stranger', 'venue_person', 1), ('stranger', 'day_view', 0), ('stranger', 'thread_message', 0),
+  ('stranger', 'correction', 0),
   ('stranger', 'travel_person', 0), ('stranger', 'accommodation_booking_person', 0),
   -- In the organization and on no Tour, which is exactly the case `is_org_admin` answers false for:
   -- it tests administering at least one Tour there, not membership of the organization.
@@ -410,6 +420,7 @@ insert into _expected (population, subject, expected) values
   ('outsider', 'person_invite', 0),
   ('outsider', 'source', 0), ('outsider', 'changeset', 0), ('outsider', 'changeset_item', 0),
   ('outsider', 'venue_person', 0), ('outsider', 'day_view', 0), ('outsider', 'thread_message', 0),
+  ('outsider', 'correction', 0),
   ('outsider', 'travel_person', 0), ('outsider', 'accommodation_booking_person', 0),
   ('outsider', 'model_call', 0),
 
@@ -441,7 +452,7 @@ insert into _expected (population, subject, expected) values
   -- The contact it draws is the **Tour's** manager, not the room's. So a promoter still cannot read
   -- who runs the venue, and this zero is now the artboard's decision rather than a side effect.
   ('share_link', 'venue_person', 0), ('share_link', 'day_view', 0),
-  ('share_link', 'thread_message', 0),
+  ('share_link', 'thread_message', 0), ('share_link', 'correction', 0),
   -- Zero for the reason the two rows above it are zero, one step further out: a holder reads no
   -- Travel and no booking at all, so who is on one is not a question they can reach. `anon` holds
   -- no grant on either table either, which the catalog assertion below is what actually pins.
@@ -456,7 +467,7 @@ cross join unnest(array[
   'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
   'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite', 'source',
   'changeset', 'changeset_item', 'venue_person', 'travel_person',
-  'accommodation_booking_person', 'day_view', 'model_call', 'thread_message'
+  'accommodation_booking_person', 'day_view', 'model_call', 'thread_message', 'correction'
 ]) s;
 
 -- Measure --------------------------------------------------------------------------------------
@@ -475,7 +486,7 @@ declare
     'organization', 'person', 'venue', 'accommodation', 'act', 'tour', 'day', 'event',
     'accommodation_booking', 'travel', 'tour_person', 'share_link', 'person_invite',
     'source', 'changeset', 'changeset_item', 'venue_person', 'travel_person',
-    'accommodation_booking_person', 'day_view', 'model_call', 'thread_message'
+    'accommodation_booking_person', 'day_view', 'model_call', 'thread_message', 'correction'
   ];
   pops text[] := array[
     'admin', 'crew', 'stranger', 'outsider',
@@ -1379,7 +1390,8 @@ begin
   select 'anon may select public.' || t, 'no',
          case when has_table_privilege('anon', 'public.' || t, 'select') then 'yes' else 'no' end
   from unnest(array['source', 'changeset', 'changeset_item', 'venue_person', 'model_call',
-                    'travel_person', 'accommodation_booking_person', 'thread_message']) t;
+                    'travel_person', 'accommodation_booking_person', 'thread_message',
+                    'correction']) t;
 
   /*
    * THE COLUMN LIST, ASSERTED (M1c-08). The seven tables `anon` can reach are granted column by
@@ -1538,7 +1550,7 @@ begin
    * than a live bug — and it makes this match the function assertion below, which already uses oid.
    */
   insert into _writes
-  select 'public tables granting service_role DML', '22 of 22',
+  select 'public tables granting service_role DML', '23 of 23',
          count(*) filter (where granted)::text || ' of ' || count(*)::text
          || coalesce(', missing: ' || string_agg(c.relname, ', ') filter (where not granted), '')
   from (
@@ -1553,7 +1565,7 @@ begin
   ) c;
 
   insert into _writes
-  select 'public routines granting service_role execute', '15 of 15',
+  select 'public routines granting service_role execute', '17 of 17',
          count(*) filter (where granted)::text || ' of ' || count(*)::text
          || coalesce(', missing: ' || string_agg(proname, ', ') filter (where not granted), '')
   from (
@@ -1785,10 +1797,172 @@ begin
 end;
 $$;
 
+-- Corrections (M2-64) ----------------------------------------------------------------------------
+-- A Correction is written by a tour admin, in their own name, about a Source in their own Thread
+-- (owner's decision on #31). Each case is aimed at one clause of `correction_insert_own_thread`:
+-- another admin's Thread, another Person's name, a member who is not an admin. And the two functions
+-- a revision is made with are callable by `authenticated` and not by `anon`.
+
+do $$
+declare
+  org_a     uuid := (select v from _fx where k = 'org_a');
+  tour      uuid := (select v from _fx where k = 'tour');
+  p_admin   uuid := (select v from _fx where k = 'p_admin');
+  p_crew    uuid := (select v from _fx where k = 'p_crew');
+  src       uuid := (select v from _fx where k = 'source');
+  admin_claims text := json_build_object(
+    'sub', (select v from _fx where k = 'au_admin'), 'role', 'authenticated')::text;
+  crew_claims text := json_build_object(
+    'sub', (select v from _fx where k = 'au_crew'), 'role', 'authenticated')::text;
+  own_src   uuid;
+  own_corr  uuid;
+  own_corr2 uuid;
+  cs        uuid;
+  rev       uuid;
+  outcome   text;
+  n bigint;
+  affected  bigint;
+begin
+  insert into _writes
+  select 'authenticated may ' || priv || ' public.correction', expected,
+         case when has_table_privilege('authenticated', 'public.correction', priv)
+              then 'yes' else 'no' end
+  from (values ('select', 'yes'), ('insert', 'yes'), ('update', 'no'), ('delete', 'no'))
+    as g(priv, expected);
+
+  insert into _writes
+  select r.who || ' may execute ' || r.fn, r.expected,
+         case when has_function_privilege(r.who, 'public.' || r.fn, 'execute') then 'yes' else 'no' end
+  from (values
+    ('authenticated', 'revise_changeset(uuid, uuid, jsonb, jsonb)', 'yes'),
+    ('authenticated', 'undo_revision(uuid)', 'yes'),
+    ('anon', 'revise_changeset(uuid, uuid, jsonb, jsonb)', 'no'),
+    ('anon', 'undo_revision(uuid)', 'no')
+  ) as r(who, fn, expected);
+
+  -- The admin's own Source, so it is in their Thread: the Correction lands, and is a card there.
+  perform set_config('request.jwt.claims', admin_claims, true);
+  set local role authenticated;
+  own_src := gen_random_uuid();
+  insert into public.source (id, organization_id, tour_id, kind, content, created_by)
+  values (own_src, org_a, tour, 'text', 'Set at 21:00.', p_admin);
+  begin
+    insert into public.correction (organization_id, tour_id, source_id, content, created_by)
+    values (org_a, tour, own_src, 'no, 21:15', p_admin)
+    returning id into own_corr;
+    outcome := 'accepted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin corrects a Source in their own Thread', 'accepted', outcome);
+
+  select count(*) into n from public.thread_message m
+    join public.correction c on c.id = m.correction_id
+   where c.source_id = own_src and m.person_id = p_admin and m.kind = 'correction';
+  insert into _writes values ('a Correction is a card in its writer''s Thread', '1', n::text);
+
+  -- A pending version on that Source, revised by the admin from their own Correction.
+  insert into public.changeset (organization_id, source_id) values (org_a, own_src)
+    returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed)
+  values (org_a, cs, 0, 'create', 'event', jsonb_build_object('title', 'Set'));
+
+  set local role authenticated;
+  rev := public.revise_changeset(cs, own_corr, '[]'::jsonb);
+
+  -- A stale tab deciding an item on the version just replaced matches nothing, so the screen says
+  -- the changeset changed rather than "saved" (PR #87's review).
+  update public.changeset_item set status = 'approved' where changeset_id = cs;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values (
+    'admin decides an item on a superseded version', '0 rows', affected || ' rows');
+
+  -- With a Correction's card gone from their Thread, which is the state another admin is always
+  -- in, an admin can neither revise with it nor undo what it made (owner, #31; PR #87's review).
+  -- A fresh Correction for the revise case, so the one-live-revision-per-Correction index cannot
+  -- be what refuses it. Any other error is recorded rather than raised, so a mutation shows up as
+  -- this row and not as a crash further down.
+  perform set_config('request.jwt.claims', admin_claims, true);
+  set local role authenticated;
+  insert into public.correction (organization_id, tour_id, source_id, content, created_by)
+  values (org_a, tour, own_src, 'no, 21:30', p_admin)
+  returning id into own_corr2;
+  execute 'set local role none';
+  delete from public.thread_message where correction_id in (own_corr, own_corr2);
+
+  set local role authenticated;
+  begin
+    perform public.revise_changeset(rev, own_corr2, '[]'::jsonb);
+    outcome := 'accepted';
+  exception
+    when insufficient_privilege then outcome := 'refused';
+    when others then outcome := 'other: ' || sqlstate;
+  end;
+  execute 'set local role none';
+  insert into _writes values (
+    'revising with a Correction that is not in your Thread', 'refused', outcome);
+
+  set local role authenticated;
+  begin
+    perform public.undo_revision(rev);
+    outcome := 'accepted';
+  exception
+    when insufficient_privilege then outcome := 'refused';
+    when others then outcome := 'other: ' || sqlstate;
+  end;
+  execute 'set local role none';
+  insert into _writes values (
+    'undoing a revision whose Correction is not in your Thread', 'refused', outcome);
+
+  -- The same admin, in crew's name.
+  set local role authenticated;
+  begin
+    insert into public.correction (organization_id, tour_id, source_id, content, created_by)
+    values (org_a, tour, own_src, 'not mine to say', p_crew);
+    outcome := 'accepted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin writes a Correction in crew''s name', 'refused', outcome);
+
+  -- A Source the admin administers and that is not in their Thread: deleting their card on it
+  -- leaves the Source, which another admin could have dropped in, out of their Thread.
+  delete from public.thread_message where person_id = p_admin and source_id = own_src;
+  set local role authenticated;
+  begin
+    insert into public.correction (organization_id, tour_id, source_id, content, created_by)
+    values (org_a, tour, own_src, 'no, 21:30', p_admin);
+    outcome := 'accepted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values (
+    'admin corrects a Source that is not in their Thread', 'refused', outcome);
+
+  -- Crew has a card on the fixture Source and is not an admin of the Tour.
+  perform set_config('request.jwt.claims', crew_claims, true);
+  set local role authenticated;
+  begin
+    insert into public.correction (organization_id, tour_id, source_id, content, created_by)
+    values (org_a, tour, src, 'doors at 20:00', p_crew);
+    outcome := 'accepted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew corrects a Source in their Thread', 'refused', outcome);
+
+  perform set_config('request.jwt.claims', '', true);
+end;
+$$;
+
 -- Writing and applying a Changeset over the API ---------------------------------------------------
--- `public.create_changeset` and `public.apply_changeset` (M2-06) are the only two functions in this
--- repo that are `security invoker`, and that is what these assertions are about. Every other
--- function in `public` is `security definer` and carries its own rule; these two carry none,
+-- `public.create_changeset` and `public.apply_changeset` (M2-06) were the first two functions in
+-- this repo that are `security invoker`, and that is what these assertions are about. M2-64's
+-- `revise_changeset` and `undo_revision` are the other two, and the Corrections block above has
+-- their grants. Every other function in `public` is `security definer` and carries its own rule;
+-- these carry none,
 -- because who may write a Day, a Venue or a Person is already settled per table by the policies
 -- M1a-02 and M1a-03 wrote. So the question here is not "does the body check" — there is no check to
 -- read — but "does RLS still answer", which is only true if nothing about the function bypasses it.
@@ -2203,7 +2377,7 @@ declare
   ];
   not_copied text[] := array[
     'source', 'changeset', 'changeset_item', 'model_call', 'share_link', 'person_invite', 'day_view',
-    'thread_message'
+    'thread_message', 'correction'
   ];
   tbl text;
   n_demo bigint;

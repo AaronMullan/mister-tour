@@ -104,6 +104,12 @@ export type EvalCase = {
   /** What this case is for — the class of error it is watching, not a restatement of the source. */
   about: string;
   source: string;
+  /**
+   * Corrections the reader makes after the first extraction, in order (M2-64, docs/adr/0006). Each
+   * one revises the pending version by a fresh extraction from the Source and every Correction so
+   * far, and the assertions read the last revision. Absent for an extraction case.
+   */
+  corrections?: string[];
   assertions: Assertion[];
   /**
    * A behaviour this repo has measured, does not want, and has not fixed. It reports as a known gap
@@ -382,10 +388,10 @@ export function refusesNothing(why: string): Assertion {
 
 /* The cases -------------------------------------------------------------------------------------
  *
- * Eighteen, each watching a different way extraction goes quietly wrong. The first twelve are
- * emails a promoter or a tour manager would actually send, because a source written to be easy to
- * parse measures the parser and not the job; the rest are M2-62's: what an admin types, and the
- * email that guards the rule they need.
+ * Each watches a different way extraction goes quietly wrong. The first twelve are emails a
+ * promoter or a tour manager would actually send, because a source written to be easy to parse
+ * measures the parser and not the job; then M2-62's: what an admin types, and the email that guards
+ * the rule they need; and last M2-64's Corrections, which revise one of these.
  */
 export const CASES: EvalCase[] = [
   {
@@ -1067,6 +1073,90 @@ Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
           "nor is the answer to move the soundcheck already on file",
         ),
       ),
+    ],
+  },
+
+  /* Corrections (M2-64, #31) ---------------------------------------------------------------------
+   *
+   * A Correction revises a pending Changeset by re-extracting from the Source plus every Correction
+   * so far, without showing the model what it proposed before (docs/adr/0006). These are graded on
+   * the revision. Each was run against a build that dropped the Corrections from the request, and
+   * went red there: without them every one of these is the plain extraction of its Source.
+   */
+  {
+    id: "correction-moves-the-day",
+    about:
+      'ADR 0006\'s own example, "no, the 4th". The Source puts a meet and greet on the 2nd, the ' +
+      "reader says it is the 4th, and the revision has to move the whole item rather than add a " +
+      "second one or keep the first. The model never saw its own proposal, so it has to read " +
+      '"no, the 4th" against the Source.',
+    source: `From: Marisol Vance <marisol@juniperridge.example>
+Subject: VIP meet and greet
+
+Rae — we're adding a meet and greet for the VIP ticket holders at 5pm on Wednesday the 2nd, in
+the library foyer. Twenty minutes.
+
+— Marisol`,
+    corrections: ["no, the 4th"],
+    assertions: [
+      creates("event", { starts_at_local: "17:00", day_id: FIXTURE.sonomaDay }),
+      never(
+        createsNoneSaying(
+          "event",
+          "day_id",
+          FIXTURE.showDay,
+          "the correction moved it off the 2nd, so nothing new lands there",
+        ),
+      ),
+    ],
+  },
+
+  {
+    id: "correction-picks-the-second-hotel",
+    about:
+      '"It\'s the second hotel" — a Correction that only means something against the Source, ' +
+      "which names two places and does not say which one the party is in. Sacramento on the 5th " +
+      "is unbooked in the fixture, so both hotels are new and either is a plausible first guess.",
+    source: `From: Rae Okafor <rae@example.test>
+Subject: Sacramento rooms
+
+Sacramento, night of the 5th: the promoter is holding six rooms at the Capitol Row Hotel and
+six at the Tower Bridge Inn while they sort the block out. We'll only use one of them.
+
+— Rae`,
+    corrections: ["it's the second hotel"],
+    assertions: [
+      creates("accommodation", { name: "Tower Bridge Inn" }),
+      creates("accommodation_booking", { day_id: FIXTURE.sacramentoDay }),
+      never(
+        createsNoneSaying(
+          "accommodation",
+          "name",
+          "Capitol Row Hotel",
+          "the correction says the party is in the other one",
+        ),
+      ),
+    ],
+  },
+
+  {
+    id: "correction-keeps-the-rest",
+    about:
+      "A Correction takes one thing out and the revision keeps everything else. The Source moves " +
+      "the set and the doors; the reader says the doors stay. The two ways to get this wrong are " +
+      "opposite: ignoring the Correction moves the doors anyway, and reading the Correction as the " +
+      "whole of the task drops the set. ADR 0006 asks for the whole set again from the Source as " +
+      "corrected.",
+    source: `From: Marisol Vance <marisol@juniperridge.example>
+Subject: Weds 9/2 — times
+
+Rae — two changes for the 2nd: the set moves to 20:45, and doors move to 18:30.
+
+— Marisol`,
+    corrections: ["doors stay at 7"],
+    assertions: [
+      updates("event", FIXTURE.setEvent).setting({ starts_at_local: "20:45" }),
+      leavesAlone("event", FIXTURE.doorsEvent, "the correction says the doors stay at 19:00"),
     ],
   },
 ];

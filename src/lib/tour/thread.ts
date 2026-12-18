@@ -33,6 +33,19 @@ const THREAD_COLUMNS = "id, created_at, source(id, kind, label, content, created
 
 type SourceKind = Database["public"]["Enums"]["source_kind"];
 type ChangesetStatus = Database["public"]["Enums"]["changeset_status"];
+
+/**
+ * The statuses a card can show. A Source's `superseded` versions were replaced by a Correction's
+ * revision, and an `undone` revision put the version before it back (M2-64), so neither is ever the
+ * one a card is about.
+ */
+type LiveStatus = Exclude<ChangesetStatus, "superseded" | "undone">;
+
+function isLive<T extends { status: ChangesetStatus }>(
+  changeset: T,
+): changeset is T & { status: LiveStatus } {
+  return changeset.status !== "superseded" && changeset.status !== "undone";
+}
 type ChangesetTarget = Database["public"]["Enums"]["changeset_target"];
 
 /** What a card says about its Changeset: one of four states, each drawn differently. */
@@ -42,7 +55,7 @@ export type CardChangeset =
   /** No Changeset: the reading failed or was stopped, and the Source is all there is. */
   | { status: "not-read" }
   | {
-      status: ChangesetStatus;
+      status: LiveStatus;
       id: string;
       items: number;
       /**
@@ -119,6 +132,9 @@ export async function readThread(
     .from("thread_message")
     .select(THREAD_COLUMNS)
     .eq("tour_id", tourId)
+    // Sources only, until the slice of M2-64 (#31) that draws a Correction in the Thread. A
+    // Correction's message has no Source, and this reader would draw it as an unreadable one.
+    .eq("kind", "source")
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     // One more than is shown, so "there are older ones" is something this knows.
@@ -164,18 +180,21 @@ function cardOf(row: Row, now: Date): ThreadCard {
 }
 
 /**
- * The newest Changeset is the card's. A Source can have several (`changeset` has no unique key on
- * `source_id`, M2-01: a retry or an eval replay writes a new one), and the newest is what the
- * reader last asked for.
+ * The newest live Changeset is the card's. A Source can have several (`changeset` has no unique
+ * key on `source_id`, M2-01: a retry or an eval replay writes a new one), and the newest is what the
+ * reader last asked for. A version a Correction replaced is not live, and nor is a revision that was
+ * undone, which is what puts the version before it back on the card (M2-64).
  */
 function changesetOf(
   changesets: NonNullable<NonNullable<Row["source"]>["changeset"]>,
   reading: boolean,
 ): CardChangeset {
-  const newest = changesets.reduce<(typeof changesets)[number] | null>(
-    (best, each) => (best === null || each.created_at > best.created_at ? each : best),
-    null,
-  );
+  const newest = changesets
+    .filter(isLive)
+    .reduce<((typeof changesets)[number] & { status: LiveStatus }) | null>(
+      (best, each) => (best === null || each.created_at > best.created_at ? each : best),
+      null,
+    );
 
   if (newest === null) {
     return { status: reading ? "reading" : "not-read" };

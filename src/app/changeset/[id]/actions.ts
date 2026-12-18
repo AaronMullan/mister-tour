@@ -126,8 +126,10 @@ function field(formData: FormData, name: string): string | null {
  * M2-06's to arrange and this is the arrangement: no second rule in this file.
  *
  * The screen stops drawing UNDO once the Changeset is applied, so this is not somewhere a reader
- * arrives — a stale tab is. `write` maps the CHECK's `23514` to refused for that case, which is
- * the only thing this file does about it.
+ * arrives — a stale tab is. Since M2-64 `changeset_item_update_admin` admits an item only while its
+ * Changeset is `proposed`, so that tab's write matches no row and `write` answers refused, as it
+ * does for a version a Correction has replaced; the CHECK's `23514` is the second line behind it.
+ * Measured in `rls.sql` ("admin decides an item on a superseded version", 0 rows).
  */
 export async function decideItem(_previous: WriteState, formData: FormData): Promise<WriteState> {
   const changesetId = field(formData, "changeset_id");

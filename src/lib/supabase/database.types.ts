@@ -244,10 +244,12 @@ export type Database = {
         Row: {
           applied_at: string | null
           applied_by: string | null
+          correction_id: string | null
           created_at: string
           id: string
           organization_id: string
           refused: Json
+          revises_id: string | null
           source_id: string
           status: Database["public"]["Enums"]["changeset_status"]
           updated_at: string
@@ -255,10 +257,12 @@ export type Database = {
         Insert: {
           applied_at?: string | null
           applied_by?: string | null
+          correction_id?: string | null
           created_at?: string
           id?: string
           organization_id: string
           refused?: Json
+          revises_id?: string | null
           source_id: string
           status?: Database["public"]["Enums"]["changeset_status"]
           updated_at?: string
@@ -266,10 +270,12 @@ export type Database = {
         Update: {
           applied_at?: string | null
           applied_by?: string | null
+          correction_id?: string | null
           created_at?: string
           id?: string
           organization_id?: string
           refused?: Json
+          revises_id?: string | null
           source_id?: string
           status?: Database["public"]["Enums"]["changeset_status"]
           updated_at?: string
@@ -283,11 +289,25 @@ export type Database = {
             referencedColumns: ["id", "organization_id"]
           },
           {
+            foreignKeyName: "changeset_correction_id_fkey"
+            columns: ["correction_id", "source_id"]
+            isOneToOne: false
+            referencedRelation: "correction"
+            referencedColumns: ["id", "source_id"]
+          },
+          {
             foreignKeyName: "changeset_organization_id_fkey"
             columns: ["organization_id"]
             isOneToOne: false
             referencedRelation: "organization"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "changeset_revises_id_fkey"
+            columns: ["revises_id", "source_id"]
+            isOneToOne: false
+            referencedRelation: "changeset"
+            referencedColumns: ["id", "source_id"]
           },
           {
             foreignKeyName: "changeset_source_id_fkey"
@@ -358,6 +378,65 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "organization"
             referencedColumns: ["id"]
+          },
+        ]
+      }
+      correction: {
+        Row: {
+          content: string
+          created_at: string
+          created_by: string | null
+          id: string
+          organization_id: string
+          source_id: string
+          tour_id: string
+        }
+        Insert: {
+          content: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          organization_id: string
+          source_id: string
+          tour_id: string
+        }
+        Update: {
+          content?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          organization_id?: string
+          source_id?: string
+          tour_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "correction_created_by_fkey"
+            columns: ["created_by", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "person"
+            referencedColumns: ["id", "organization_id"]
+          },
+          {
+            foreignKeyName: "correction_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organization"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "correction_source_id_fkey"
+            columns: ["source_id", "tour_id"]
+            isOneToOne: false
+            referencedRelation: "source"
+            referencedColumns: ["id", "tour_id"]
+          },
+          {
+            foreignKeyName: "correction_tour_id_fkey"
+            columns: ["tour_id", "organization_id"]
+            isOneToOne: false
+            referencedRelation: "tour"
+            referencedColumns: ["id", "organization_id"]
           },
         ]
       }
@@ -919,6 +998,7 @@ export type Database = {
       }
       thread_message: {
         Row: {
+          correction_id: string | null
           created_at: string
           id: string
           kind: Database["public"]["Enums"]["thread_message_kind"]
@@ -928,6 +1008,7 @@ export type Database = {
           tour_id: string
         }
         Insert: {
+          correction_id?: string | null
           created_at?: string
           id?: string
           kind: Database["public"]["Enums"]["thread_message_kind"]
@@ -937,6 +1018,7 @@ export type Database = {
           tour_id: string
         }
         Update: {
+          correction_id?: string | null
           created_at?: string
           id?: string
           kind?: Database["public"]["Enums"]["thread_message_kind"]
@@ -946,6 +1028,13 @@ export type Database = {
           tour_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "thread_message_correction_id_fkey"
+            columns: ["correction_id", "tour_id"]
+            isOneToOne: false
+            referencedRelation: "correction"
+            referencedColumns: ["id", "tour_id"]
+          },
           {
             foreignKeyName: "thread_message_organization_id_fkey"
             columns: ["organization_id"]
@@ -1439,12 +1528,27 @@ export type Database = {
         Args: { p_day_id: string; p_viewed_at?: string }
         Returns: boolean
       }
+      revise_changeset: {
+        Args: {
+          p_changeset_id: string
+          p_correction_id: string
+          p_items: Json
+          p_refused?: Json
+        }
+        Returns: string
+      }
       share_link_expires_at: { Args: never; Returns: string }
+      undo_revision: { Args: { p_changeset_id: string }; Returns: string }
     }
     Enums: {
       changeset_item_status: "proposed" | "approved" | "rejected"
       changeset_operation: "create" | "update"
-      changeset_status: "proposed" | "applied" | "discarded"
+      changeset_status:
+        | "proposed"
+        | "applied"
+        | "discarded"
+        | "superseded"
+        | "undone"
       changeset_target:
         | "day"
         | "event"
@@ -1467,7 +1571,7 @@ export type Database = {
         | "error"
         | "started"
       source_kind: "text" | "image" | "pdf"
-      thread_message_kind: "source"
+      thread_message_kind: "source" | "correction"
       tour_access: "admin" | "member"
       travel_mode: "flight" | "drive" | "bus" | "train" | "ferry" | "other"
       visibility: "tour" | "staff"
@@ -1600,7 +1704,13 @@ export const Constants = {
     Enums: {
       changeset_item_status: ["proposed", "approved", "rejected"],
       changeset_operation: ["create", "update"],
-      changeset_status: ["proposed", "applied", "discarded"],
+      changeset_status: [
+        "proposed",
+        "applied",
+        "discarded",
+        "superseded",
+        "undone",
+      ],
       changeset_target: [
         "day",
         "event",
@@ -1625,7 +1735,7 @@ export const Constants = {
         "started",
       ],
       source_kind: ["text", "image", "pdf"],
-      thread_message_kind: ["source"],
+      thread_message_kind: ["source", "correction"],
       tour_access: ["admin", "member"],
       travel_mode: ["flight", "drive", "bus", "train", "ferry", "other"],
       visibility: ["tour", "staff"],

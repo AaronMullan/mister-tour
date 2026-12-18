@@ -117,7 +117,10 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
    * Changeset touching only Events reads only Events and their Days. `describeItem` below takes
    * what came back and asks for nothing further, which is what keeps the render pure.
    */
-  const targets = await readTargets(supabase, items);
+  const [targets, current] = await Promise.all([
+    readTargets(supabase, items),
+    currentVersion(supabase, changeset),
+  ]);
   const itemsBySortOrder = new Map(items.map((item) => [item.sort_order, item]));
 
   return (
@@ -185,7 +188,11 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
               ? "written to the tour"
               : changeset.status === "discarded"
                 ? "discarded"
-                : "nothing written yet"}
+                : changeset.status === "superseded"
+                  ? "replaced"
+                  : changeset.status === "undone"
+                    ? "undone"
+                    : "nothing written yet"}
           </p>
           <div className="flex-1" />
           {changeset.status === "proposed" && (
@@ -239,6 +246,23 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
             <p className="text-unresolved border-rule-soft text-14 border-b px-6 py-4 text-pretty">
               This changeset was discarded and will never be applied. It is kept as a record of what
               was proposed; the source can be extracted again.
+            </p>
+          )}
+
+          {/*
+            An older version of a card, kept so a Correction can be undone (M2-64). Nothing on it can
+            be decided or written, and the way on is the version that is live now.
+          */}
+          {(changeset.status === "superseded" || changeset.status === "undone") && (
+            <p className="text-unresolved border-rule-soft text-14 border-b px-6 py-4 text-pretty">
+              {changeset.status === "superseded"
+                ? "A correction replaced this version. It is kept so the correction can be undone."
+                : "This revision was undone, and the version before it is back."}{" "}
+              {current !== null && (
+                <Link href={`/changeset/${current}`} className="text-blue">
+                  Open the current version
+                </Link>
+              )}
             </p>
           )}
 
@@ -707,4 +731,31 @@ function columnLabel(column: string): string {
     .replace(/_local$/, "")
     .replace(/_id$/, "")
     .replaceAll("_", " ");
+}
+
+/**
+ * One step towards the version that is live now, for an older one (M2-64): the revision that
+ * replaced a superseded version, or the version an undone revision put back. Either may since have
+ * been revised again, and its own page takes the next step. Null for a live version, and for a read
+ * that failed, where the banner simply has no link.
+ */
+async function currentVersion(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  changeset: ReviewChangeset,
+): Promise<string | null> {
+  if (changeset.status === "undone") return changeset.revises_id;
+  if (changeset.status !== "superseded") return null;
+
+  const { data, error } = await supabase
+    .from("changeset")
+    .select("id")
+    .eq("revises_id", changeset.id)
+    .neq("status", "undone")
+    .maybeSingle();
+
+  if (error) {
+    console.error("[changeset] could not find the current version", error.code, error.message);
+  }
+
+  return data?.id ?? null;
 }
