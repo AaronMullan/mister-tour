@@ -849,6 +849,17 @@ begin
   execute 'set local role none';
   insert into _writes values ('crew reserves an extraction', 'refused', outcome);
 
+  -- Sorting is admin-only as well (M2-81): only an admin's message has more than one reading, and
+  -- anybody else's is a question (ADR 0008).
+  set local role authenticated;
+  begin
+    perform public.begin_model_call(tour, 'sort', 'anthropic/claude-haiku-5.5');
+    outcome := 'reserved';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew reserves a sort', 'refused', outcome);
+
   set local role authenticated;
   begin
     perform public.begin_model_call(tour, 'question', 'anthropic/claude-opus-5');
@@ -960,6 +971,17 @@ begin
   end;
   execute 'set local role none';
   insert into _writes values ('admin reserves a call against another Tour''s Source', 'refused', outcome);
+
+  -- A sort (M2-81, ADR 0008) runs before any Source exists, so it names none and is admitted
+  -- without one; the crew half below is what makes it admin-only rather than open to anybody.
+  set local role authenticated;
+  begin
+    perform public.begin_model_call(tour, 'sort', 'anthropic/claude-haiku-5.5');
+    outcome := 'reserved';
+  exception when others then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('admin reserves a sort with no Source', 'reserved', outcome);
 
   -- Crew cannot finish the admin's call. The same refusal as a finished or missing id, so this is
   -- not an oracle for which ids exist.

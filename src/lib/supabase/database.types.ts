@@ -1458,7 +1458,7 @@ export type Database = {
         | "accommodation_booking_person"
       day_type: "show" | "travel" | "off" | "press" | "rehearsal"
       event_kind: "set" | "van_call"
-      model_call_purpose: "extraction" | "correction" | "question"
+      model_call_purpose: "extraction" | "correction" | "question" | "sort"
       model_call_status:
         | "ok"
         | "repaired"
@@ -1615,7 +1615,7 @@ export const Constants = {
       ],
       day_type: ["show", "travel", "off", "press", "rehearsal"],
       event_kind: ["set", "van_call"],
-      model_call_purpose: ["extraction", "correction", "question"],
+      model_call_purpose: ["extraction", "correction", "question", "sort"],
       model_call_status: [
         "ok",
         "repaired",

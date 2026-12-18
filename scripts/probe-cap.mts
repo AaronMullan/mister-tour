@@ -23,6 +23,12 @@ import { seededTourId, signedInClient } from "./probe-session";
 
 const FIXTURE_MODEL = "probe-cap";
 
+/**
+ * `private.model_call_daily_cap()`, written out rather than read, because `private` is not reachable
+ * over PostgREST and because a probe that read the number would agree with any number.
+ */
+const PERSON_CAP = 30;
+
 const admin = createClient<Database>(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SECRET_KEY!,
@@ -62,8 +68,22 @@ try {
     .gt("created_at", new Date(Date.now() - 24 * 3600_000).toISOString());
   if (countError) throw countError;
 
-  const fill = 30 - 1 - (count ?? 0);
+  const fill = PERSON_CAP - 1 - (count ?? 0);
   if (fill < 0) throw new Error(`this Person already has ${count} calls in the window`);
+
+  // The oldest call already counted, if there is one, is what frees first: the fill below is newer.
+  // The check further down assumed an empty window until M2-81, and failed at 22.6 hours on an
+  // account holding extractions from an hour and a half before.
+  const { data: oldest, error: oldestError } = await admin
+    .from("model_call")
+    .select("created_at")
+    .eq("person_id", me.id)
+    .gt("created_at", new Date(Date.now() - 24 * 3600_000).toISOString())
+    .order("created_at")
+    .limit(1)
+    .maybeSingle();
+  if (oldestError) throw oldestError;
+  const firstCounted = oldest ? new Date(oldest.created_at) : new Date();
 
   const { error: fillError } = await admin.from("model_call").insert(
     Array.from({ length: fill }, () => ({
@@ -136,11 +156,14 @@ try {
     );
 
     if (capped) {
-      const hours = (thrown.freesAt.getTime() - Date.now()) / 3600_000;
+      // Minutes off the oldest counted call plus a day, so a pre-existing call in the window is the
+      // answer rather than a failure. Where the window was empty, that call is the fill, written
+      // moments ago.
+      const off = Math.abs(thrown.freesAt.getTime() - (firstCounted.getTime() + 24 * 3600_000));
       check(
-        "it frees up about 24 hours after the oldest call",
-        thrown.cap === 30 && hours > 23.5 && hours <= 24,
-        `${hours.toFixed(3)} hours`,
+        "it frees up 24 hours after the oldest counted call",
+        thrown.cap === PERSON_CAP && off < 5 * 60_000,
+        `${thrown.freesAt.toISOString()}, ${(off / 1000).toFixed(1)}s off`,
       );
     }
   }
@@ -163,15 +186,19 @@ for (const [minutes, wait] of [
   [61, "in about 2 hours."],
   [23 * 60 + 59, "in about 24 hours."],
 ] as const) {
-  const message = capReachedMessage(30, at(minutes), now, "person");
+  const message = capReachedMessage(PERSON_CAP, at(minutes), now, "person");
   check(`${minutes} minutes reads "${wait}"`, message.endsWith(wait), message);
 }
 
 // Whose cap it was is in the sentence, since only one of the two is the reader's own doing.
 {
-  const own = capReachedMessage(30, at(90), now, "person");
+  const own = capReachedMessage(PERSON_CAP, at(90), now, "person");
   const demo = capReachedMessage(60, at(90), now, "sandboxes");
-  check("the reader's own cap says it is theirs", own.includes("you've used all 30"), own);
+  check(
+    "the reader's own cap says it is theirs",
+    own.includes(`you've used all ${PERSON_CAP}`),
+    own,
+  );
   check(
     "the Sandboxes' cap says it is the demo's",
     demo.includes("the demo has used all 60") && demo.endsWith("in about 2 hours."),

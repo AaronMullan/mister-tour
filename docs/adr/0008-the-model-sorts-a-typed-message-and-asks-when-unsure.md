@@ -88,11 +88,16 @@ opening message, and because words carry more than a tap.
   Matching a typed answer to a clarifying question is a call too.
 - **The meter has no purpose for it.** `model_call_purpose` is `extraction | correction | question`,
   and `begin_model_call` refuses an extraction or Correction with no Source, which a sorter call runs
-  before. So the sorter needs a purpose of its own, which is a migration.
+  before. So the sorter needs a purpose of its own, which is a migration. Settled in M2-81 (#84): `sort`,
+  admin-only (`20261221120000_model_call_sort.sql` and the file after it).
 - **The per-Person cap of 30 a day was set when one message was one call**
   (`20261216120001_model_call_cap.sql`). With the sorter an instruction is at least two, so the same
   cap buys roughly half as many. Whether the sorter counts, or the cap moves, is the sorter task's to
-  settle, along with how many times a clarifying question is asked again before it stops.
+  settle, along with how many times a clarifying question is asked again before it stops. Settled in
+  M2-81 (#84): the sorter counts, and the cap moves to 60 with M2-64 (#31), when sorts start (owner,
+  2026-12-17). A clarifying question
+  takes two typed answers, then only its buttons (`TYPED_ANSWERS_PER_QUESTION` in
+  `src/lib/tour/sort.ts`).
 - **A message from somebody who is not a tour admin is not sorted, but an instruction from one still
   needs recognising**, because M2-68 (#35) answers "only a tour admin can change the tour" to it. That
   falls to the read-only answer call, not to the sorter.
