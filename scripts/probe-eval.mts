@@ -5,6 +5,7 @@
  *   npm run probe:eval              # every case, five runs each
  *   npm run probe:eval -- --runs 1  # one run each; reports, and refuses to call it a result
  *   npm run probe:eval -- set-time-moves hotel-word-leak
+ *   npm run probe:eval -- --sort    # the sorter's labelled cases instead (M2-81), pennies
  *
  * **This costs money, which is why it is a probe and not part of `npm run db:test` or of CI.**
  * Eighteen cases at five runs is ninety calls, about **$2.25** — scaled from the $0.025 a call
@@ -63,6 +64,7 @@ import { type GroundingDay, groundingRows } from "@/lib/tour/grounding";
 import { bookingsForNight } from "@/lib/tour/nights";
 
 import { CASES, FIXTURE, type EvalCase, type EvalResult } from "./eval-cases";
+import { evalSort } from "./eval-sort";
 import { seededTourId, signedInClient } from "./probe-session";
 
 /**
@@ -604,7 +606,17 @@ const TICK = "  ok  ";
 const CROSS = "  --  ";
 
 async function main(): Promise<void> {
-  const { runs, only } = readArgs(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+
+  // The sorter's labelled cases (M2-81, #84) are their own set, run apart from extraction's: a
+  // different call, a different model and a different verdict. `scripts/eval-sort.ts`.
+  if (argv.includes("--sort")) {
+    const { runs, only } = readArgs(argv.filter((arg) => arg !== "--sort"));
+    await evalSort(runs, only);
+    return;
+  }
+
+  const { runs, only } = readArgs(argv);
 
   // Every named id has to exist, not merely one of them. `filter` alone only complains when
   // *nothing* matched, so `-- set-time-moves hotel-word-leek` ran one case and reported green about
