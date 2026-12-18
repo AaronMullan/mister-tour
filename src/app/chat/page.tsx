@@ -199,7 +199,7 @@ export default async function ChatPage() {
         {mayAdd === "no" && (
           <p className="border-rule bg-panel text-ink-soft text-15 border p-4 text-pretty">
             Only a tour admin can add a source to this tour. Ask whoever set it up — what comes out
-            of one still has to be approved line by line before anything changes.
+            of one still has to be approved before anything changes.
           </p>
         )}
 

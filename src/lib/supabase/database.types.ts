@@ -1480,6 +1480,10 @@ export type Database = {
           applied_target: Database["public"]["Enums"]["changeset_target"]
         }[]
       }
+      approve_and_apply_changeset: {
+        Args: { p_changeset_id: string; p_item_ids: string[] }
+        Returns: number
+      }
       before_user_created: { Args: { event: Json }; Returns: Json }
       begin_model_call: {
         Args: {

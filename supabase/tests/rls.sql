@@ -1565,7 +1565,7 @@ begin
   ) c;
 
   insert into _writes
-  select 'public routines granting service_role execute', '17 of 17',
+  select 'public routines granting service_role execute', '18 of 18',
          count(*) filter (where granted)::text || ' of ' || count(*)::text
          || coalesce(', missing: ' || string_agg(proname, ', ') filter (where not granted), '')
   from (
@@ -2108,6 +2108,9 @@ declare
   written integer;
   affected integer;
   outcome text;
+  set_src uuid;
+  set_cs uuid;
+  set_item uuid;
 begin
   insert into public.source (organization_id, tour_id, kind, content)
   values (org_a, tour, 'text', 'Advance for the apply assertions') returning id into src;
@@ -2138,6 +2141,57 @@ begin
     'anon may execute apply_changeset', 'no',
     case when has_function_privilege('anon', 'public.apply_changeset(uuid)', 'execute')
          then 'yes' else 'no' end);
+  insert into _writes values (
+    'authenticated may execute approve_and_apply_changeset', 'yes',
+    case when has_function_privilege(
+           'authenticated', 'public.approve_and_apply_changeset(uuid, uuid[])', 'execute')
+         then 'yes' else 'no' end);
+  insert into _writes values (
+    'anon may execute approve_and_apply_changeset', 'no',
+    case when has_function_privilege(
+           'anon', 'public.approve_and_apply_changeset(uuid, uuid[])', 'execute')
+         then 'yes' else 'no' end);
+
+  /*
+   * APPROVING AS A SET GOES THROUGH RLS TOO (M2-65). `approve_and_apply_changeset` approves the
+   * items it is handed and then applies, and both statements run as the caller. A crew member's
+   * approval matches no row under `changeset_item_update_admin`, the apply then finds no Changeset,
+   * and the item is still undecided afterwards. The admin's call, further down, writes it.
+   */
+  insert into public.source (organization_id, tour_id, kind, content)
+  values (org_a, tour, 'text', 'Advance approved as a set') returning id into set_src;
+  insert into public.changeset (organization_id, source_id)
+  values (org_a, set_src) returning id into set_cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values (org_a, set_cs, 0, 'create', 'venue',
+          jsonb_build_object('name', 'Approved As A Set By The Suite'), 'proposed')
+  returning id into set_item;
+
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_crew'), 'role', 'authenticated')::text,
+    true);
+  set local role authenticated;
+  begin
+    perform public.approve_and_apply_changeset(set_cs, array[set_item]);
+    outcome := 'applied';
+  exception when no_data_found then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew approves a Changeset as a set', 'refused', outcome);
+
+  insert into _writes
+  select 'a refused set approval leaves the item undecided', 'proposed', ci.status::text
+  from public.changeset_item ci where ci.id = set_item;
+
+  perform set_config('request.jwt.claims',
+    json_build_object('sub', (select v from _fx where k = 'au_admin'), 'role', 'authenticated')::text,
+    true);
+  set local role authenticated;
+  select public.approve_and_apply_changeset(set_cs, array[set_item]) into written;
+  execute 'set local role none';
+  insert into _writes values
+    ('admin approves a Changeset as a set', '1 written', written || ' written');
 
   /*
    * A crew member holds `execute` and gets nowhere, which is the assertion. `apply_changeset`

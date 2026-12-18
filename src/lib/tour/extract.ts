@@ -27,7 +27,7 @@ import {
  * file makes one request carrying the whole Tour as context (`src/lib/tour/grounding.ts`) and
  * writes what comes back as `changeset` + `changeset_item` rows with `status = 'proposed'`.
  * Nothing here writes a Day, an Event or a booking; that is M2-06, after a human has approved
- * items one at a time in M2-05.
+ * them on the review screen (M2-05; as a set since M2-65).
  *
  * **One call per reading, not one per Source** since M2-64: a Correction is the same call again,
  * with every Correction so far beside the Source (`reviseChangeset`), and its result replaces the
@@ -568,6 +568,16 @@ type ColumnOf<T extends ChangesetTarget> = keyof (typeof COLUMNS)[T]["shape"] & 
 export type ZoneColumn = Extract<
   { [T in ChangesetTarget]: ColumnOf<T> }[ChangesetTarget],
   `${string}timezone`
+>;
+
+/**
+ * Every proposable column, on any target, that holds a time or a date: the `_local` columns, a Day's
+ * `date` and the two after-midnight offsets (M2-65). The review screen's must-look list asserts it
+ * covers all of them, so a new time column cannot be approved in the set unseen.
+ */
+export type TimeOrDateColumn = Extract<
+  { [T in ChangesetTarget]: ColumnOf<T> }[ChangesetTarget],
+  `${string}_local` | "date" | `${string}day_offset`
 >;
 
 /**

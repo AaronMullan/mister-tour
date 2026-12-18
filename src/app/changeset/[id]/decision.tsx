@@ -4,6 +4,7 @@ import { useActionState } from "react";
 
 import { cn } from "@/lib/cn";
 import type { ChangesetItemStatus } from "@/lib/supabase/types";
+import type { SetApproval } from "@/lib/tour/changeset-review";
 
 import { CheckIcon } from "../../icons";
 import { applyChangeset, decideItem, rejectRemaining } from "./actions";
@@ -44,11 +45,14 @@ export function ItemDecision({
   itemId,
   status,
   decidable,
+  needsLook,
 }: {
   changesetId: string;
   itemId: string;
   status: ChangesetItemStatus;
   decidable: boolean;
+  /** Whether this item needs its own decision before the set is written (M2-65). */
+  needsLook: boolean;
 }) {
   const [state, formAction, pending] = useActionState(decideItem, IDLE);
 
@@ -64,6 +68,11 @@ export function ItemDecision({
    * `changeset_item_applied_only_when_approved` refuses an applied item moved back to `proposed`,
    * so UNDO on one would be a button whose only outcome is an error — the same call M1c-07 made on ADD DAY and M2-05 made on WRITE N CHANGES, from the
    * other end of this task.
+   *
+   * **An undecided item that does not need a look has no APPROVE** (M2-65). WRITE approves it with
+   * the set, so the button would be a second way of doing what the footer already does, and drawing
+   * it on every card is the item-by-item review ADR 0006 replaced. REJECT stays, because any single
+   * item can still be turned down.
    */
   return (
     <div className="flex flex-col items-end gap-1.5">
@@ -77,7 +86,22 @@ export function ItemDecision({
 
         {status === "rejected" && <span className={BUTTON.rejected}>Rejected</span>}
 
-        {!decidable ? null : status === "proposed" ? (
+        {!decidable ? null : status === "proposed" && !needsLook ? (
+          <>
+            <span className="font-label text-dim text-12 tracking-14 flex h-8 items-center uppercase">
+              Goes with the set
+            </span>
+            <Decide
+              action={formAction}
+              changesetId={changesetId}
+              itemId={itemId}
+              status="rejected"
+              label="Reject"
+              className={BUTTON.quiet}
+              pending={pending}
+            />
+          </>
+        ) : status === "proposed" ? (
           <>
             <Decide
               action={formAction}
@@ -212,48 +236,43 @@ function Failure({ state }: { state: WriteState }) {
 }
 
 /**
- * WRITE N CHANGES — the artboard's footer button (M2-06).
+ * WRITE N CHANGES — the footer button (M2-06), which since M2-65 approves the set as it writes.
  *
- * **Drawn only when pressing it would write something**, which is three conditions and not one.
- * The Changeset has to still be `proposed`; nothing may be undecided, because
- * `public.apply_changeset` writes every approved item and closes the Changeset, so an undecided
- * item left behind would be a proposal nobody can ever reach again; and at least one item has to be
- * approved, because a Changeset that was read and turned down entirely is not an apply. Each of
- * those is a refusal in the function as well — this is the screen agreeing with it rather than the
- * screen deciding it, and a stale tab still gets the sentence from the database.
+ * **Drawn only when pressing it would write something.** The Changeset has to still be `proposed`,
+ * which the page checks; every item that needs a look has to be decided, because those are the
+ * ones the set is not trusted to carry; and something has to be left to write, because a Changeset
+ * that was read and turned down entirely is not an apply. `public.apply_changeset` refuses each of
+ * those as well, so this is the screen agreeing with it, and a stale tab still gets the sentence
+ * from the database.
  *
- * The three sentences below are what stands where the button is not. M2-05 left the footer saying
- * applying was not built; the same reasoning says what *is* missing now, since a reader who has
- * approved three of nine and sees no button needs to know it is the other six stopping them.
- *
- * **The count is of approved items and not of `WRITE 3 CHANGES` in the artboard's sense**, which is
- * the same number by the time the button is drawn: nothing is undecided, so approved plus rejected
- * is the whole queue.
+ * **The count is what will be written**: the items already approved one by one, plus the routine
+ * items this press approves. Those are posted as `item_id`s so the action approves what the reader
+ * saw and nothing else (see `applyChangeset`).
  */
 export function ApplyChangeset({
   changesetId,
-  approved,
-  undecided,
+  approval,
 }: {
   changesetId: string;
-  approved: number;
-  undecided: number;
+  approval: SetApproval;
 }) {
   const [state, formAction, pending] = useActionState(applyChangeset, IDLE);
+  const writes = approval.approved + approval.routine.length;
 
-  if (undecided > 0) {
+  if (approval.toLook > 0) {
     return (
       <p className="text-dim text-13 max-w-150 text-pretty">
-        {undecided === 1 ? "One item is" : `${undecided} items are`} still undecided. Writing takes
-        every approved item at once and closes this changeset, so the rest have to be decided first.
+        {approval.toLook === 1 ? "One item needs" : `${approval.toLook} items need`} a look first.
+        Approve or reject each one marked <span className="text-unresolved">needs a look</span>; the
+        rest go with the set when you write.
       </p>
     );
   }
 
-  if (approved === 0) {
+  if (writes === 0) {
     return (
       <p className="text-dim text-13 max-w-150 text-pretty">
-        Nothing here was approved, so there is nothing to write.
+        Nothing here is approved, so there is nothing to write.
       </p>
     );
   }
@@ -262,12 +281,15 @@ export function ApplyChangeset({
     <div className="flex flex-col items-end gap-2">
       <form action={formAction}>
         <input type="hidden" name="changeset_id" value={changesetId} />
+        {approval.routine.map((id) => (
+          <input key={id} type="hidden" name="item_id" value={id} />
+        ))}
         <button
           type="submit"
           disabled={pending}
           className={cn(BUTTON.write, pending && "opacity-60")}
         >
-          {pending ? "Writing…" : `Write ${approved === 1 ? "1 change" : `${approved} changes`}`}
+          {pending ? "Writing…" : `Write ${writes === 1 ? "1 change" : `${writes} changes`}`}
         </button>
       </form>
 

@@ -1388,6 +1388,72 @@ begin
 end;
 $$;
 
+-- Approving a Changeset as a set (M2-65) -----------------------------------------------------------
+-- `public.approve_and_apply_changeset` approves the items it is handed and applies, in one
+-- transaction. The review screen hands it the routine items and decides the must-look ones one by
+-- one, so the case that matters is a must-look item left undecided: the apply refuses, and the
+-- approvals it made first have to go with the refusal rather than stay behind on a screen that just
+-- showed an error.
+
+do $$
+declare
+  org_a   uuid := (select v from _fx where k = 'org_a');
+  tour_a  uuid := (select v from _fx where k = 'tour_a');
+  src     uuid;
+  cs      uuid;
+  other   uuid;
+  looked  uuid;
+  routine uuid;
+  stray   uuid;
+  written integer;
+  outcome text;
+begin
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Advance approved as a set') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values (org_a, cs, 0, 'create', 'venue', jsonb_build_object('name', 'Set Needs A Look'), 'proposed')
+  returning id into looked;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values (org_a, cs, 1, 'create', 'venue', jsonb_build_object('name', 'Set Routine'), 'proposed')
+  returning id into routine;
+
+  -- An item on another Changeset, named in the call: it must not be approved by it.
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into other;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values (org_a, other, 0, 'create', 'venue', jsonb_build_object('name', 'Set Stray'), 'proposed')
+  returning id into stray;
+
+  begin
+    perform public.approve_and_apply_changeset(cs, array[routine, stray]);
+    outcome := 'accepted';
+  exception when object_not_in_prerequisite_state then outcome := 'refused';
+  end;
+  insert into _results values ('Set approval with a must-look item undecided', 'refused', outcome);
+
+  insert into _results
+  select 'A refused set approval approves nothing', 'proposed', ci.status::text
+  from public.changeset_item ci where ci.id = routine;
+
+  insert into _results
+  select 'A refused set approval writes nothing', '0 venues', count(*)::text || ' venues'
+  from public.venue where name in ('Set Needs A Look', 'Set Routine');
+
+  -- The look happens, and the set goes.
+  update public.changeset_item set status = 'approved' where id = looked;
+  select public.approve_and_apply_changeset(cs, array[routine, stray]) into written;
+  insert into _results values ('Set approval writes the looked-at and the routine', '2 written',
+    written || ' written');
+
+  insert into _results
+  select 'Set approval leaves another Changeset''s item alone', 'proposed', ci.status::text
+  from public.changeset_item ci where ci.id = stray;
+end;
+$$;
+
 -- M2-52: lower bounds on the integer columns extraction can write ---------------------------------
 -- Each bound is asserted at its edge from both sides — the first refused value and the last
 -- accepted one — because a single "0 is refused" case passes a CHECK written one off (`> 1`,

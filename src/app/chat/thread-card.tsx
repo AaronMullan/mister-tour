@@ -314,12 +314,19 @@ function stateOf(
       if (changeset.items === 0) {
         return { line: "Nothing to change", tone: "text-dim" };
       }
+      /*
+       * Since M2-65 the routine items stay undecided until WRITE approves them with the set, so
+       * "undecided" is not what holds a Changeset back. `toLook` is: the review screen's count.
+       */
+      if (changeset.toLook > 0) {
+        return {
+          line: `${changeset.toLook} of ${changeset.items} need a look`,
+          tone: "text-blue",
+        };
+      }
       return changeset.undecided === 0
         ? { line: "All decided", tone: "text-blue" }
-        : {
-            line: `${changeset.undecided} of ${changeset.items} need a look`,
-            tone: "text-blue",
-          };
+        : { line: "Ready to write", tone: "text-blue" };
     case "applied":
       return { line: "Approved", tone: "text-green" };
     case "discarded":

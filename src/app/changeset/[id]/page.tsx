@@ -4,12 +4,14 @@ import { notFound } from "next/navigation";
 
 import { PastedAt } from "@/components/pasted-at";
 import { StaffOnlyBadge } from "@/components/staff-only-badge";
+import { UnresolvedChip } from "@/components/unresolved-chip";
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { sourceFilePath } from "@/lib/tour/upload";
 import {
   CHANGESET_REVIEW_COLUMNS,
   type ItemDescription,
+  type LookReason,
   type ReviewChangeset,
   type ReviewItem,
   type ReviewRefusal,
@@ -22,8 +24,11 @@ import {
   countDecisions,
   describeItem,
   inApplyOrder,
+  lookReason,
   readTargets,
   refusalsOf,
+  rejectedSortOrders,
+  setApproval,
 } from "@/lib/tour/changeset-review";
 
 import { ArrowRightIcon, ChevronLeftIcon, ImageIcon, MailIcon, WarningIcon } from "../../icons";
@@ -54,9 +59,15 @@ import { ApplyChangeset, ItemDecision, RejectRemaining } from "./decision";
  * **How anybody gets here is a card in `/chat`'s Thread** (M2-63), which links here for its
  * Source's newest Changeset, and `/sources` for every Source on the Tour. Until M2-63 reading a
  * Source redirected here and `/chat` listed the Tour's Changesets still to decide (M2-07); the card
- * keeps that list's reason, which is that this screen is decided item by item over minutes and an
- * approver who leaves halfway needs a way back, since applying needs every item decided (M2-06). Neither is chrome on an approved
- * screen — this file was untouched by that task, which is the shape M2-05 wanted.
+ * keeps that list's reason, which is that a Changeset can be left undecided and an approver who
+ * leaves halfway needs a way back. Neither is chrome on an approved screen — this file was untouched
+ * by that task, which is the shape M2-05 wanted.
+ *
+ * **Approved as a set since M2-65** (ADR 0006). Items where an error is quiet — times, dates, time
+ * zones, confirmation, flight, phone, room and seat numbers, any edit to an existing record — are
+ * marked and need their own APPROVE or REJECT, as are items with a value the screen flags and items
+ * naming a rejected item; that press is the look. Every other item goes with the set, and
+ * WRITE approves it as it writes. `lookReason` in `src/lib/tour/changeset-review.ts` is the list.
  *
  * **The entity-resolution choice is shown and not offered**, which is a decision worth stating
  * because ADR 0003's sentence about it reads as a control. Today nothing can produce an ambiguous
@@ -115,6 +126,8 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
   const items = inApplyOrder(changeset.changeset_item ?? []);
   const refused = refusalsOf(changeset.refused);
   const counts = countDecisions(items);
+  const approval = setApproval(items);
+  const rejected = rejectedSortOrders(items);
 
   /*
    * One request per target table that any item points at, after the items are known — so a
@@ -301,6 +314,7 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
                       item={item}
                       description={describeItem(item, targets, itemsBySortOrder)}
                       decidable={changeset.status === "proposed"}
+                      look={lookReason(item, rejected)}
                       mark={mark}
                       before={
                         mark?.kind === "changed"
@@ -353,8 +367,7 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
             <ApplyChangeset
               key={`${counts.approved}-${counts.undecided}`}
               changesetId={changeset.id}
-              approved={counts.approved}
-              undecided={counts.undecided}
+              approval={approval}
             />
           ) : changeset.status === "applied" ? (
             /*
@@ -581,6 +594,7 @@ function ItemCard({
   item,
   description,
   decidable,
+  look,
   mark,
   before,
 }: {
@@ -588,11 +602,20 @@ function ItemCard({
   item: ReviewItem;
   description: ItemDescription;
   decidable: boolean;
+  /** Why this item needs its own decision before the set is written; null when it does not. */
+  look: LookReason | null;
   /** How this item stands against the version a Correction replaced; null on an extraction. */
   mark: VersionMark | null;
   /** For a `changed` item, what each changed column said before the Correction. */
   before: BeforeValue[];
 }) {
+  /*
+   * The marking is drawn only while the item is waiting on that decision. Once it is approved or
+   * rejected the look has happened, and on a closed version there is nothing left to decide.
+   */
+  const waiting = look !== null && decidable && item.status === "proposed";
+  const lookAt = new Set(waiting ? [...look.columns, ...look.flagged] : []);
+
   return (
     <article
       className={cn(
@@ -611,12 +634,14 @@ function ItemCard({
           <span className="font-semibold">{description.headline}</span>
         </h3>
         {mark !== null && <MarkLabel mark={mark} />}
+        {waiting && <UnresolvedChip label={lookLabel(look)} />}
         <div className="flex-1" />
         <ItemDecision
           changesetId={changesetId}
           itemId={item.id}
           status={item.status}
           decidable={decidable}
+          needsLook={look !== null}
         />
       </div>
 
@@ -630,7 +655,17 @@ function ItemCard({
               proposable column would render with no label at all, silently. Mechanical is uglier
               on `starts_at_local` and correct on every column that has not been written yet.
             */}
-            <span className="font-label text-dim text-12 tracking-14 w-34 shrink-0 uppercase">
+            {/*
+              A must-look column's label takes the unresolved colour while the item waits on a
+              decision, so the eye goes to the value that needs checking. The chip in the header
+              says why; this says where.
+            */}
+            <span
+              className={cn(
+                "font-label text-12 tracking-14 w-34 shrink-0 uppercase",
+                lookAt.has(field.column) ? "text-unresolved" : "text-dim",
+              )}
+            >
               {columnLabel(field.column)}
             </span>
 
@@ -743,6 +778,18 @@ function ItemCard({
       )}
     </article>
   );
+}
+
+/**
+ * The chip on an item that needs a look, naming the reason a reader could not see from the values.
+ * A value in a must-look column needs no words: its label is amber. One reason is named, the first
+ * that applies, in order of what the reader has to do about it.
+ */
+function lookLabel(look: LookReason): string {
+  if (look.dependsOnRejected) return "Needs a look · depends on a rejected item";
+  if (look.flagged.length > 0) return "Needs a look · a value looks wrong";
+  if (look.edit) return "Needs a look · edits a record";
+  return "Needs a look";
 }
 
 /**
