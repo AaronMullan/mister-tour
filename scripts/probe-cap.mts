@@ -25,10 +25,9 @@ const FIXTURE_MODEL = "probe-cap";
 
 /**
  * `private.model_call_daily_cap()`, written out rather than read, because `private` is not reachable
- * over PostgREST and because a probe that read the number would agree with any number. 30 until
- * M2-81 raised it (`20261221120001_model_call_sort_admin.sql`).
+ * over PostgREST and because a probe that read the number would agree with any number.
  */
-const PERSON_CAP = 60;
+const PERSON_CAP = 30;
 
 const admin = createClient<Database>(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,

@@ -1,4 +1,4 @@
--- `sort` is admin-only, and the per-Person cap is 60 (M2-81, #84; ADR 0008).
+-- `sort` is admin-only (M2-81, #84; ADR 0008).
 --
 -- `begin_model_call` is `20261216130000_sandbox.sql`'s verbatim, comments included, except for the
 -- block headed "Who may spend a call on what", which adds `sort` to the admin-only purposes: `diff`
@@ -6,29 +6,11 @@
 -- Source, so the Source check below it needs no change; it is reached only for `extraction` and
 -- `correction`.
 --
--- THE CAP MOVES FROM 30 TO 60, by the owner's decision on 2026-12-17. ADR 0008 counts the sorter
--- against the cap like any other call, and the issue left open whether the cap moves with it. With
--- a card pending, an instruction is now two calls, a sort and an extraction, so 30 would have bought
--- about half the instructions it did. 60 keeps roughly the same number. What it doubles is the worst
--- case: a Person who spends all 60 on extractions has spent about $1.50 to $3.00 at the figures in
--- `20261216120001_model_call_cap.sql`, where 30 was $0.75 to $1.50. A sort runs on a small model and
--- costs far less than an extraction, but the cap counts rows, not dollars.
---
--- ONE CONSEQUENCE FOR SANDBOXES, said rather than changed. `private.sandbox_model_call_daily_cap()`
--- is also 60, so one visitor at their own cap can now spend every Sandbox's shared allowance for the
--- day, where until now it took two. Whether that number moves is the owner's call (ADR 0007).
-
-create or replace function private.model_call_daily_cap()
-returns integer
-language sql
-immutable
-set search_path = ''
-as $$
-  select 60;
-$$;
-
-comment on function private.model_call_daily_cap() is
-  'How many model calls one Person may start in any 24 hours (M2-66; 60 since M2-81).';
+-- THE CAP STAYS AT 30 HERE. The owner decided on 2026-12-17 that the sorter counts and the cap moves
+-- to 60, and then that the move waits for M2-64 (#31), where sorts start being made from `/chat`.
+-- Until then raising it would only double what one Person, a Sandbox visitor included, can spend on
+-- extractions. It would also let one visitor use the whole of `sandbox_model_call_daily_cap()`,
+-- which is 60 too. #31 has to settle that pair together (PR #86's review).
 
 create or replace function public.begin_model_call(
   p_tour_id   uuid,

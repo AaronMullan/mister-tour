@@ -94,7 +94,8 @@ opening message, and because words carry more than a tap.
   (`20261216120001_model_call_cap.sql`). With the sorter an instruction is at least two, so the same
   cap buys roughly half as many. Whether the sorter counts, or the cap moves, is the sorter task's to
   settle, along with how many times a clarifying question is asked again before it stops. Settled in
-  M2-81 (#84): the sorter counts, the cap moves to 60 (owner, 2026-12-17), and a clarifying question
+  M2-81 (#84): the sorter counts, and the cap moves to 60 with M2-64 (#31), when sorts start (owner,
+  2026-12-17). A clarifying question
   takes two typed answers, then only its buttons (`TYPED_ANSWERS_PER_QUESTION` in
   `src/lib/tour/sort.ts`).
 - **A message from somebody who is not a tour admin is not sorted, but an instruction from one still
