@@ -5,6 +5,10 @@ deferral of confidence-gating, which the must-look list below partly is. Its gro
 "nothing is written without approval" and its traceability to a Source all stand.
 Decided in M2-61 (#28).
 
+**Amended in part by [ADR 0008](./0008-the-model-sorts-a-typed-message-and-asks-when-unsure.md)**
+(M2-63): "the model never guesses which one is meant" no longer holds for what kind of message it
+is. Which card a Correction revises is still the reader's choice.
+
 `/chat` becomes a Thread: one per Person per Tour, kept as long as the Tour. Anything that starts a
 proposal — a pasted email, a dropped image or PDF, or a typed instruction such as "push the set to
 9:15" — is a Source, and its Changeset appears in the Thread as a card that opens the structured
