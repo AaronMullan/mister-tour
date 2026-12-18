@@ -151,6 +151,11 @@ create unique index changeset_revises_id_live_key
   on public.changeset (revises_id)
   where revises_id is not null and status <> 'undone';
 
+-- And one live revision per Correction, so a Correction cannot be spent twice (PR #87's review).
+create unique index changeset_correction_id_live_key
+  on public.changeset (correction_id)
+  where correction_id is not null and status <> 'undone';
+
 create index changeset_correction_id_source_id_idx
   on public.changeset (correction_id, source_id)
   where correction_id is not null;
@@ -243,6 +248,15 @@ begin
     raise exception 'No such correction on this source' using errcode = 'no_data_found';
   end if;
 
+  -- Only a Correction in the caller's own Thread revises anything (owner, #31). `thread_message` is
+  -- read under `thread_message_select_own`, so a card for this Correction exists only for the
+  -- Person who wrote it; this is how an invoker body asks "is it mine" without `private`.
+  if not exists (
+    select 1 from public.thread_message m where m.correction_id = p_correction_id
+  ) then
+    raise exception 'That correction is not in your thread' using errcode = 'insufficient_privilege';
+  end if;
+
   if pg_catalog.jsonb_typeof(p_items) <> 'array' then
     raise exception 'Items must be a JSON array' using errcode = 'invalid_parameter_value';
   end if;
@@ -274,6 +288,11 @@ begin
   -- same target, the same operation, the same record, the same proposed values (`jsonb` equality
   -- ignores key order). Anything else comes back undecided, because a decision was about a value
   -- and this is a different one (owner, #31).
+  --
+  -- EXCEPT AN ITEM THAT NAMES ANOTHER ITEM. `item/<n>` in `proposed` is a reference to item n of
+  -- the same Changeset (M2-04), so two equal values can name different records: a booking at
+  -- `item/0` is at whichever hotel item 0 now creates. Such an item always comes back undecided.
+  -- Found by PR #87's review, which reproduced an approved Show carried onto the wrong Day.
   insert into public.changeset_item
     (organization_id, changeset_id, sort_order, operation, target, target_id, proposed, status)
   select v_organization_id,
@@ -291,6 +310,10 @@ begin
               and o.operation = (i ->> 'operation')::public.changeset_operation
               and o.target_id is not distinct from (i ->> 'target_id')::uuid
               and o.proposed = i -> 'proposed'
+              and not exists (
+                select 1 from pg_catalog.jsonb_each_text(i -> 'proposed') e
+                 where e.value ~ '^item/[0-9]+$'
+              )
             order by o.sort_order
             limit 1
          ), 'proposed')
@@ -316,12 +339,13 @@ security invoker
 set search_path = ''
 as $$
 declare
-  v_revises_id uuid;
-  v_status     public.changeset_status;
-  v_rows       integer;
+  v_revises_id    uuid;
+  v_correction_id uuid;
+  v_status        public.changeset_status;
+  v_rows          integer;
 begin
-  select c.revises_id, c.status
-    into v_revises_id, v_status
+  select c.revises_id, c.correction_id, c.status
+    into v_revises_id, v_correction_id, v_status
     from public.changeset c
    where c.id = p_changeset_id;
 
@@ -332,6 +356,13 @@ begin
   if v_revises_id is null then
     raise exception 'This changeset is not a revision, so there is nothing to undo'
       using errcode = 'object_not_in_prerequisite_state';
+  end if;
+
+  -- Undone by whoever made it, from their own Thread, as `revise_changeset` asks (owner, #31).
+  if not exists (
+    select 1 from public.thread_message m where m.correction_id = v_correction_id
+  ) then
+    raise exception 'That correction is not in your thread' using errcode = 'insufficient_privilege';
   end if;
 
   -- Only the live version is undone. An applied revision is written to the tour and stays written:
@@ -370,3 +401,24 @@ comment on function public.undo_revision(uuid) is
 
 revoke all on function public.undo_revision(uuid) from public, anon;
 grant execute on function public.undo_revision(uuid) to authenticated;
+
+-- Deciding an item ------------------------------------------------------------------------------
+-- An item is decided only while its Changeset is pending. Before this migration a closed one was
+-- reachable only by a stale tab after an apply or a discard; a revision makes it the ordinary case,
+-- since the version a reader has open is superseded the moment a Correction lands. Without this a
+-- decision on a superseded version reports "saved", is invisible on the live one, and comes back
+-- on an Undo. The app's writes count their rows, so a refused one says the changeset changed since
+-- it was loaded (PR #87's review). `apply_changeset` stamps items while its Changeset is still
+-- `proposed` and closes it last, so it is unaffected.
+
+drop policy changeset_item_update_admin on public.changeset_item;
+
+create policy changeset_item_update_admin on public.changeset_item
+  for update to authenticated
+  using (
+    private.can_admin_changeset(changeset_id)
+    and exists (
+      select 1 from public.changeset c where c.id = changeset_id and c.status = 'proposed'
+    )
+  )
+  with check (private.can_admin_changeset(changeset_id));

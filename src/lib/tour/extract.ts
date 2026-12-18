@@ -2095,8 +2095,11 @@ export async function extractChangeset(
  * from `changesetId` back to the original extraction, plus this one. An undone revision is not on
  * that chain, so its Correction is not resent.
  *
- * `correctionId` is a Correction already written, on the same Source, by this reader: the insert
- * policy (`correction_insert_own_thread`) and `revise_changeset` both check it, so this does not.
+ * `correctionId` is a Correction already written, on the same Source, by this reader. Nothing here
+ * checks that: `correction_insert_own_thread` admits a Correction only into its writer's own
+ * Thread, and `revise_changeset` refuses one whose card is not in the caller's Thread, after the
+ * call has been paid for. PR #87's review found this sentence claiming the second check before it
+ * existed.
  */
 export async function reviseChangeset(
   supabase: SupabaseClient<Database>,

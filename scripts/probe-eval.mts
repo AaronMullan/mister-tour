@@ -516,6 +516,12 @@ async function runOnce(
   const started = Date.now();
   let result: EvalResult;
   let served: ServedBy | null;
+  /*
+   * Whether a model has answered in this run yet. In a Correction case (M2-64) a later step can
+   * fail after the first extraction was paid for, and retrying the run would pay for it again —
+   * the money-spending retry the block below was written to stop. Raised by PR #87's review.
+   */
+  let answered = false;
 
   try {
     const extraction = await extractChangeset(supabase, {
@@ -523,7 +529,13 @@ async function runOnce(
       now: probe.now ? new Date(probe.now) : new Date(),
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
+    answered = true;
     let current = extraction;
+    /*
+     * Every call's server, not only the last one's: a Correction case whose extraction was served on
+     * the gateway's own key and whose revision was not would otherwise pass the BYOK check below.
+     */
+    const servers: (ServedBy | null)[] = [extraction.servedBy];
 
     /*
      * A Correction case (M2-64) is graded on the last revision, made the way `/chat` makes one: the
@@ -553,10 +565,17 @@ async function runOnce(
         now: probe.now ? new Date(probe.now) : new Date(),
         signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
       });
+      servers.push(current.servedBy);
     }
 
     result = { items: current.items, refused: current.refused };
-    served = current.servedBy;
+    served =
+      servers.find(
+        (each) =>
+          each !== null && (each.provider !== PAID_BY_THE_PLAN || each.credentialType !== "byok"),
+      ) ??
+      servers.findLast((each) => each !== null) ??
+      null;
   } catch (thrown) {
     /*
      * Three outcomes wearing one exception, and telling them apart is most of what this block is
@@ -586,7 +605,7 @@ async function runOnce(
      * widening that module's contract to suit a probe is a bigger change than the defect. If a
      * second caller ever needs to tell these apart, that is the moment to do it properly.
      */
-    const afterTheAnswer = said.startsWith("[extract] could not write changeset");
+    const afterTheAnswer = answered || said.startsWith("[extract] could not write changeset");
 
     return {
       held: [],
@@ -613,17 +632,30 @@ async function runOnce(
    * figure below silently becomes zero. The seeded Person is both, so this is latent; it is said out
    * loud because the symptom is a report full of zeroes rather than an error. Raised by review.
    */
-  const call = await supabase
+  /*
+   * Every row for this run's Source, summed: a Correction case (M2-64) is an extraction plus a call
+   * per Correction, and the newest row alone reported about half of what it cost (PR #87's review).
+   * Each run writes its own Source, so every row here is this run's. A figure is null when no row
+   * reported it, so a summed zero still means the gateway said zero.
+   */
+  const calls = await supabase
     .from("model_call")
     .select("input_tokens, output_tokens, cache_read_tokens")
-    .eq("source_id", source.data.id)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .eq("source_id", source.data.id);
 
-  if (call.error) {
-    console.error("[eval] could not read the model_call row", call.error.code, call.error.message);
+  if (calls.error) {
+    console.error(
+      "[eval] could not read the model_call rows",
+      calls.error.code,
+      calls.error.message,
+    );
   }
+
+  const total = (column: "input_tokens" | "output_tokens" | "cache_read_tokens") =>
+    (calls.data ?? []).reduce<number | null>(
+      (sum, row) => (row[column] === null ? sum : (sum ?? 0) + row[column]),
+      null,
+    );
 
   const held = probe.assertions.map((assertion) => assertion.holds(result));
 
@@ -631,9 +663,9 @@ async function runOnce(
     held,
     passed: held.every(Boolean),
     usage: {
-      input: call.data?.input_tokens ?? null,
-      output: call.data?.output_tokens ?? null,
-      cacheRead: call.data?.cache_read_tokens ?? null,
+      input: total("input_tokens"),
+      output: total("output_tokens"),
+      cacheRead: total("cache_read_tokens"),
     },
     served,
     ms,

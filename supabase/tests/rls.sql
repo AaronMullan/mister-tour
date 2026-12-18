@@ -1815,8 +1815,13 @@ declare
   crew_claims text := json_build_object(
     'sub', (select v from _fx where k = 'au_crew'), 'role', 'authenticated')::text;
   own_src   uuid;
+  own_corr  uuid;
+  own_corr2 uuid;
+  cs        uuid;
+  rev       uuid;
   outcome   text;
   n bigint;
+  affected  bigint;
 begin
   insert into _writes
   select 'authenticated may ' || priv || ' public.correction', expected,
@@ -1843,7 +1848,8 @@ begin
   values (own_src, org_a, tour, 'text', 'Set at 21:00.', p_admin);
   begin
     insert into public.correction (organization_id, tour_id, source_id, content, created_by)
-    values (org_a, tour, own_src, 'no, 21:15', p_admin);
+    values (org_a, tour, own_src, 'no, 21:15', p_admin)
+    returning id into own_corr;
     outcome := 'accepted';
   exception when insufficient_privilege then outcome := 'refused';
   end;
@@ -1854,6 +1860,61 @@ begin
     join public.correction c on c.id = m.correction_id
    where c.source_id = own_src and m.person_id = p_admin and m.kind = 'correction';
   insert into _writes values ('a Correction is a card in its writer''s Thread', '1', n::text);
+
+  -- A pending version on that Source, revised by the admin from their own Correction.
+  insert into public.changeset (organization_id, source_id) values (org_a, own_src)
+    returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed)
+  values (org_a, cs, 0, 'create', 'event', jsonb_build_object('title', 'Set'));
+
+  set local role authenticated;
+  rev := public.revise_changeset(cs, own_corr, '[]'::jsonb);
+
+  -- A stale tab deciding an item on the version just replaced matches nothing, so the screen says
+  -- the changeset changed rather than "saved" (PR #87's review).
+  update public.changeset_item set status = 'approved' where changeset_id = cs;
+  get diagnostics affected = row_count;
+  execute 'set local role none';
+  insert into _writes values (
+    'admin decides an item on a superseded version', '0 rows', affected || ' rows');
+
+  -- With a Correction's card gone from their Thread, which is the state another admin is always
+  -- in, an admin can neither revise with it nor undo what it made (owner, #31; PR #87's review).
+  -- A fresh Correction for the revise case, so the one-live-revision-per-Correction index cannot
+  -- be what refuses it. Any other error is recorded rather than raised, so a mutation shows up as
+  -- this row and not as a crash further down.
+  perform set_config('request.jwt.claims', admin_claims, true);
+  set local role authenticated;
+  insert into public.correction (organization_id, tour_id, source_id, content, created_by)
+  values (org_a, tour, own_src, 'no, 21:30', p_admin)
+  returning id into own_corr2;
+  execute 'set local role none';
+  delete from public.thread_message where correction_id in (own_corr, own_corr2);
+
+  set local role authenticated;
+  begin
+    perform public.revise_changeset(rev, own_corr2, '[]'::jsonb);
+    outcome := 'accepted';
+  exception
+    when insufficient_privilege then outcome := 'refused';
+    when others then outcome := 'other: ' || sqlstate;
+  end;
+  execute 'set local role none';
+  insert into _writes values (
+    'revising with a Correction that is not in your Thread', 'refused', outcome);
+
+  set local role authenticated;
+  begin
+    perform public.undo_revision(rev);
+    outcome := 'accepted';
+  exception
+    when insufficient_privilege then outcome := 'refused';
+    when others then outcome := 'other: ' || sqlstate;
+  end;
+  execute 'set local role none';
+  insert into _writes values (
+    'undoing a revision whose Correction is not in your Thread', 'refused', outcome);
 
   -- The same admin, in crew's name.
   set local role authenticated;

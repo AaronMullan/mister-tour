@@ -1760,6 +1760,10 @@ begin
 
   insert into public.correction (organization_id, tour_id, source_id, content, created_by)
     values (org_a, tour_a, src, 'doors at 19:30', person_a) returning id into corr;
+  -- The card the trigger writes in the product. As the owner there is no session, so it is written
+  -- here; `revise_changeset` and `undo_revision` refuse a Correction with no card (rls.sql).
+  insert into public.thread_message (organization_id, tour_id, person_id, kind, correction_id)
+    values (org_a, tour_a, person_a, 'correction', corr);
 
   -- The Set comes back identical with its keys in another order, the Doors come back changed and
   -- in a different position, and a Merch item is new.
@@ -1782,6 +1786,14 @@ begin
     into got
     from public.changeset c join public.changeset_item ci on ci.changeset_id = c.id
    where c.id = cs group by c.status;
+  -- A Correction spent twice: the live revision already holds it.
+  begin
+    perform public.revise_changeset(rev, corr, '[]'::jsonb);
+    outcome := 'accepted';
+  exception when unique_violation then outcome := 'refused';
+  end;
+  insert into _results values ('One Correction revising twice', 'refused', outcome);
+
   insert into _results values (
     'The version a revision replaces is kept with its decisions',
     'superseded, approved rejected proposed', got);
@@ -1837,6 +1849,8 @@ begin
   -- After an undo the version can be corrected again: the undone revision is not live.
   insert into public.correction (organization_id, tour_id, source_id, content, created_by)
     values (org_a, tour_a, src, 'doors at 19:15', person_a) returning id into corr2;
+  insert into public.thread_message (organization_id, tour_id, person_id, kind, correction_id)
+    values (org_a, tour_a, person_a, 'correction', corr2);
   begin
     select public.revise_changeset(cs, corr2, '[]'::jsonb) into rev2;
     outcome := 'accepted';
@@ -1864,9 +1878,12 @@ begin
 
   insert into public.source (organization_id, tour_id, kind, content)
     values (org_a, tour_a, 'text', 'Another advance') returning id into other;
+  -- A Correction of its own on the other Source, so the only key this can trip is `revises_id`'s.
+  insert into public.correction (organization_id, tour_id, source_id, content, created_by)
+    values (org_a, tour_a, other, 'not this one', person_a) returning id into corr;
   begin
     insert into public.changeset (organization_id, source_id, revises_id, correction_id)
-      values (org_a, other, rev2, corr2);
+      values (org_a, other, rev2, corr);
     outcome := 'accepted';
   exception when foreign_key_violation then outcome := 'refused';
   end;
@@ -1887,6 +1904,41 @@ begin
   exception when check_violation then outcome := 'refused';
   end;
   insert into _results values ('An empty Correction', 'refused', outcome);
+
+  -- An item naming another item by `item/<n>` never carries, because the same value can name a
+  -- different record: here the Show was approved on the 5th, and the revision swaps the Days so
+  -- `item/1` is the 4th (PR #87's review).
+  declare
+    src2 uuid; cs2 uuid; corr3 uuid; rev3 uuid;
+  begin
+    insert into public.source (organization_id, tour_id, kind, content)
+      values (org_a, tour_a, 'text', 'Show on the 5th') returning id into src2;
+    insert into public.changeset (organization_id, source_id) values (org_a, src2)
+      returning id into cs2;
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+    values
+      (org_a, cs2, 0, 'create', 'day', jsonb_build_object('date', '2026-09-04'), 'proposed'),
+      (org_a, cs2, 1, 'create', 'day', jsonb_build_object('date', '2026-09-05'), 'proposed'),
+      (org_a, cs2, 2, 'create', 'event',
+       jsonb_build_object('day_id', 'item/1', 'title', 'Show'), 'approved');
+    insert into public.correction (organization_id, tour_id, source_id, content, created_by)
+      values (org_a, tour_a, src2, 'no, the 4th', person_a) returning id into corr3;
+    insert into public.thread_message (organization_id, tour_id, person_id, kind, correction_id)
+      values (org_a, tour_a, person_a, 'correction', corr3);
+    select public.revise_changeset(cs2, corr3, jsonb_build_array(
+      jsonb_build_object('sort_order', 0, 'operation', 'create', 'target', 'day',
+        'proposed', jsonb_build_object('date', '2026-09-05')),
+      jsonb_build_object('sort_order', 1, 'operation', 'create', 'target', 'day',
+        'proposed', jsonb_build_object('date', '2026-09-04')),
+      jsonb_build_object('sort_order', 2, 'operation', 'create', 'target', 'event',
+        'proposed', jsonb_build_object('day_id', 'item/1', 'title', 'Show'))
+    )) into rev3;
+    select ci.status into got from public.changeset_item ci
+     where ci.changeset_id = rev3 and ci.sort_order = 2;
+    insert into _results values (
+      'A decision does not carry onto an item naming another item', 'proposed', got);
+  end;
 end;
 $$;
 
