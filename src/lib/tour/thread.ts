@@ -190,31 +190,54 @@ export async function readThread(
   tourId: string,
   now: Date,
 ): Promise<Thread | null> {
-  const { data, error } = await supabase
+  /*
+   * **The window counts Source cards, and everything since the oldest of them is read on top**
+   * (PR #88's review). Counted over every kind, twenty Corrections or questions on one card pushed a
+   * pending card off the screen and out of the chip, and an open question about it out of reach of
+   * the reply that answered it. A Correction or a question is about a card at or after its own
+   * time, so reading the other kinds from the oldest Source card shown on is what keeps each one
+   * beside the card it is about.
+   */
+  const sources = await supabase
     .from("thread_message")
     .select(THREAD_COLUMNS)
     .eq("tour_id", tourId)
+    .eq("kind", "source")
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     // One more than is shown, so "there are older ones" is something this knows.
     .limit(THREAD_LIMIT + 1);
 
-  if (error) {
+  if (sources.error) {
     // Null rather than an empty Thread, so the screen can say it could not read one instead of
     // drawing a Thread with nothing in it over a reader who has ten cards.
-    console.error("[thread] could not read the thread", error.code, error.message);
+    console.error("[thread] could not read the thread", sources.error.code, sources.error.message);
     return null;
   }
 
-  const rows = (data ?? []) as unknown as Row[];
+  const shown = ((sources.data ?? []) as unknown as Row[]).slice(0, THREAD_LIMIT);
+  const older = (sources.data ?? []).length > THREAD_LIMIT;
+  const oldest = older ? shown[shown.length - 1]?.created_at : undefined;
 
-  return {
-    older: rows.length > THREAD_LIMIT,
-    cards: rows
-      .slice(0, THREAD_LIMIT)
-      .reverse()
-      .map((row) => cardOf(row, now)),
-  };
+  let others = supabase
+    .from("thread_message")
+    .select(THREAD_COLUMNS)
+    .eq("tour_id", tourId)
+    .neq("kind", "source");
+  if (oldest !== undefined) others = others.gte("created_at", oldest);
+
+  const rest = await others;
+
+  if (rest.error) {
+    console.error("[thread] could not read the thread", rest.error.code, rest.error.message);
+    return null;
+  }
+
+  const rows = [...shown, ...((rest.data ?? []) as unknown as Row[])].sort((a, b) =>
+    a.created_at === b.created_at ? a.id.localeCompare(b.id) : a.created_at < b.created_at ? -1 : 1,
+  );
+
+  return { older, cards: rows.map((row) => cardOf(row, now)) };
 }
 
 function cardOf(row: Row, now: Date): ThreadCard {
@@ -418,14 +441,23 @@ export function sortCardOf(card: SourceCard): SortCard | null {
 }
 
 /**
- * The open clarifying question a typed message answers: the newest one still taking typed answers.
+ * The open clarifying question a typed message answers: the newest one still taking typed answers,
+ * about a card still pending.
  * One that has had `TYPED_ANSWERS_PER_QUESTION` unmatched replies takes only its buttons, so a
  * message typed after that is a new message and is sorted as one (ADR 0008).
  */
 export function openQuestion(cards: ThreadCard[]): ClarificationCard | null {
+  const pending = new Set(pendingCards(cards).map((card) => card.id));
+
   for (let i = cards.length - 1; i >= 0; i--) {
     const card = cards[i];
-    if (card.kind === "clarification" && afterUnmatched(card.typedAnswers) === "ask-again") {
+    if (
+      card.kind === "clarification" &&
+      afterUnmatched(card.typedAnswers) === "ask-again" &&
+      // A question about a card that stopped waiting has nothing left to choose between, so it
+      // does not capture what is typed next; its card offers the one reading still open (PR #88).
+      pending.has(card.aboutId)
+    ) {
       return card;
     }
   }

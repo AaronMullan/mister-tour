@@ -135,12 +135,16 @@ const NOT_WAITING =
   "Your message is still here; send it again to make it a new proposal.";
 
 const QUESTION_MOOT =
-  "The proposal that question was about isn't waiting any more, so there's nothing to correct. " +
-  "Your first message is back in the box — send it to make it a new proposal.";
+  "The proposal that question was about stopped waiting just now. Nothing was sent — press again " +
+  "and this is read as a message of its own.";
 
-const ASK_AGAIN = "Couldn't tell which of the two that means. Tap one, or say it another way.";
+const ASK_AGAIN =
+  "Couldn't tell which of the two that means. Tap one above, or say it another way. What you " +
+  "typed is still in the box.";
 
-const BUTTONS_ONLY = "Still couldn't tell. Tap one of the two above.";
+const BUTTONS_ONLY =
+  "Still couldn't tell. Tap one of the two above — what you typed is still in the box, and is " +
+  "read as a message of its own if you send it again.";
 
 /** A Correction written and its revision not made. Its card says "Not applied" too. */
 const NOT_APPLIED =
@@ -399,15 +403,9 @@ async function matchReply(
   const about = pendingCards(cards).find((each) => each.id === open.aboutId);
   const card = about ? sortCardOf(about) : null;
 
-  /*
-   * The card the question was about stopped waiting (approved, discarded or removed), so a
-   * Correction is no longer one of the readings. The question goes, and the message it held comes
-   * back to the box rather than being sent as something the reader did not choose.
-   */
-  if (!card) {
-    await deleteQuestion(who, open.id);
-    return { status: "invalid", message: QUESTION_MOOT, text: open.content };
-  }
+  // `openQuestion` returns only a question about a pending card, so this is a card that stopped
+  // waiting between the two reads. The reply is the reader's to keep, and the question stays.
+  if (!card) return { status: "invalid", message: QUESTION_MOOT, text: raw };
 
   let match: Awaited<ReturnType<typeof matchAnswer>>;
 
@@ -437,9 +435,13 @@ async function matchReply(
     if (error) console.error("[chat] could not count a reply", error.code, error.message);
 
     revalidatePath("/chat");
+    // The reply goes back in the box: it may not have been an answer at all, but a new message
+    // typed past the question, and a reply the model could not place is still the reader's
+    // (PR #88's review).
     return {
       status: "unmatched",
       message: afterUnmatched(typed) === "ask-again" ? ASK_AGAIN : BUTTONS_ONLY,
+      text: raw,
     };
   }
 
@@ -475,13 +477,23 @@ async function answerQuestion(answer: string, tourId: string, raw: string): Prom
     return { status: "answered", text: raw };
   }
 
-  // Deleted before acting: from here the message lives in the Source or the Correction this writes,
-  // or comes back to the box in the answer below when nothing was written.
+  /*
+   * Deleted before acting, so a second tap finds nothing to answer. From here the message lives in
+   * the Source or the Correction this writes. When the answer fails before either is written, the
+   * question goes back in the Thread instead, and the box keeps what the reader had typed there,
+   * which the question's message is not (PR #88's review).
+   */
   await deleteQuestion(who, open.id);
 
-  const done = await act(who, tourId, reading as Reading, open.content, open.aboutId, open.content);
+  const done = await act(who, tourId, reading as Reading, open.content, open.aboutId, raw);
 
-  return done.status === "sent" ? { status: "answered", text: raw } : done;
+  if (done.status === "sent") return { status: "answered", text: raw };
+
+  if (done.status === "invalid" || done.status === "refused" || done.status === "failed") {
+    await ask(who, tourId, open.aboutId, open.content, raw);
+  }
+
+  return done;
 }
 
 /** Do what the reading says: draft a new proposal, or revise the named card. */

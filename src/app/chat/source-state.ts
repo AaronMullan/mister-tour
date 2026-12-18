@@ -49,10 +49,11 @@ export type SourceState =
   /** The sorter was unsure, and a clarifying question about the message is in the Thread. */
   | { status: "asked" }
   /**
-   * A typed answer to a clarifying question matched none of its readings. Said, and the question
-   * stays in the Thread; `buttonsOnly` once the typed answers it takes are used up.
+   * A typed answer to a clarifying question matched none of its readings. Said, the question stays
+   * in the Thread, and the reply goes back in the box: it may have been a new message typed past
+   * the question rather than an answer to it (PR #88's review).
    */
-  | { status: "unmatched"; message: string }
+  | { status: "unmatched"; message: string; text: string }
   /**
    * A clarifying question was answered with its button. `text` is what was in the box at the time,
    * handed back, because the answer did not come from it.

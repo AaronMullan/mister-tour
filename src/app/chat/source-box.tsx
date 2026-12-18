@@ -141,6 +141,8 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
     reading: null,
     target: null,
   });
+  /** The card the reader picked in the chip, if they picked one. */
+  const [picked, setPicked] = useState<string | null>(null);
   /*
    * Seeded from the answer rather than from `""`, which matters on exactly one path and a review
    * found it. Without JavaScript the form still posts — `<form action={serverAction}>` is a real
@@ -179,8 +181,8 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
     if ("text" in state) {
       setText(state.text);
     } else if (state.status !== "idle") {
-      // `sent`, `asked` and `unmatched`: what was in the box is in the Thread now, as a card, a
-      // clarifying question, or a reply the question counted (M2-64).
+      // `sent` and `asked`: what was in the box is in the Thread now, as a card or as a clarifying
+      // question (M2-64).
       setText("");
     }
 
@@ -313,6 +315,8 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
   const attached = chosen !== null;
   /** The newest pending card, which the chip names until the reader picks another. */
   const newest = cards[cards.length - 1] ?? null;
+  /** The card the chip names: the reader's pick while it is still pending, else the newest. */
+  const chipped = cards.find((card) => card.id === picked) ?? newest;
   const named = (id: string | null) => cards.find((card) => card.id === id) ?? null;
   const doingLabel =
     doing.reading === "correction"
@@ -381,9 +385,18 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
         only decides whether the message corrects THIS card; which card is the reader's. A dropped
         file is always a new Source, so the chip goes while one is attached and nothing is posted.
 
-        An uncontrolled select keyed on the cards, because React resets a controlled one to its
-        first option when a Server Function answers (AGENTS.md, M2-28) — which here would move the
-        chip to a different card between two messages without the reader touching it.
+        **The pick is state, and the select's default follows it.** React resets a form's controls to
+        their defaults when a Server Function answers (AGENTS.md, M2-28): a controlled select snaps to
+        its first option, and an uncontrolled one to whatever `defaultValue` says. With the default
+        fixed at the newest card, a reader who picked an older one, pressed Stop, and sent again was
+        sorted against the newest (PR #88's review, which found this comment claiming the opposite).
+        So the pick moves the default, and the reset lands on it.
+
+        **Written into the options in the change handler, because React does not do it.** Measured on
+        `next dev`: with `defaultValue` following the pick in state, a change left
+        `defaultSelected` on the newest option, and an empty submission (answered `invalid`, no call)
+        reset the select to the newest card. `defaultValue` is read when the select mounts and not
+        after. Re-keying on the pick would remount it and take the reader's focus with it.
       */}
       {newest !== null && !attached && (
         <div className="border-rule bg-panel flex items-center gap-2.5 border px-3.5 py-2">
@@ -397,7 +410,14 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
             <select
               key={cards.map((card) => card.id).join()}
               name="target"
-              defaultValue={newest.id}
+              defaultValue={chipped?.id}
+              onChange={(event) => {
+                const value = event.target.value;
+                for (const option of event.target.options) {
+                  option.defaultSelected = option.value === value;
+                }
+                setPicked(value);
+              }}
               disabled={pending || hold !== null}
               aria-label="The proposal a change would revise"
               className="bg-panel text-ink-soft text-14 h-touch min-w-0 grow truncate"

@@ -199,15 +199,21 @@ function ClarificationCardView({
         {card.content}
       </p>
 
-      {about === null ? (
+      {about === null && (
         <p className="text-dim text-14 text-pretty">
-          The proposal this was about isn&rsquo;t waiting any more. Send a message and it&rsquo;s
-          handed back to you.
+          The proposal this was about isn&rsquo;t waiting any more, so there&rsquo;s nothing to
+          change. It can still be a proposal of its own.
         </p>
-      ) : (
-        boxId !== null && (
-          <div className="flex flex-col gap-2">
-            {READINGS.map((reading) => (
+      )}
+
+      {boxId !== null && (
+        <div className="flex flex-col gap-2">
+          {/*
+            With the card no longer pending, a Correction is not one of the readings, and a new
+            proposal still is (PR #88's review). The label of that reading does not use the card.
+          */}
+          {(about === null ? READINGS.filter((each) => each === "source") : READINGS).map(
+            (reading) => (
               /*
                * Not `PanelButton`, whose label is uppercase and one line high: these are sentences,
                * and a class overriding its height from outside would be a coin toss (AGENTS.md).
@@ -220,16 +226,18 @@ function ClarificationCardView({
                 value={`${card.id}:${reading}`}
                 className="border-rule hover:border-blue bg-ground text-ink-soft text-14 min-h-touch cursor-pointer border px-3.5 py-2 text-left text-pretty"
               >
-                {readingLabel(reading, about)}
+                {readingLabel(reading, about ?? NO_CARD)}
               </button>
-            ))}
+            ),
+          )}
+          {about !== null && (
             <p className="text-dim text-13 text-pretty">
               {typed
                 ? "Tap one, or say which in the box below."
                 : "Tap one. Nothing is read until you do."}
             </p>
-          </div>
-        )
+          )}
+        </div>
       )}
 
       <div className="flex justify-end">
@@ -238,6 +246,9 @@ function ClarificationCardView({
     </li>
   );
 }
+
+/** `readingLabel` reads the card only for a Correction, which is never offered without one. */
+const NO_CARD: SortCard = { label: null, preview: null, summary: "" };
 
 /** The word above the card, by what kind of Source it is. A typed instruction is text too (M2-62). */
 const KIND_WORD: Record<NonNullable<SourceCard["source"]>["kind"], string> = {

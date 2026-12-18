@@ -122,8 +122,15 @@ check(
 // Mutated to ignore `afterUnmatched`: answered "q2". Two unmatched replies and it takes only taps.
 check(
   "a question past its typed replies takes none",
-  openQuestion([question("q1", 0), question("q2", 2)])?.id,
+  openQuestion([card("a", "proposed"), question("q1", 0), question("q2", 2)])?.id,
   "q1",
+);
+// Mutated to drop the pending check: answered "q2". A question about a card that stopped waiting
+// must not capture the next message, which the reader typed past it (PR #88's review).
+check(
+  "a question about a card no longer pending takes no reply",
+  openQuestion([card("a", "applied"), card("b", "proposed"), question("q2", 0)]),
+  null,
 );
 check("no question: nothing to answer", openQuestion([card("a", "proposed")]), null);
 
