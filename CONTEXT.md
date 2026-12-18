@@ -81,7 +81,7 @@ _Avoid_: Trial, guest account, playground, demo account
 
 **Thread**:
 One Person's running exchange with the app about one Tour: the Sources they dropped in, the
-Changesets proposed from them, their Corrections, and their questions with the answers. Between a
+Changesets proposed from them, their Corrections, their questions with the answers, and any question the app asked them about what they meant. Between a
 Person and the app, never between People.
 _Avoid_: Chat, conversation, session, history
 
