@@ -43,6 +43,7 @@
     "probe:written": "node --import ./scripts/at-register.mjs scripts/probe-written.mts",
     "probe:thread": "node --conditions=react-server --import ./scripts/at-register.mjs scripts/probe-thread.mts",
     "probe:grounding": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-grounding.mts",
+    "probe:grounding-rls": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-grounding-rls.mts",
     "probe:resolve": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-resolve.mts",
     "probe:extract": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-extract.mts",
     "probe:storage": "node --env-file-if-exists=.env.local --conditions=react-server --import ./scripts/at-register.mjs scripts/probe-storage.mts",
