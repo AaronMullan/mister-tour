@@ -41,7 +41,10 @@
  *     organization's.
  *   - `tour_select_member` as `is_org_member(organization_id)`: 14 and 1, the other Tour grounded.
  *
- * So every negative case here fails under a loosening of the policy it names and under no other.
+ * So across these six mutations, every negative case failed under the one aimed at it and under none
+ * of the others. That is all six measured, not every policy there is: `travel_person_select_readable`
+ * was not loosened, and the seat case could not see it if it were, because grounding reaches a
+ * seat only through its Travel — so the Travel's policy is the one that decides.
  * What none of them catches is a column: `grounding.ts` reads named columns, and a policy is per
  * row, so a staff-only column on a readable row would be a different question and a different probe.
  *
