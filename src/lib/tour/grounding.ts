@@ -31,7 +31,11 @@ import { nightsOfBooking } from "@/lib/tour/nights";
  * the context because the policies handed it over, not because this file decided it should be.
  * Today the reader is always a Tour admin — a Source is admin-only (M2-01) and extraction hangs off
  * dropping one — so the practical answer is "everything on the Tour", and if that ever stops being
- * true the context narrows on its own.
+ * true the context narrows on its own. That last clause is measured rather than hoped for (M2-67):
+ * `npm run probe:grounding-rls` builds this context for a `member` of the seeded Tour and finds the
+ * staff-only Travel and booking, another Tour and another organization's rows all absent, while
+ * the Tour admin or the secret key reads each of them — and each case went red when the policy it
+ * names was loosened locally. The probe's header has the counts.
  *
  * **Which client `groundingRows` is given is the caller's to get right, and nothing here checks
  * it.** It takes any `SupabaseClient<Database>`; an earlier draft of this comment said the queries
