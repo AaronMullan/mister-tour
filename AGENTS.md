@@ -677,13 +677,17 @@ allowed` unless `storage.allow_delete_query` is `'true'`. It fires before any po
   to, because `extract.ts`, `grounding.ts` and `changeset-review.ts` are all plain modules. This is
   what lets a probe measure the checked-in file rather than a rewritten copy of it, which is the
   same thing `scripts/at-alias.mjs` exists for.
-- **A force-push followed by a change of the PR's base can leave the new head with no CI run, and
-  closing and reopening the PR starts one.** Measured once, on PR #92's timeline and its Actions
-  runs: head force-pushed to `ee05892` at 23:51:41Z on 2026-12-18, base changed four seconds later,
-  no run for that commit until the PR was closed and reopened at 23:55, when one started and
-  passed. **UNVERIFIED: why.** `ci.yml` triggers on `pull_request` with no branch filter, so the
-  base is not what excluded it. A guess: the rebased head conflicted with the old base at the
-  moment of the push, and a base change by itself is not an event the workflow listens for.
+- **Rebasing a stacked PR onto `main` and pushing before changing its base can leave the new head
+  with no CI run, and closing and reopening the PR starts one.** Measured once, on PR #92's
+  timeline and its Actions runs: head force-pushed to `ee05892` at 23:51:41Z on 2026-12-18, base
+  changed from PR #91's branch to `main` four seconds later, no run for that commit until the PR
+  was closed and reopened at 23:55, when one started and passed. `ci.yml` triggers on
+  `pull_request` with no branch filter, so the base is not what excluded it. What was measured of
+  the cause: `git merge-tree --write-tree db6b39d ee05892`, the old base's head against the rebased
+  one, exits 1, so the PR conflicted with its base when the push landed. **UNVERIFIED, from memory
+  of GitHub's documentation and not read for this**: that a `pull_request` workflow does not run
+  while the PR conflicts, and that a base change is an `edited` event the default trigger ignores.
+  If that is right, changing the base first and pushing second avoids it; that order was not tried.
 - A `supabase db diff` that is interrupted can leave its shadow database running on `shadow_port`
   (54320), and every later diff then fails with "Try stopping the running project". It is an
   unnamed container carrying `com.supabase.cli.project=mister-tour`; remove it and retry.
@@ -864,9 +868,13 @@ setting up `npm run probe:eval`.
   holding M2-04's extraction: the migration applied, the claimed account still signed in, and the
   nine `changeset_item` rows were still there. Follow either with `npm run db:types`, which CI
   checks.
-  **On a stack that already exists this is the rule, not a preference.** The owner's settings block
-  `supabase db reset` in auto mode unless they ask for it by name, so the reset at the top of this
-  section is for a first start. Read off the rule list a session is given, 2026-12-18.
+  **This is the rule, not a preference: the owner's settings block `supabase db reset` in auto
+  mode** unless they ask for it by name, whatever state the stack is in. Read off the rule list a
+  session is given, 2026-12-18; it lives in the owner's settings and not in this repository, so it
+  can change with no diff here. That covers the reset at the top of this section too. Where a reset
+  really is the remedy — `npm run probe:eval` prints one when an approved Changeset has written
+  into the tour — ask the owner. `supabase stop --no-backup` loses the same data and is not
+  blocked, so ask before that as well.
 - **`supabase db reset` wipes the authentication account**, so re-run the invite after every one.
   The symptom otherwise is a page saying you are not on a tour, which looks exactly like a bug you
   just introduced.
@@ -1021,14 +1029,19 @@ Three things here are not guessable from the files.
   went out this way and was verified in step with local rather than assumed — zero table-level
   `anon` grants, seven column-granted tables, `person.email` refused, `mistertour.app/s/<bogus>`
   rendering the dead-link screen.
-  **It pushes the tree, not the migration you meant.** Every file in `supabase/migrations/` that
-  production's history lacks goes out, so a checkout carrying another branch's migration ships that
-  one too. Run it from a checkout of the branch being shipped, with `--dry-run` first, which prints
-  the list and applies nothing. Read out of `supabase db push --help` on CLI 2.115.0.
-  **UNVERIFIED by a push that went wrong**: nothing unintended has reached production this way.
+  **It pushes the tree, not the migration you meant.** A file in `supabase/migrations/` dated
+  after the target's latest migration goes out with no question; one dated before it is refused,
+  and the refusal recommends `--include-all`, which is the flag that ships it. So a checkout
+  carrying another branch's migration can ship that one too, and that error is a reason to stop
+  and look rather than to add the flag. Run it from a checkout of the branch being shipped, with
+  `--dry-run` first, which prints the list and applies nothing. Measured on CLI 2.115.0 with
+  `supabase db push --local --dry-run` and one stray file each way: the later one was listed under
+  `migrations`, the earlier one exited with `LegacyDbPushMissingRemoteError`. Local stack only;
+  nothing unintended has reached production this way.
 - **Mail is not sent from production to measure something.** The owner's rule, set on 2026-12-16
-  while M3-09's mailer paths were being measured. Auth mail is measured on the local stack: change
-  `supabase/config.toml` for the run, restart the stack, then restore the file and restart again.
+  while M3-09's mailer paths were being measured. Auth mail is measured on the local stack, the way
+  ADR 0007 records doing it: switch the settings in `supabase/config.toml` for the run, restart the
+  stack, then restore the file and restart again.
   The one send this file calls for is the presenter invite after a demo reset, and that is the
   owner's to run or to ask for.
 - **Custom SMTP is a prerequisite for a working deploy, not a production nicety.** Supabase will not
