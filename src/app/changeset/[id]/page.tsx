@@ -7,6 +7,7 @@ import { StaffOnlyBadge } from "@/components/staff-only-badge";
 import { UnresolvedChip } from "@/components/unresolved-chip";
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { pendingCards, readThread } from "@/lib/tour/thread";
 import { sourceFilePath } from "@/lib/tour/upload";
 import {
   CHANGESET_REVIEW_COLUMNS,
@@ -17,18 +18,23 @@ import {
   type ReviewRefusal,
   type ReviewSource,
   TARGET_NOUN,
+  type TargetRow,
   type TargetRows,
   type VersionComparison,
   type VersionMark,
+  changedDayIds,
   compareVersions,
   countDecisions,
+  dayHref,
   describeItem,
   inApplyOrder,
+  labelOfRow,
   lookReason,
   readTargets,
   refusalsOf,
   rejectedSortOrders,
   setApproval,
+  writtenRecords,
 } from "@/lib/tour/changeset-review";
 
 import { ArrowRightIcon, ChevronLeftIcon, ImageIcon, MailIcon, WarningIcon } from "../../icons";
@@ -141,7 +147,18 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
     currentVersion(supabase, changeset),
   ]);
   const previousItems = previous === "unread" || previous === null ? [] : previous;
-  const targets = await readTargets(supabase, [...items, ...previousItems]);
+  const targets = await readTargets(supabase, [
+    ...items,
+    ...previousItems,
+    ...writtenRecords(items),
+  ]);
+  const written = changeset.status === "applied";
+  const [changedDays, next] = written
+    ? await Promise.all([
+        readDays(supabase, changedDayIds(items, targets)),
+        nextToDecide(supabase, changeset),
+      ])
+    : [[], null];
   const itemsBySortOrder = new Map(items.map((item) => [item.sort_order, item]));
   const previousBySortOrder = new Map(previousItems.map((item) => [item.sort_order, item]));
   const comparison =
@@ -205,11 +222,17 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
           >
             <ChevronLeftIcon size={16} />
           </Link>
-          <h1 className="font-label text-22 tracking-6 font-bold uppercase">Proposed changes</h1>
+          {/*
+            Written, the heading says so (M2-76): "Proposed changes" over a Changeset that is on the
+            tour now read as though nothing had happened, with the fact in small type beside it.
+          */}
+          <h1 className="font-label text-22 tracking-6 font-bold uppercase">
+            {written ? "Written to the tour" : "Proposed changes"}
+          </h1>
           <p className="text-dim text-13 font-mono">
             {counts.total === 1 ? "1 item" : `${counts.total} items`} ·{" "}
-            {changeset.status === "applied"
-              ? "written to the tour"
+            {written
+              ? `${counts.approved} written`
               : changeset.status === "discarded"
                 ? "discarded"
                 : changeset.status === "superseded"
@@ -371,7 +394,7 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
               changesetId={changeset.id}
               approval={approval}
             />
-          ) : changeset.status === "applied" ? (
+          ) : written ? (
             /*
               This said "each one keeps a reference back to the source it came from" until PR #49's
               review, which is true of a create and false of an edit: `apply_changeset` deliberately
@@ -383,25 +406,72 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
               **The sentence, and then somewhere to go.** This state is the end of the pipeline —
               the items are written and nothing on the screen is pressable any more — so it is the
               one place a reader is most likely to be stuck, and it was: reported by somebody who
-              approved a queue and found the screen had no exit. The chevron in the header is the
-              general way out; this is the specific one, because what was just written is on the
-              tour and the tour is what they will want to look at.
+              approved a queue and found the screen had no exit.
+
+              **Where to go is the Days it changed and the next Changeset waiting** (M2-76). A
+              single "See the tour" link to `/` made a reader who had just written a Soundcheck on
+              Fri 4 Sep find Fri 4 Sep again, and the four Changesets still to decide were reachable
+              only by going back to `/chat` and picking one. `/` stays for a Changeset that changed
+              no Day — a Person, a Venue — where there is no sheet to open.
             */
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <p className="text-green text-13 max-w-150 text-pretty">
-                Written to the tour. Every approved item above is a record now; the ones that
-                created something keep a reference back to the source it came from.
-              </p>
-              <Link
-                href="/"
-                className="font-label text-blue text-12 tracking-16 h-touch flex items-center font-medium uppercase underline"
-              >
-                See the tour
-              </Link>
-            </div>
+            <WhereNext days={changedDays} next={next} />
           ) : null}
         </footer>
       </main>
+    </div>
+  );
+}
+
+/** Every link in the written footer looks alike; which one is which is said in its words. */
+const NEXT_LINK =
+  "font-label text-blue text-12 tracking-16 h-touch flex items-center font-medium uppercase underline";
+
+/**
+ * The end of a written Changeset: what changed, and where to go from it (M2-76). One tap to each
+ * Day it changed, one to the next Changeset waiting on the Tour if there is one, and one back to the
+ * chat, which the header's chevron also is — said here as well because this is where the reader is
+ * looking when the write lands.
+ */
+function WhereNext({ days, next }: { days: ChangedDay[]; next: NextChangeset | null }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-green text-13 max-w-150 text-pretty">
+        Written to the tour. Every approved item above is a record now; the ones that created
+        something keep a reference back to the source it came from.
+      </p>
+
+      {days.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-4">
+          <span className="font-label text-dim text-12 tracking-14 uppercase">
+            {days.length === 1 ? "Day changed" : "Days changed"}
+          </span>
+          {days.map((day) => (
+            <Link
+              key={day.id}
+              href={dayHref(day.id)}
+              className="text-blue text-14 h-touch flex items-center underline"
+            >
+              {day.label}
+            </Link>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-x-5">
+        {days.length === 0 && (
+          <Link href="/" className={NEXT_LINK}>
+            See the tour
+          </Link>
+        )}
+        {next !== null && (
+          <Link href={`/changeset/${next.id}`} className={NEXT_LINK}>
+            Next to decide{next.waiting > 1 && ` · ${next.waiting} waiting`}
+          </Link>
+        )}
+        <Link href="/chat" className={NEXT_LINK}>
+          Back to the chat
+        </Link>
+      </div>
     </div>
   );
 }
@@ -713,7 +783,18 @@ function ItemCard({
                   field.after.unresolved && "text-unresolved font-normal",
                 )}
               >
-                {field.after.text}
+                {/*
+                  A Day opens its sheet (M2-76), before writing as well as after: checking a new
+                  Soundcheck against what else is on that night is part of deciding it. The text is
+                  the same either way, so the link is the underline and nothing else.
+                */}
+                {field.after.href ? (
+                  <Link href={field.after.href} className="underline">
+                    {field.after.text}
+                  </Link>
+                ) : (
+                  field.after.text
+                )}
               </span>
             )}
           </div>
@@ -1080,7 +1161,9 @@ async function previousVersion(
 
   const { data, error } = await supabase
     .from("changeset_item")
-    .select("id, sort_order, operation, target, target_id, proposed, status, applied_at")
+    .select(
+      "id, sort_order, operation, target, target_id, proposed, status, applied_at, applied_id",
+    )
     .eq("changeset_id", changeset.revises_id);
 
   if (error) {
@@ -1089,4 +1172,66 @@ async function previousVersion(
   }
 
   return data as ReviewItem[];
+}
+
+type ChangedDay = { id: string; label: string };
+
+/**
+ * The Days a written Changeset changed, named and in calendar order — the order the tour is read
+ * in, rather than the order the items happened to be written. A Day the reader cannot read back is
+ * left out rather than drawn as a link to a 404; a failed read draws none, and the footer falls back
+ * to the tour.
+ */
+async function readDays(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  ids: string[],
+): Promise<ChangedDay[]> {
+  if (ids.length === 0) return [];
+
+  const { data, error } = await supabase
+    .from("day")
+    .select("id, date, venue(name)")
+    .in("id", ids)
+    .order("date");
+
+  if (error) {
+    console.error("[changeset] could not read the changed days", error.code, error.message);
+    return [];
+  }
+
+  return data.map((row) => ({
+    id: row.id,
+    label: labelOfRow("day", row as unknown as TargetRow) ?? "A day",
+  }));
+}
+
+type NextChangeset = { id: string; waiting: number };
+
+/**
+ * The first card still to decide in the reader's own Thread, and how many there are — `readThread`
+ * and `pendingCards`, so this offers exactly what `/chat` draws and nothing else. Not a query over
+ * the Tour's `proposed` Changesets, which is what this was first and what PR #93's review caught:
+ * the Thread is the reader's own (`thread_message_select_own`), shows the newest `THREAD_LIMIT`
+ * Sources, and a card shows its Source's newest Changeset — so another admin's Changeset, one
+ * scrolled out of the window, and an older extraction of the same Source were all offered with no
+ * card to come back to. Null when nothing is pending, and when the read failed, where "Back to the
+ * chat" is the way on.
+ */
+async function nextToDecide(
+  supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
+  changeset: ReviewChangeset,
+): Promise<NextChangeset | null> {
+  const tourId = changeset.source?.tour?.id;
+  if (tourId === undefined) return null;
+
+  const thread = await readThread(supabase, tourId, new Date());
+  if (thread === null) return null;
+
+  const pending = pendingCards(thread.cards).flatMap((card) =>
+    card.changeset.status === "proposed" && card.changeset.id !== changeset.id
+      ? [card.changeset.id]
+      : [],
+  );
+
+  return pending[0] === undefined ? null : { id: pending[0], waiting: pending.length };
 }

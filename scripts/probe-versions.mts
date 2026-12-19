@@ -44,6 +44,7 @@ function item(
     proposed,
     status: "proposed",
     applied_at: null,
+    applied_id: null,
     unsure: false,
     source_quote: null,
     ...extra,

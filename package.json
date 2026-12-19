@@ -40,6 +40,7 @@
     "probe:versions": "node --import ./scripts/at-register.mjs scripts/probe-versions.mts",
     "probe:must-look": "node --import ./scripts/at-register.mjs scripts/probe-must-look.mts",
     "probe:quotes": "node --import ./scripts/at-register.mjs scripts/probe-quotes.mts",
+    "probe:written": "node --import ./scripts/at-register.mjs scripts/probe-written.mts",
     "probe:thread": "node --conditions=react-server --import ./scripts/at-register.mjs scripts/probe-thread.mts",
     "probe:grounding": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-grounding.mts",
     "probe:resolve": "node --env-file-if-exists=.env.local --import ./scripts/at-register.mjs scripts/probe-resolve.mts",

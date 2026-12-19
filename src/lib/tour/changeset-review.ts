@@ -75,7 +75,7 @@ export const CHANGESET_REVIEW_COLUMNS = `
   id, status, created_at, refused, revises_id,
   correction(content, created_at),
   source(id, kind, label, content, created_at, tour(id, name)),
-  changeset_item(id, sort_order, operation, target, target_id, proposed, status, applied_at, unsure, source_quote)
+  changeset_item(id, sort_order, operation, target, target_id, proposed, status, applied_at, applied_id, unsure, source_quote)
 ` as const;
 
 export type ReviewItem = {
@@ -87,6 +87,8 @@ export type ReviewItem = {
   proposed: Record<string, unknown>;
   status: ChangesetItemStatus;
   applied_at: string | null;
+  /** The record it wrote — the id it created, or `target_id` for an edit. Null until written. */
+  applied_id: string | null;
   /** The extraction doubted it, or its quote was not in the Source (M2-65, slice 2 of #32). */
   unsure: boolean;
   /** The Source text it was read from, shown beside a must-look value. Null when there is none. */
@@ -468,6 +470,11 @@ export type Rendered = {
    * asserts, and a screen that decided it itself would be a second copy of the rule.
    */
   visibility?: Visibility;
+  /**
+   * Where the record it names can be opened, when there is a screen for it and the record exists
+   * (M2-76). Only a Day has one today: its sheet, at `/day/<id>`.
+   */
+  href?: string;
 };
 
 export type ReviewField = {
@@ -1011,6 +1018,8 @@ function renderReference(
     return {
       text: `${named ?? `the ${noun}`} — new, from item ${sortOrder + 1}`,
       mono: false,
+      // Once the item it names is written, the record exists and can be opened.
+      ...hrefOf(target, item.applied_id),
     };
   }
 
@@ -1021,7 +1030,17 @@ function renderReference(
     return { text: `a ${noun} that could not be read`, mono: false, unresolved: true };
   }
 
-  return { text: named ?? `an unnamed ${noun}`, mono: false };
+  return { text: named ?? `an unnamed ${noun}`, mono: false, ...hrefOf(target, row.id) };
+}
+
+/** `{ href }` for a record with a screen of its own, which is a Day and nothing else (M2-76). */
+function hrefOf(target: ChangesetTarget, id: string | null): { href?: string } {
+  return target === "day" && id !== null ? { href: dayHref(id) } : {};
+}
+
+/** A Day's sheet. One place, so the item cards and the written footer cannot disagree. */
+export function dayHref(id: string): string {
+  return `/day/${id}`;
 }
 
 /**
@@ -1536,6 +1555,99 @@ function canonicalJson(value: unknown): string {
 }
 
 /* The state of the whole queue -------------------------------------------------------------------- */
+
+/* Where a written Changeset leads (M2-76) ----------------------------------------------------------- */
+
+/**
+ * The records the written items wrote, as items `readTargets` can fetch — so the rows that say
+ * which Day each one is on come back in the same requests as everything else on the screen.
+ *
+ * An edit's `target_id` already names its record; a create's record is known only once written, by
+ * `applied_id`. Posing every written item as an edit of its `applied_id`, with nothing proposed,
+ * asks for exactly those rows in round one, and round two follows their references — an Event's
+ * Day, a seat's Travel, a room's booking — which is as far as any of them is from a Day.
+ */
+export function writtenRecords(items: ReviewItem[]): ReviewItem[] {
+  return items.flatMap((item) =>
+    item.applied_id === null
+      ? []
+      : [{ ...item, operation: "update" as const, target_id: item.applied_id, proposed: {} }],
+  );
+}
+
+/** A reference column's value on a written item: a record's id, with `item/N` resolved to what N wrote. */
+type ProposedReference = (column: string) => string | null;
+
+/**
+ * Which Day a written item changed, as a column of its own or one step away through the record it
+ * belongs to. A Venue, an Accommodation, a Person and a Venue contact are on no Day: a Day may name
+ * a Venue, but a Venue edit is not a change to one Day, so no Day is offered for it.
+ *
+ * **What the item proposed comes first, and the record as it is now only when it proposed nothing.**
+ * The row is read today, so a later Changeset that moved the Event to another night would otherwise
+ * make this one's footer link a Day it never touched (PR #93's review). An edit of a time alone
+ * proposes no `day_id`, and for that the row is all there is.
+ *
+ * **A move names the Day it went to and not the one it left.** Nothing records what an edit
+ * replaced — M2-01 declined to snapshot the row on the item — so the Day an Event was moved off is
+ * not knowable once written. Recorded on #47 rather than guessed at.
+ */
+const DAY_OF: Record<
+  ChangesetTarget,
+  | ((
+      item: ReviewItem,
+      row: TargetRow | undefined,
+      rows: TargetRows,
+      ref: ProposedReference,
+    ) => unknown)
+  | null
+> = {
+  day: (item) => item.applied_id,
+  event: (_, row, __, ref) => ref("day_id") ?? row?.day_id,
+  travel: (_, row, __, ref) => ref("day_id") ?? row?.day_id,
+  accommodation_booking: (_, row, __, ref) => ref("day_id") ?? row?.day_id,
+  travel_person: (_, row, rows, ref) =>
+    rows.travel.get(String(ref("travel_id") ?? row?.travel_id))?.day_id,
+  accommodation_booking_person: (_, row, rows, ref) =>
+    rows.accommodation_booking.get(
+      String(ref("accommodation_booking_id") ?? row?.accommodation_booking_id),
+    )?.day_id,
+  venue: null,
+  venue_person: null,
+  accommodation: null,
+  person: null,
+};
+
+/**
+ * The Days a written Changeset changed, each once, in the order the items wrote them — by `DAY_OF`
+ * above. An item that was not written changes no Day, and one whose Day cannot be worked out names
+ * none rather than a guessed one.
+ *
+ * `rows` must hold what `readTargets` fetched for `writtenRecords(items)` alongside `items`.
+ */
+export function changedDayIds(items: ReviewItem[], rows: TargetRows): string[] {
+  const bySortOrder = new Map(items.map((item) => [item.sort_order, item]));
+  const days = new Set<string>();
+
+  for (const item of items) {
+    const dayOf = DAY_OF[item.target];
+
+    if (dayOf === null || item.applied_id === null) continue;
+
+    const ref: ProposedReference = (column) => {
+      const value = text(item.proposed[column]);
+      if (value === null) return null;
+
+      const forward = FORWARD_REFERENCE.exec(value);
+      return forward ? (bySortOrder.get(Number(forward[1]))?.applied_id ?? null) : value;
+    };
+
+    const day = dayOf(item, rows[item.target].get(item.applied_id), rows, ref);
+    if (typeof day === "string") days.add(day);
+  }
+
+  return [...days];
+}
 
 export type ReviewCounts = {
   total: number;
