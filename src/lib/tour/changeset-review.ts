@@ -1575,19 +1575,43 @@ export function writtenRecords(items: ReviewItem[]): ReviewItem[] {
   );
 }
 
+/** A reference column's value on a written item: a record's id, with `item/N` resolved to what N wrote. */
+type ProposedReference = (column: string) => string | null;
+
 /**
- * Which Day each target's record is on, as a column of its own or one step away through the record
- * it belongs to. A Venue, an Accommodation, a Person and a Venue contact are on no Day: a Day may
- * name a Venue, but a Venue edit is not a change to one Day, so no Day is offered for it.
+ * Which Day a written item changed, as a column of its own or one step away through the record it
+ * belongs to. A Venue, an Accommodation, a Person and a Venue contact are on no Day: a Day may name
+ * a Venue, but a Venue edit is not a change to one Day, so no Day is offered for it.
+ *
+ * **What the item proposed comes first, and the record as it is now only when it proposed nothing.**
+ * The row is read today, so a later Changeset that moved the Event to another night would otherwise
+ * make this one's footer link a Day it never touched (PR #93's review). An edit of a time alone
+ * proposes no `day_id`, and for that the row is all there is.
+ *
+ * **A move names the Day it went to and not the one it left.** Nothing records what an edit
+ * replaced — M2-01 declined to snapshot the row on the item — so the Day an Event was moved off is
+ * not knowable once written. Recorded on #47 rather than guessed at.
  */
-const DAY_OF: Record<ChangesetTarget, ((row: TargetRow, rows: TargetRows) => unknown) | null> = {
-  day: (row) => row.id,
-  event: (row) => row.day_id,
-  travel: (row) => row.day_id,
-  accommodation_booking: (row) => row.day_id,
-  travel_person: (row, rows) => rows.travel.get(String(row.travel_id))?.day_id,
-  accommodation_booking_person: (row, rows) =>
-    rows.accommodation_booking.get(String(row.accommodation_booking_id))?.day_id,
+const DAY_OF: Record<
+  ChangesetTarget,
+  | ((
+      item: ReviewItem,
+      row: TargetRow | undefined,
+      rows: TargetRows,
+      ref: ProposedReference,
+    ) => unknown)
+  | null
+> = {
+  day: (item) => item.applied_id,
+  event: (_, row, __, ref) => ref("day_id") ?? row?.day_id,
+  travel: (_, row, __, ref) => ref("day_id") ?? row?.day_id,
+  accommodation_booking: (_, row, __, ref) => ref("day_id") ?? row?.day_id,
+  travel_person: (_, row, rows, ref) =>
+    rows.travel.get(String(ref("travel_id") ?? row?.travel_id))?.day_id,
+  accommodation_booking_person: (_, row, rows, ref) =>
+    rows.accommodation_booking.get(
+      String(ref("accommodation_booking_id") ?? row?.accommodation_booking_id),
+    )?.day_id,
   venue: null,
   venue_person: null,
   accommodation: null,
@@ -1595,23 +1619,30 @@ const DAY_OF: Record<ChangesetTarget, ((row: TargetRow, rows: TargetRows) => unk
 };
 
 /**
- * The Days a written Changeset changed, each once, in the order the items wrote them. Read off the
- * records as they are now rather than off `proposed`: an edit that proposed no `day_id` is still on
- * a Day, and a create naming `item/3` is on whatever item 3 became. A record that could not be read
- * back names no Day rather than a guessed one.
+ * The Days a written Changeset changed, each once, in the order the items wrote them — by `DAY_OF`
+ * above. An item that was not written changes no Day, and one whose Day cannot be worked out names
+ * none rather than a guessed one.
  *
- * `rows` must hold what `readTargets` fetched for `writtenRecords(items)`.
+ * `rows` must hold what `readTargets` fetched for `writtenRecords(items)` alongside `items`.
  */
 export function changedDayIds(items: ReviewItem[], rows: TargetRows): string[] {
+  const bySortOrder = new Map(items.map((item) => [item.sort_order, item]));
   const days = new Set<string>();
 
   for (const item of items) {
     const dayOf = DAY_OF[item.target];
-    const row = item.applied_id === null ? undefined : rows[item.target].get(item.applied_id);
 
-    if (dayOf === null || row === undefined) continue;
+    if (dayOf === null || item.applied_id === null) continue;
 
-    const day = dayOf(row, rows);
+    const ref: ProposedReference = (column) => {
+      const value = text(item.proposed[column]);
+      if (value === null) return null;
+
+      const forward = FORWARD_REFERENCE.exec(value);
+      return forward ? (bySortOrder.get(Number(forward[1]))?.applied_id ?? null) : value;
+    };
+
+    const day = dayOf(item, rows[item.target].get(item.applied_id), rows, ref);
     if (typeof day === "string") days.add(day);
   }
 

@@ -103,8 +103,8 @@ check(
   ["d-new"],
 );
 
-// Mutation: reading `item.proposed.day_id` instead of the written row answered [] here, because an
-// edit of the time alone proposes no `day_id`.
+// Mutation: dropping the row fallback (`ref("day_id")` alone) answered [] here, because an edit of
+// the time alone proposes no `day_id`.
 const timeEdit = item(
   "event",
   { starts_at_local: "16:00" },
@@ -153,7 +153,8 @@ check(
   ["d3"],
 );
 
-// Mutation: `venue: (row) => row.id` in DAY_OF answered ["v1"], a Venue's id offered as a Day.
+// Mutation: `venue: (item) => item.applied_id` in DAY_OF answered ["v1"], a Venue's id offered as a
+// Day.
 check(
   "a Venue edit changes no Day",
   changedDayIds(
@@ -169,15 +170,15 @@ check(
   [],
 );
 
-// Mutation: dropping the `item.applied_id === null` skip — reading `target_id` instead — answered
-// ["d1"]: an edit rejected, so never written, offered as a changed Day.
+// Mutation: dropping the `item.applied_id === null` skip answered ["d5"]: an edit rejected, so never
+// written, offering the Day it proposed as a changed one.
 check(
   "an edit that was not written changes no Day",
   changedDayIds(
     [
       item(
         "event",
-        { starts_at_local: "16:00" },
+        { day_id: "d5", starts_at_local: "16:00" },
         {
           operation: "update",
           target_id: "e1",
@@ -210,12 +211,49 @@ check(
 );
 
 check(
-  "a written record that could not be read back names no Day",
+  "an edit that proposed no Day and could not be read back names none",
   changedDayIds(
-    [item("event", { day_id: "d1", title: "Doors" }, { applied_id: "e9" })],
+    [
+      item(
+        "event",
+        { starts_at_local: "16:00" },
+        { operation: "update", target_id: "e9", applied_id: "e9" },
+      ),
+    ],
     rowsOf({}),
   ),
   [],
+);
+
+// Mutation: preferring the row (`row?.day_id ?? ref("day_id")`) answered ["d3"] — the night a later
+// Changeset moved the Event to, which this one never touched (PR #93's review).
+check(
+  "an Event this moved to d2, since moved to d3, names d2",
+  changedDayIds(
+    [item("event", { day_id: "d2" }, { operation: "update", target_id: "e1", applied_id: "e1" })],
+    rowsOf({ event: [{ id: "e1", day_id: "d3" }] }),
+  ),
+  ["d2"],
+);
+
+const newTravel = item("travel", { day_id: "d4", mode: "flight" }, { applied_id: "t-new" });
+check(
+  "a seat on item/N's Travel is on the Day that Travel was written to",
+  changedDayIds(
+    [
+      newTravel,
+      item(
+        "travel_person",
+        { travel_id: `item/${newTravel.sort_order}`, person_id: "p1" },
+        { applied_id: "tp2" },
+      ),
+    ],
+    rowsOf({
+      travel_person: [{ id: "tp2", travel_id: "t-new" }],
+      travel: [{ id: "t-new", day_id: "d4" }],
+    }),
+  ),
+  ["d4"],
 );
 
 /* The Day link on a reference --------------------------------------------------------------------- */

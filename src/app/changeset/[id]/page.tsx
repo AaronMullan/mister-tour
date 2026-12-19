@@ -7,6 +7,7 @@ import { StaffOnlyBadge } from "@/components/staff-only-badge";
 import { UnresolvedChip } from "@/components/unresolved-chip";
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { pendingCards, readThread } from "@/lib/tour/thread";
 import { sourceFilePath } from "@/lib/tour/upload";
 import {
   CHANGESET_REVIEW_COLUMNS,
@@ -1207,12 +1208,14 @@ async function readDays(
 type NextChangeset = { id: string; waiting: number };
 
 /**
- * The oldest other Changeset on this Tour still waiting for a decision, and how many are — the
- * Thread's "still to decide", oldest first as `pendingCards` orders it. A version a Correction
- * replaced is not offered: `revise_changeset` moves it from `proposed` to `superseded`, and
- * `undo_revision` moves the revision to `undone` as it puts the old one back (read in
- * `20261222120001_correction.sql` and `…20261223120002_revision_waits_for_decisions.sql`). Null when
- * there is none, and when the read failed, where "Back to the chat" is the way on.
+ * The first card still to decide in the reader's own Thread, and how many there are — `readThread`
+ * and `pendingCards`, so this offers exactly what `/chat` draws and nothing else. Not a query over
+ * the Tour's `proposed` Changesets, which is what this was first and what PR #93's review caught:
+ * the Thread is the reader's own (`thread_message_select_own`), shows the newest `THREAD_LIMIT`
+ * Sources, and a card shows its Source's newest Changeset — so another admin's Changeset, one
+ * scrolled out of the window, and an older extraction of the same Source were all offered with no
+ * card to come back to. Null when nothing is pending, and when the read failed, where "Back to the
+ * chat" is the way on.
  */
 async function nextToDecide(
   supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>,
@@ -1221,21 +1224,14 @@ async function nextToDecide(
   const tourId = changeset.source?.tour?.id;
   if (tourId === undefined) return null;
 
-  const { data, error, count } = await supabase
-    .from("changeset")
-    .select("id, source!inner(tour_id)", { count: "exact" })
-    .eq("status", "proposed")
-    .eq("source.tour_id", tourId)
-    .neq("id", changeset.id)
-    .order("created_at")
-    .order("id")
-    .limit(1);
+  const thread = await readThread(supabase, tourId, new Date());
+  if (thread === null) return null;
 
-  if (error) {
-    console.error("[changeset] could not find the next to decide", error.code, error.message);
-    return null;
-  }
+  const pending = pendingCards(thread.cards).flatMap((card) =>
+    card.changeset.status === "proposed" && card.changeset.id !== changeset.id
+      ? [card.changeset.id]
+      : [],
+  );
 
-  const first = data[0];
-  return first === undefined ? null : { id: first.id, waiting: count ?? 1 };
+  return pending[0] === undefined ? null : { id: pending[0], waiting: pending.length };
 }
