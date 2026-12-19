@@ -1038,12 +1038,13 @@ Three things here are not guessable from the files.
   `supabase db push --local --dry-run` and one stray file each way: the later one was listed under
   `migrations`, the earlier one exited with `LegacyDbPushMissingRemoteError`. Local stack only;
   nothing unintended has reached production this way.
-- **Mail is not sent from production to measure something.** The owner's rule, set on 2026-12-16
-  while M3-09's mailer paths were being measured. Auth mail is measured on the local stack, the way
-  ADR 0007 records doing it: switch the settings in `supabase/config.toml` for the run, restart the
-  stack, then restore the file and restart again.
-  The one send this file calls for is the presenter invite after a demo reset, and that is the
-  owner's to run or to ask for.
+- **Measure auth mail on the local stack, not on production.** Production sends real mail from
+  `noreply@mistertour.app`, and the local stack's mail lands in Mailpit instead, so a question
+  about what a mailer path does is answered there. ADR 0007 records the method: switch the
+  settings in `supabase/config.toml` for the run, restart the stack, then restore the file and
+  restart again. This is a default and not a ban: the presenter invite after a demo reset is an
+  ordinary production send. It began as a line an agent wrote in a handoff message on 2026-12-16
+  and was repeated as a rule; the owner did not set it.
 - **Custom SMTP is a prerequisite for a working deploy, not a production nicety.** Supabase will not
   let you edit an email template until the project has SMTP configured, and the stock templates
   break both auth flows rather than merely looking wrong. `supabase/config.toml` has the detail
