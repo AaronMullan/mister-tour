@@ -1,7 +1,8 @@
 import Link from "next/link";
 
 import { PastedAt } from "@/components/pasted-at";
-import { READINGS, type SortCard, afterUnmatched, readingLabel } from "@/lib/tour/sort";
+import { CHANGE_NOT_QUESTION } from "@/lib/tour/question";
+import { type SortCard, readingLabel, readingsFor } from "@/lib/tour/sort";
 import type {
   ClarificationCard,
   CorrectionCard,
@@ -28,17 +29,23 @@ export function ThreadCardView({
   card,
   about,
   boxId,
+  open = false,
 }: {
   card: ThreadCard;
   /** For a clarifying question: the card it is about, as the sorter saw it, or null if not pending. */
   about: SortCard | null;
-  /** The box's form, which a question's buttons post through; null when there is no box. */
+  /**
+   * The box's form, which a question's buttons post through; null when there is no box. Drawn only
+   * for a tour admin, so it also says whose Thread this is.
+   */
   boxId: string | null;
+  /** For a clarifying question: whether it is the one a typed message answers (`openQuestion`). */
+  open?: boolean;
 }) {
   if (card.kind === "correction") return <CorrectionCardView card={card} />;
   if (card.kind === "question") return <QuestionCardView card={card} />;
   if (card.kind === "clarification") {
-    return <ClarificationCardView card={card} about={about} boxId={boxId} />;
+    return <ClarificationCardView card={card} about={about} boxId={boxId} open={open} />;
   }
   return <SourceCardView card={card} />;
 }
@@ -173,25 +180,34 @@ function CorrectionState({ state }: { state: NonNullable<CorrectionCard["state"]
 }
 
 /**
- * The app asking which of two things a message was, before anything is extracted (ADR 0008).
+ * The app asking which of two or three things a message was, before anything is extracted, revised
+ * or answered (ADR 0008).
  *
  * The buttons post through the box's form (`form={boxId}`), so the answer and anything it has to
  * say land in the same notice as every other message, and the pending state is the box's. Not
  * drawn when there is no box to post through, which is a reader whose admin check did not come back.
  *
- * Blue, not orange: these are a choice between two readings, which is selection, and neither is the
+ * Blue, not orange: these are a choice between readings, which is selection, and none is the
  * screen's primary action.
  */
 function ClarificationCardView({
   card,
   about,
   boxId,
+  open,
 }: {
   card: ClarificationCard;
   about: SortCard | null;
   boxId: string | null;
+  open: boolean;
 }) {
-  const typed = afterUnmatched(card.typedAnswers) === "ask-again";
+  /** About a card that stopped waiting, rather than asked with no card named at all. */
+  const moot = card.aboutId !== null && about === null;
+  /*
+   * With no card pending, a Correction is not one of the readings, and the others still are (PR
+   * #88's review). The same function the sorter offered them from, so the buttons are its readings.
+   */
+  const readings = readingsFor(card.content, about !== null);
 
   return (
     <li className="border-unresolved bg-panel flex flex-col gap-3 border p-3.5">
@@ -206,7 +222,7 @@ function ClarificationCardView({
         {card.content}
       </p>
 
-      {about === null && (
+      {moot && (
         <p className="text-dim text-14 text-pretty">
           The proposal this was about isn&rsquo;t waiting any more, so there&rsquo;s nothing to
           change. It can still be a proposal of its own.
@@ -215,31 +231,30 @@ function ClarificationCardView({
 
       {boxId !== null && (
         <div className="flex flex-col gap-2">
+          {readings.map((reading) => (
+            /*
+             * Not `PanelButton`, whose label is uppercase and one line high: these are sentences,
+             * and a class overriding its height from outside would be a coin toss (AGENTS.md).
+             */
+            <button
+              key={reading}
+              type="submit"
+              form={boxId}
+              name="answer"
+              value={`${card.id}:${reading}`}
+              className="border-rule hover:border-blue bg-ground text-ink-soft text-14 min-h-touch cursor-pointer border px-3.5 py-2 text-left text-pretty"
+            >
+              {readingLabel(reading, about)}
+            </button>
+          ))}
           {/*
-            With the card no longer pending, a Correction is not one of the readings, and a new
-            proposal still is (PR #88's review). The label of that reading does not use the card.
+            A moot question takes no typed answer: `openQuestion` passes it by. Nor does one past its
+            typed replies, an older one, or one asked with no card once a card is pending; `open` is
+            `openQuestion`'s own answer, so the sentence and the box agree.
           */}
-          {(about === null ? READINGS.filter((each) => each === "source") : READINGS).map(
-            (reading) => (
-              /*
-               * Not `PanelButton`, whose label is uppercase and one line high: these are sentences,
-               * and a class overriding its height from outside would be a coin toss (AGENTS.md).
-               */
-              <button
-                key={reading}
-                type="submit"
-                form={boxId}
-                name="answer"
-                value={`${card.id}:${reading}`}
-                className="border-rule hover:border-blue bg-ground text-ink-soft text-14 min-h-touch cursor-pointer border px-3.5 py-2 text-left text-pretty"
-              >
-                {readingLabel(reading, about ?? NO_CARD)}
-              </button>
-            ),
-          )}
-          {about !== null && (
+          {!moot && (
             <p className="text-dim text-13 text-pretty">
-              {typed
+              {open
                 ? "Tap one, or say which in the box below."
                 : "Tap one. Nothing is read until you do."}
             </p>
@@ -280,7 +295,12 @@ function QuestionCardView({ card }: { card: QuestionCard }) {
       <div className="border-blue flex flex-col gap-2 border-l-2 pl-3">
         {card.answeredAs !== "answer" && (
           <span className="font-label text-unresolved text-12 tracking-16 uppercase">
-            {card.answeredAs === "instruction" ? "Only a tour admin" : "Not on the tour"}
+            {card.answeredAs !== "instruction"
+              ? "Not on the tour"
+              : // From the answer as it was written, not the reader's role now (PR #97's review).
+                card.answer === CHANGE_NOT_QUESTION
+                ? "A change, not a question"
+                : "Only a tour admin"}
           </span>
         )}
         <p className="text-ink-soft text-15 text-pretty break-words">{card.answer}</p>
@@ -311,9 +331,6 @@ function QuestionCardView({ card }: { card: QuestionCard }) {
     </li>
   );
 }
-
-/** `readingLabel` reads the card only for a Correction, which is never offered without one. */
-const NO_CARD: SortCard = { label: null, preview: null, summary: "" };
 
 /** The word above the card, by what kind of Source it is. A typed instruction is text too (M2-62). */
 const KIND_WORD: Record<NonNullable<SourceCard["source"]>["kind"], string> = {

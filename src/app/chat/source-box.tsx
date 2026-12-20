@@ -5,7 +5,7 @@ import { startTransition, useActionState, useEffect, useRef, useState } from "re
 import { PanelButton } from "@/components/panel-button";
 import { cn } from "@/lib/cn";
 import { MAX_SOURCE_CHARACTERS } from "@/lib/tour/paste";
-import type { Reading } from "@/lib/tour/sort";
+import { type Reading, isReading, readingsFor } from "@/lib/tour/readings";
 import { ACCEPTED_MIME_TYPES, checkUpload, fileSizeLabel } from "@/lib/tour/upload";
 
 import { UploadIcon, WarningIcon } from "../icons";
@@ -22,7 +22,7 @@ import { BOX_ID, type ChipCard, IDLE, ONE_AT_A_TIME, uploadMessage } from "./sou
  * is worse than an absent one, which is why the box said only "Paste an email…" for a milestone.
  *
  * **The artboard's one line is two controls here, so the drawing's second clause lives on the
- * button.** "Paste an email, or type a change…" is the placeholder and "Choose an image or PDF" is the label of the
+ * button.** "Paste an email, type a change…" is the placeholder and "Choose an image or PDF" is the label of the
  * file control — between them they are the sentence, and the button is where the formats can be
  * named at all. **It names one the drawing does not**: M2-09 takes a PDF, and a control that says
  * "image" over an `accept` holding five types is the affordance-that-does-nothing failure with the
@@ -36,6 +36,10 @@ import { BOX_ID, type ChipCard, IDLE, ONE_AT_A_TIME, uploadMessage } from "./sou
  * the model does with a typed line — its "tomorrow" is the reader's tomorrow, where an email's is
  * not — is the dates section of `INSTRUCTIONS` in `src/lib/tour/extract.ts`, and the instruction
  * cases in `scripts/eval-cases.ts` are what measured it.
+ *
+ * **And a fourth: a question about the Tour** (M2-68, #35's second slice). An admin's message is
+ * sorted, and one read as a question is answered in the Thread rather than drafted, so the
+ * placeholder says it can be asked; it is a judgment on the same terms as the typed change above.
  *
  * **It is one line in the artboard and a textarea plus a control here**, which is the deviation
  * worth naming. The drawing is the footer of a screen that already has a Source in it, where the box
@@ -126,8 +130,9 @@ const ACCEPT = ACCEPTED_MIME_TYPES.join(",");
  * of a system that guesses (ADR 0008). Three seconds is long enough to read one sentence and short
  * enough that a reader who agrees does not feel made to wait; it was chosen, not measured.
  *
- * Only when the sorter made a choice. A message with no card named above the input, a dropped file
- * and a reading the reader tapped are all acted on at once, because there was nothing to guess.
+ * Only when the sorter made a choice. A dropped file, a paste too long to be a question with no card
+ * named, and a reading the reader tapped are all acted on at once, because there was nothing to
+ * guess.
  */
 const HOLD_MS = 3_000;
 
@@ -323,7 +328,19 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
       ? `Revising ${named(doing.target)?.summary || "the proposal"}`
       : doing.reading === "source"
         ? "Drafting a proposal"
-        : null;
+        : doing.reading === "question"
+          ? "Answering"
+          : null;
+  /**
+   * Whether pressing the button now is a sort: more than one reading open (`readingsFor`, the same
+   * rule the server sorts by). A dropped file is never sorted.
+   */
+  const sorting = !attached && readingsFor(text, newest !== null).length > 1;
+  /** The readings a held message can be switched to: the ones it could have, less the one held. */
+  const others =
+    hold === null
+      ? []
+      : readingsFor(text, hold.target !== null).filter((each) => each !== hold.reading);
   /*
    * Both at once, said while both are still on screen. The textarea goes read-only when a file is
    * attached, but that only stops *new* typing — a reader who wrote an email and then attached a
@@ -348,7 +365,7 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
         const answered = by?.name === "answer" ? by.value.split(":")[1] : null;
         setHold(null);
         setDoing({
-          reading: answered === "source" || answered === "correction" ? answered : null,
+          reading: answered !== null && isReading(answered) ? answered : null,
           target: null,
         });
       }}
@@ -465,7 +482,7 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
           placeholder={
             attached
               ? "One at a time — remove the file to paste or type instead."
-              : "Paste an email, or type a change — \u201cdoors back to 7:30\u201d…"
+              : "Paste an email, type a change \u2014 \u201cdoors back to 7:30\u201d \u2014 or ask about the tour\u2026"
           }
           className={cn(
             "bg-panel border-rule focus:border-blue text-ink-soft text-15 placeholder:text-faint",
@@ -563,16 +580,16 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
           <p className="text-ink text-15 text-pretty">
             {hold.reading === "correction"
               ? `Revising ${named(hold.target)?.summary || "the proposal"} with this…`
-              : "Drafting a new proposal from this…"}
+              : hold.reading === "question"
+                ? "Answering this as a question about the tour…"
+                : "Drafting a new proposal from this…"}
           </p>
           <div className="flex flex-wrap gap-2.5">
-            <PanelButton
-              onClick={() =>
-                send(hold.reading === "correction" ? "source" : "correction", hold.target)
-              }
-            >
-              {hold.reading === "correction" ? "It's new" : "It's a change"}
-            </PanelButton>
+            {others.map((reading) => (
+              <PanelButton key={reading} onClick={() => send(reading, hold.target)}>
+                {SWITCH_LABEL[reading]}
+              </PanelButton>
+            ))}
             <PanelButton onClick={() => setHold(null)}>Stop</PanelButton>
           </div>
         </div>
@@ -607,9 +624,13 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
             : pending
               ? doing.reading === "correction"
                 ? "Reading the source again with your correction. This takes a few seconds."
-                : doing.reading === null && newest !== null && !attached
-                  ? "Working out whether this changes the proposal above or is something new."
-                  : "Reading the tour, then the source. This takes a few seconds."
+                : doing.reading === "question"
+                  ? "Reading the tour to answer. This takes a few seconds."
+                  : doing.reading === null && sorting
+                    ? newest !== null
+                      ? "Working out whether this is a question, a change to the proposal above, or something new."
+                      : "Working out whether this is a question or something to add."
+                    : "Reading the tour, then the source. This takes a few seconds."
               : text.trim().length >= COUNT_FROM
                 ? `${text.trim().length.toLocaleString("en-GB")} of ${MAX_SOURCE_CHARACTERS.toLocaleString("en-GB")} characters.`
                 : "Nothing is written until you approve it."}
@@ -617,6 +638,13 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
     </form>
   );
 }
+
+/** What switching a held message to each reading says on its button. */
+const SWITCH_LABEL: Record<Reading, string> = {
+  question: "It\u2019s a question",
+  source: "It\u2019s new",
+  correction: "It\u2019s a change",
+};
 
 /** "2 Events · Hi all — hotel for Portland…" */
 function chipLabel(card: ChipCard): string {

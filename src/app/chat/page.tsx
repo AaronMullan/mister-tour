@@ -6,7 +6,13 @@ import { dateRangeLabel, todayEverywhere } from "@/lib/tour/dates";
 import { chosenTourId } from "@/lib/tour/chosen-tour";
 import { tourToOpen } from "@/lib/tour/day-list";
 import { canAdminTour } from "@/lib/tour/source";
-import { THREAD_LIMIT, pendingCards, readThread, sortCardOf } from "@/lib/tour/thread";
+import {
+  THREAD_LIMIT,
+  openQuestion,
+  pendingCards,
+  readThread,
+  sortCardOf,
+} from "@/lib/tour/thread";
 
 import { TourHeader, TourNav } from "../tour-chrome";
 import { QuestionBox } from "./question-box";
@@ -115,6 +121,8 @@ export default async function ChatPage() {
    * because the Thread is (owner, #31); another admin's pending Changeset is on `/sources`.
    */
   const pending = thread === null ? [] : pendingCards(thread.cards);
+  /** The clarifying question a typed message answers, whose card says so (PR #97's review). */
+  const open = thread === null ? null : openQuestion(thread.cards);
   const chip: ChipCard[] = pending.map((card) => ({
     id: card.id,
     summary: card.changeset.status === "proposed" ? card.changeset.summary : "",
@@ -179,6 +187,7 @@ export default async function ChatPage() {
                   card={card}
                   about={about ? sortCardOf(about) : null}
                   boxId={mayAdd === "yes" ? BOX_ID : null}
+                  open={card.id === open?.id}
                 />
               );
             })}
