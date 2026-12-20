@@ -84,17 +84,19 @@ jobs:
 
       # Pinned, and to the version `database.types.ts` was generated with. This said `latest` until
       # "Generated types are current" below went red on PR #103, which touches no migration and no
-      # type. Read out of that job's log: the newer generator's output is unformatted — each
-      # `Row`/`Insert`/`Update` field list on one line, ragged indentation, mixed quoting — so it
-      # reads as a formatting pass gone missing rather than a new style. Run on 2.115.0 against the
-      # local stack: the generator's output is byte-identical to the checked-in file. Moving this
-      # means regenerating that file with the same version in the same PR; the file is in
-      # `.prettierignore`, so nothing will tidy what a newer generator prints. Nothing proposes
-      # moving it either — Dependabot bumps `uses:` refs and not a `with: version:` — so M1d-08
-      # owns the re-test. `npm run db:types` uses whatever CLI is on the PATH, not this pin.
+      # type, because a newer generator printed the same schema differently. Moving this means
+      # regenerating that file with the same version in the same PR; the file is in
+      # `.prettierignore`, so nothing tidies what the generator prints. Moved 2.115.0 → 3.7.0 when
+      # Homebrew's CLI went to 3.x and refused the `[inbucket]` config section: 3.7.0 prints the file
+      # unformatted and changes its shapes (`ComputedFields: never` on every table,
+      # `NonNullable<Json>` for a NOT NULL json column, `Record<PropertyKey, never>` for a function
+      # with no arguments) for an unchanged schema — measured by formatting both outputs with
+      # Prettier and diffing, which left only those three kinds of line. Nothing proposes moving it
+      # — Dependabot bumps `uses:` refs and not a `with: version:` — and `npm run db:types` uses
+      # whatever CLI is on the PATH, not this pin.
       - uses: supabase/setup-cli@v3
         with:
-          version: 2.115.0
+          version: 3.7.0
 
       - name: Start Postgres and apply migrations
         run: supabase db start
@@ -127,9 +129,13 @@ jobs:
       # database does not — which reports a spurious `drop extension pg_net` on every run. The
       # cost of scoping is that an extension added by hand to the deployed project would not be
       # caught here; nothing outside public and private is ours to own.
+      #
+      # `--agent no` because CLI 3.x wraps its output in a JSON envelope when it detects a coding
+      # agent, and an envelope is never empty: measured in a Claude Code shell, where the same
+      # command printed `{"diff":…}` with it off and plain SQL with `--agent no`.
       - name: Migration drift
         run: |
-          diff_output=$(supabase db diff --local --schema public,private)
+          diff_output=$(supabase db diff --agent no --schema public,private)
           if [ -n "$diff_output" ]; then
             echo "::error::The local schema does not match the committed migrations."
             echo "$diff_output"
@@ -140,16 +146,18 @@ jobs:
       # database.types.ts is generated. If a migration lands without regenerating it, the types
       # describe a schema that no longer exists and the compiler happily agrees with them.
       #
-      # Generated from `--local`, i.e. from the migrations, not from whatever is deployed. That is
-      # deliberate on both counts: the repo is the source of truth, and the remote generator emits
-      # an extra `__InternalSupabase.PostgrestVersion` block that would make this diff fail
-      # forever for no reason. `npm run db:types` uses the same flags, so the two always agree.
+      # Generated from the local stack, i.e. from the migrations, not from whatever is deployed —
+      # CLI 3.x targets the local stack when no `--remote` is given, and treats `--local` as a no-op
+      # it warns about. That is deliberate on both counts: the repo is the source of truth, and the
+      # remote generator emits an extra `__InternalSupabase.PostgrestVersion` block that would make
+      # this diff fail forever for no reason. `npm run db:types` uses the same flags, so the two
+      # always agree.
       - name: Generated types are current
         run: |
-          supabase gen types --lang=typescript --local --schema public \
+          supabase gen types --lang=typescript --schema public \
             > /tmp/database.types.ts
           if ! diff -u src/lib/supabase/database.types.ts /tmp/database.types.ts; then
-            echo "::error::src/lib/supabase/database.types.ts is stale. Run: npm run db:types (Supabase CLI 2.115.0, the version CI pins)"
+            echo "::error::src/lib/supabase/database.types.ts is stale. Run: npm run db:types (Supabase CLI 3.7.0, the version CI pins)"
             exit 1
           fi
           echo "Generated types match the schema."
