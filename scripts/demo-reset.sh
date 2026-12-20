@@ -26,10 +26,13 @@
 # wipe, they passed. A sign-in attempted during a reset writes `auth.audit_log_entries` or
 # `auth.flow_state` and can fail the checks; that rolls back like any failure, so run it again.
 #
-# TWO WAYS TO SEND IT, because the CLI has two. `supabase db query --linked` goes through the
-# Management API and accepts many statements in one request; `--local` prepares the text as one
-# statement and refuses (`cannot insert multiple commands into a prepared statement`). Both measured
-# with `select 1; select 2` — production inside a `begin … rollback`. So the local stack is reached
+# TWO WAYS TO SEND IT, because the CLI has two. `supabase db query --linked` (`--remote --yes`
+# since CLI 3.x, which refuses a hosted change unattended without `--yes`; DEMO_RESET_PRODUCTION
+# above is the consent) goes through the Management API and accepts many statements in one
+# request; `--local` prepares the text as one statement and refuses (`cannot insert multiple
+# commands into a prepared statement`). Both measured on CLI 2.115.0 with `select 1; select 2` —
+# production inside a `begin … rollback`. UNVERIFIED on 3.x: that `--remote` still goes through the
+# Management API and still takes many statements. So the local stack is reached
 # with `psql` inside its database container, the form AGENTS.md documents, with `ON_ERROR_STOP`.
 #
 # Neither path runs psql meta-commands, so the fixture's `\set` variables are substituted below and
@@ -172,7 +175,7 @@ if [ "$target" = "--local" ]; then
   docker exec -i supabase_db_mister-tour \
     psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q -f - < "$sql"
 else
-  supabase db query --linked -f "$sql"
+  supabase db query --remote --yes -f "$sql"
 fi
 
 if [ "$finish" = "rollback;" ]; then

@@ -363,7 +363,7 @@ given keys for referenced table "travel"` until the migration added both. **This
   load-bearing and its absence passes every check that runs locally.
 - **A comment INSIDE a PL/pgSQL function body is schema, so it cannot be corrected in place.** The
   body is stored in `pg_proc.prosrc` verbatim, comments and all, so editing one in an already-applied
-  migration makes CI's `supabase db diff --local --schema public,private` report the whole function
+  migration makes CI's `supabase db diff --schema public,private` report the whole function
   as changed — the live database still holds the old sentence. Measured in M2-22, which corrected
   four stale counts in `20260825120000_apply_changeset.sql` and found the one inside
   `apply_changeset` reported as drift while the three in the file's header did not. **Header
@@ -492,7 +492,7 @@ server is already running`, with the holder's PID and directory, **exit 1**. Bar
 - **Upgrading the Supabase CLI breaks two things on a local stack the old one created, and both
   look like your bug.** Measured going 2.98.2 → 2.115.0 (`brew upgrade supabase`; the Vercel CLI is
   an npm global despite the Homebrew symlink, so it is `npm i -g vercel@latest`).
-  **A phantom `db diff`.** `supabase db diff --local --schema public,private` — CI's exact command —
+  **A phantom `db diff`.** `supabase db diff --schema public,private` — CI's exact command —
   reported 76 lines of `grant … to "service_role"` against a database that was correct. The live
   database was initialised by the old CLI and the shadow is built by the new one, so the two
   disagree about `service_role`; CI never sees it because it builds both sides with one version.
@@ -509,14 +509,30 @@ server is already running`, with the holder's PID and directory, **exit 1**. Bar
   for existing objects and sets the default privileges so a future table does not reintroduce it —
   a no-op on production, which already had exactly these. `rls.sql` now asserts the grant over
   every table and every function in `public`, so it fails CI rather than failing an invite.
-  Also new: `WARN: config section [inbucket] is deprecated. Please use [local_smtp] instead.` on
-  every command, against `supabase/config.toml`. Harmless today, not yet changed — the rename wants
-  a stack restart to verify and local email is what `npm run invite` is read through.
+  **2.115.0 → 3.7.0 refused the config outright**, so every `supabase` command failed with
+  `[inbucket] in supabase/config.toml is no longer supported`. Homebrew installed 3.7.0 on
+  2026-12-19 without anybody asking for it. The section is `[local_smtp]` now, with the same keys,
+  and `[auth.email]` and `[auth.sms]` `enable_signup` became `enabled`, because 3.x deprecated the
+  old name. It means what it always did: that key turns the whole provider on or off, while new
+  sign-ups are `[auth] enable_signup`. CI pins 3.7.0, and `database.types.ts` was regenerated on
+  it.
+  **The phantom `db diff` came back in a different form.** The stack 2.115.0 created was restarted
+  under 3.7.0 with its volume kept (a plain `supabase stop`, without `--no-backup`). On it, CI's
+  command printed ten `alter default privileges … revoke all` and `… grant` statements for `anon`
+  and `authenticated`. Each one restates what `pg_default_acl` already holds there, so none of
+  them changes anything. With `--use-migra` the same diff printed nothing, and `rls.sql` and
+  `constraints.sql` both passed. 3.x diffs with pg-delta by default. **CI**
+  **What else 3.x changed that this repo leans on**, read from the v3.0.0 release notes rather than
+  recalled. A command given no target acts on the local stack, so a bare `supabase db push` pushes
+  to the **local** database and not to production. `--local` does nothing except warn. `--linked`
+  is deprecated in favour of `--remote`. Every command that changes a hosted project fails
+  unattended unless it is given `--yes`. Run `--remote`, read the target line it prints, then
+  confirm.
 
 - **The `storage` schema is outside every gate this repo runs, and that is four separate holes.**
   M2-02 put a private bucket and three `storage.objects` policies in
   `20260826120000_source_storage.sql`, and each of these was measured rather than assumed.
-  - **`db diff` never looks at it.** CI's command is `supabase db diff --local --schema
+  - **`db diff` never looks at it.** CI's command is `supabase db diff --schema
 public,private`, so a storage policy edited by hand on a live local stack is invisible to the
     drift check — the one thing that would otherwise catch a migration and a database disagreeing.
     Compare `pg_policies` for `schemaname = 'storage'` by hand, which is what `rls.sql` now does.
@@ -861,7 +877,7 @@ an invite and by nothing else, and the function is that rule — a hand-written 
 database that no longer demonstrates what the code does. Measured in M2-14, which hit all of this
 setting up `npm run probe:eval`.
 
-- **`supabase migration up --local` applies a new migration without a reset**, which is what you
+- **`supabase migration up` applies a new migration to the local stack without a reset**, which is what you
   want once there is anything in the database worth keeping — a claimed account, an extraction's
   Changeset, anything a probe wrote. `supabase db reset` replays every migration from zero and
   takes all of it with it. Measured in M2-05, which added a column to `changeset` against a stack
@@ -1023,7 +1039,13 @@ Three things here are not guessable from the files.
   `node --env-file=.env.prod scripts/invite.mts <person-id> <email>`. The local and production
   secret keys are both `sb_secret_` plus 41 characters, so they cannot be told apart by eye; if one
   is in the wrong file the symptom is `401 Invalid API key` with a hint about another project.
-- **`supabase db push` is how a migration reaches production, and it needs no prompting.** The
+- **`supabase db push --remote` is how a migration reaches production.** Before CLI 3.x this was
+  plain `supabase db push`, and that command now pushes to the local stack (see the CLI-upgrade
+  bullet above). Unattended it needs `--yes`, and an interactive prompt defaults to No. **Under
+  3.7.0 the first `--remote` command of a shell waits for a macOS Keychain dialog** that gives it
+  the access token, unless `SUPABASE_ACCESS_TOKEN` is set. An agent cannot click that dialog.
+  Measured: `supabase db push --remote --dry-run` printed `Target: project mister-tour … ·
+production`, then `Waiting for macOS Keychain access`, and nothing else for 50 seconds. The
   section above says migrations go through the Supabase MCP tools; those write a version number of
   their own, which then disagrees with the file in `supabase/migrations/`. Push the file. M1c-08's
   went out this way and was verified in step with local rather than assumed — zero table-level
@@ -1034,7 +1056,8 @@ Three things here are not guessable from the files.
   and the refusal recommends `--include-all`, which is the flag that ships it. So a checkout
   carrying another branch's migration can ship that one too, and that error is a reason to stop
   and look rather than to add the flag. Run it from a checkout of the branch being shipped, with
-  `--dry-run` first, which prints the list and applies nothing. Measured on CLI 2.115.0 with
+  `--dry-run` first, which prints the list and applies nothing. Measured on CLI 2.115.0, before
+  `--remote` existed, with
   `supabase db push --local --dry-run` and one stray file each way: the later one was listed under
   `migrations`, the earlier one exited with `LegacyDbPushMissingRemoteError`. Local stack only;
   nothing unintended has reached production this way.
