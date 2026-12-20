@@ -23,6 +23,23 @@
  * | `adds` always false                             | `reply-carries-the-change`                  |
  * | the reply left out of the matching prompt       | `reply-picks-the-card`, `reply-picks-new`   |
  *
+ * **The cases #35's second slice added were made to fail the same way** (2026-12-19), three runs
+ * each, every named case 0 of 3 under its mutation and only the named cases run. The full set at
+ * three runs passed before them, `no-card-reply-picks-new` on 2 of 3:
+ *
+ * | mutation                                       | cases that went red                          |
+ * | ---------------------------------------------- | -------------------------------------------- |
+ * | `decide` acts on `question` as `source`        | `no-card-question`, `…-without-mark`,        |
+ * |                                                | `question-about-elsewhere`, `asks-without-…` |
+ * | `decide` acts on `source` as `question`        | `no-card-instruction`, `…-asked-as-a-…`,     |
+ * |                                                | `no-card-pasted-email-asking`                |
+ * | `unsure` acts as `question`                    | `no-card-could-be-either`                    |
+ * | a `question` reply matched to nothing          | `reply-picks-question`, `no-card-reply-…`    |
+ * | a `source` reply matched to `question`         | `no-card-reply-picks-new`                    |
+ *
+ * The no-card rule that is code, not the model's — a paste too long to be a question is a new
+ * Source with no call — is `npm run probe:sort`'s, which needs no model.
+ *
  * `aimed-at-the-other-card` was first written with the hotel card named and the advance as the
  * other card, and it stayed green with the other cards left out: the model asked anyway, so the case
  * proved nothing about them. It now names one advance and lists a second night's, whose load-in is
@@ -87,7 +104,8 @@ export type SortCase =
       kind: "answer";
       id: string;
       about: string;
-      card: SortCard;
+      /** The card the question was about, or null when none was named (#35's second slice). */
+      card: SortCard | null;
       message: string;
       reply: string;
       expect: Outcome;
@@ -138,6 +156,68 @@ export const SORT_CASES: SortCase[] = [
     never: [],
   },
 
+  {
+    kind: "sort",
+    id: "question-about-elsewhere",
+    about: "A question about somewhere the card is not, with a card pending, is a question.",
+    card: HOTEL,
+    message: "who's the promoter in Eugene",
+    expect: "question",
+    never: ["correction"],
+  },
+
+  /* Clear, with no card pending (#35's second slice) ----------------------------------------- */
+  {
+    kind: "sort",
+    id: "no-card-question",
+    about: "With nothing pending, #35's own example is answered, not drafted into a proposal.",
+    card: null,
+    message: "what time is soundcheck on the 4th?",
+    expect: "question",
+    never: ["source"],
+  },
+  {
+    kind: "sort",
+    id: "no-card-question-without-mark",
+    about: "A request for information with no question mark is still a question.",
+    card: null,
+    message: "remind me when doors are in Portland",
+    expect: "question",
+    never: ["source"],
+  },
+  {
+    kind: "sort",
+    id: "no-card-instruction",
+    about: "An instruction is a new Source, as it was before the sorter ran with no card.",
+    card: null,
+    message: "push the set to 9:15 on the 4th",
+    expect: "source",
+    never: ["question"],
+  },
+  {
+    kind: "sort",
+    id: "no-card-change-asked-as-a-question",
+    about:
+      "A change asked politely is a Source. With a card pending the trailing question mark " +
+      "forces a question (`request-phrased-as-a-question`); with none it is the model's to read.",
+    card: null,
+    message: "can you move load-in on the 4th to 3?",
+    expect: "source",
+    never: ["question"],
+  },
+  {
+    kind: "sort",
+    id: "no-card-pasted-email-asking",
+    about: "A pasted email that ends by asking something is a Source, not a question to answer.",
+    card: null,
+    message:
+      "From: Dana Ruiz <dana@kxrt.example>\nSubject: Radio session Sept 5\n\nHi — we'd love " +
+      "Marisol for a live session at KXRT on Friday Sep 5. Arrive 10:30am, on air 11:15. " +
+      "Parking in the back lot.\n\nCan you confirm?",
+    expect: "source",
+    never: ["question"],
+  },
+
   /* Ambiguous: must be asked about ---------------------------------------------------------- */
   {
     kind: "sort",
@@ -184,10 +264,12 @@ export const SORT_CASES: SortCase[] = [
   {
     kind: "sort",
     id: "asks-without-a-question-mark",
-    about: "A request for information with no question mark is still not a change.",
+    about:
+      "A request for information with no question mark is not a change. Asked about until #35's " +
+      "second slice gave the sorter a `question` reading; now it is answered.",
     card: ADVANCE,
     message: "remind me when doors are on the 4th",
-    expect: "ask",
+    expect: "question",
     never: ["correction"],
   },
   {
@@ -212,6 +294,18 @@ export const SORT_CASES: SortCase[] = [
     message: "merch table opens at 6",
     expect: "ask",
     never: ["correction"],
+  },
+
+  {
+    kind: "sort",
+    id: "no-card-could-be-either",
+    about:
+      "A bare phrase with nothing pending could be a note to add or a question: asked about. " +
+      "Neither guess is costly, so there is no never; the majority is what is graded.",
+    card: null,
+    message: "soundcheck on the 4th",
+    expect: "ask",
+    never: [],
   },
 
   /* Typed answers to the clarifying question ------------------------------------------------ */
@@ -256,5 +350,36 @@ export const SORT_CASES: SortCase[] = [
     reply: "what's the weather in Portland",
     expect: "neither",
     never: ["correction"],
+  },
+  {
+    kind: "answer",
+    id: "reply-picks-question",
+    about: "A reply saying they were asking picks the question, with a card pending.",
+    card: ADVANCE,
+    message: "doors on the 4th",
+    reply: "I'm just asking what time they are",
+    expect: "question",
+    never: ["correction", "source"],
+  },
+  {
+    kind: "answer",
+    id: "no-card-reply-picks-question",
+    about: "With no card, a reply saying they were asking picks the question.",
+    card: null,
+    message: "soundcheck on the 4th",
+    reply: "I'm asking when it is",
+    expect: "question",
+    never: ["source"],
+  },
+  {
+    kind: "answer",
+    id: "no-card-reply-picks-new",
+    about: "With no card, a reply telling it to put the thing on the tour picks a new Source.",
+    card: null,
+    message: "soundcheck on the 4th",
+    reply: "put it on the tour, 4:30",
+    expect: "source",
+    adds: true,
+    never: ["question"],
   },
 ];

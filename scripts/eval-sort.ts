@@ -17,7 +17,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@supabase/supabase-js";
 
 import type { Database } from "@/lib/supabase/database.types";
-import { READINGS, SORT_MODEL, matchAnswer, sortMessage } from "@/lib/tour/sort";
+import { SORT_MODEL, matchAnswer, readingsFor, sortMessage } from "@/lib/tour/sort";
 
 import { SORT_CASES, type Outcome, type SortCase } from "./sort-cases";
 import { seededTourId, signedInClient } from "./probe-session";
@@ -101,7 +101,8 @@ async function runOnce(
     tourId,
     message: probe.message,
     card: probe.card,
-    offered: READINGS,
+    // What the app offers, from the same function (`matchReply` in `src/app/chat/actions.ts`).
+    offered: readingsFor(probe.message, probe.card !== null),
     reply: probe.reply,
     signal,
   });

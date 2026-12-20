@@ -2012,6 +2012,26 @@ begin
   end;
   insert into _results values ('A clarifying question carrying an answer', 'refused', outcome);
 
+  -- Since M2-68's second slice a clarifying question may be about no card, and still only it may be
+  -- about one.
+  begin
+    insert into public.thread_message (organization_id, tour_id, person_id, kind, content)
+      values (org_a, tour_a, person_a, 'clarification', 'soundcheck on the 4th');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A clarifying question about no card', 'accepted', outcome);
+
+  begin
+    insert into public.thread_message
+      (organization_id, tour_id, person_id, kind, content, about_message_id, answer, answered_as, cites)
+      select org_a, tour_a, person_a, 'question', 'soundcheck?', m.id, 'At 16:00.', 'answer', '[]'
+        from public.thread_message m where m.person_id = person_a limit 1;
+    outcome := case when found then 'accepted' else 'no card to be about' end;
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A question about a card', 'refused', outcome);
+
   begin
     insert into public.thread_message
       (organization_id, tour_id, person_id, kind, content, answer, answered_as, cites)

@@ -128,8 +128,11 @@ export type ClarificationCard = {
   createdAt: string;
   /** The reader's message, not yet sent anywhere. */
   content: string;
-  /** The card the message might correct. */
-  aboutId: string;
+  /**
+   * The card the message might correct, or null when none was named above the input and the
+   * question is between a question about the Tour and a new Source (#35's second slice).
+   */
+  aboutId: string | null;
   /** Typed replies that matched no reading, each of which cost a call (`afterUnmatched`). */
   typedAnswers: number;
 };
@@ -309,10 +312,10 @@ function cardOf(row: Row, now: Date): ThreadCard {
       kind: "clarification",
       id: row.id,
       createdAt: row.created_at,
-      // Both not null for this kind, by `thread_message_content_matches_kind` and
-      // `thread_message_about_matches_kind`.
+      // Not null for this kind, by `thread_message_content_matches_kind`. The card it is about may
+      // be: since #35's second slice a message with no card named can be asked about too.
       content: row.content ?? "",
-      aboutId: row.about_message_id ?? "",
+      aboutId: row.about_message_id,
       typedAnswers: row.typed_answers,
     };
   }
@@ -504,7 +507,7 @@ export function sortCardOf(card: SourceCard): SortCard | null {
 
 /**
  * The open clarifying question a typed message answers: the newest one still taking typed answers,
- * about a card still pending.
+ * about a card still pending or about none.
  * One that has had `TYPED_ANSWERS_PER_QUESTION` unmatched replies takes only its buttons, so a
  * message typed after that is a new message and is sorted as one (ADR 0008).
  */
@@ -517,8 +520,8 @@ export function openQuestion(cards: ThreadCard[]): ClarificationCard | null {
       card.kind === "clarification" &&
       afterUnmatched(card.typedAnswers) === "ask-again" &&
       // A question about a card that stopped waiting has nothing left to choose between, so it
-      // does not capture what is typed next; its card offers the one reading still open (PR #88).
-      pending.has(card.aboutId)
+      // does not capture what is typed next; its card offers the readings still open (PR #88).
+      (card.aboutId === null || pending.has(card.aboutId))
     ) {
       return card;
     }

@@ -48,10 +48,11 @@ import { beginModelCall, finishModelCall } from "@/lib/tour/model-call";
  * consequence). Their message is never sorted, so this call is the only place that can tell "push
  * the set to 9:15" from a question, and it answers "only a tour admin can change the tour".
  *
- * **Who asks, today.** Only somebody who is not a tour admin of the Tour: a tour admin's message is
- * sorted (ADR 0008), and the sorter has no `question` reading yet. Teaching it one is the second
- * slice of #35. Nothing in this file depends on who asks; it answers from whatever the policies
- * hand the asker's session.
+ * **Who asks.** Anybody on the Tour. Somebody who is not a tour admin asks in a box of their own;
+ * a tour admin's message is sorted (ADR 0008), and reaches here when it is read as a question
+ * (#35's second slice). Nothing in this file depends on who asks; it answers from whatever the
+ * policies hand the asker's session. The one difference is the sentence an instruction gets, which
+ * `src/app/chat/actions.ts` swaps for `CHANGE_NOT_QUESTION` when the asker is an admin.
  *
  * A plain module, not `server-only`, for the reason `extract.ts` is one: `npm run probe:eval --
  * --questions` imports it.
@@ -78,6 +79,17 @@ export type Answer = { answeredAs: AnsweredAs; answer: string; cites: Cite[] };
 export const ONLY_AN_ADMIN =
   "Only a tour admin can change the tour. Ask whoever set it up — this can only answer questions " +
   "about it.";
+
+/**
+ * The reply to an instruction from a tour admin, which they read as a question or the sorter did.
+ * Telling an admin that only an admin can change the tour would be false, so this says what happened
+ * and how to make it a proposal: the box says how it read a message before it acts, with the other
+ * readings beside it (`src/app/chat/source-box.tsx`), or asks which it is.
+ */
+export const CHANGE_NOT_QUESTION =
+  "That reads as a change to the tour, not a question, so nothing was answered and nothing " +
+  "changed. To make it a proposal, send it again and say it\u2019s new when it asks or says how it " +
+  "read it.";
 
 /**
  * An answer the model gave without naming a record this context holds. Said as not on the tour,

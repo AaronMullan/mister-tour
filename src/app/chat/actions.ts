@@ -6,8 +6,15 @@ import { requireSignedInPerson } from "@/lib/auth/person";
 import { extractChangeset, reviseChangeset } from "@/lib/tour/extract";
 import { ModelCallCapReached } from "@/lib/tour/model-call";
 import { MAX_QUESTION_CHARACTERS, MAX_SOURCE_CHARACTERS, checkPaste } from "@/lib/tour/paste";
-import { answerQuestion as answerAboutTour } from "@/lib/tour/question";
-import { READINGS, type Reading, afterUnmatched, matchAnswer, sortMessage } from "@/lib/tour/sort";
+import { CHANGE_NOT_QUESTION, answerQuestion as answerAboutTour } from "@/lib/tour/question";
+import {
+  type Reading,
+  afterUnmatched,
+  isReading,
+  matchAnswer,
+  readingsFor,
+  sortMessage,
+} from "@/lib/tour/sort";
 import type { SourceCreation } from "@/lib/tour/source";
 import { canAdminTour, createFileSource, createTextSource } from "@/lib/tour/source";
 import {
@@ -46,15 +53,17 @@ import { ONE_AT_A_TIME, capReachedMessage, uploadMessage } from "./source-state"
  * the Tour up again here — the second read would be the same RLS answering the same question, one
  * request later.
  *
- * **A typed message is sorted first, since M2-64** (#31, docs/adr/0008). With a card named above the
- * input, a tour admin's message goes to `sortMessage`, which says whether it is a new Source or a
- * Correction to that card, or that it cannot tell. Sure, it comes back to the box as `sorted`, which
- * says how it was read and sends it back with `reading` set after a moment, unless the reader switches
- * or stops it; unsure, a clarifying question goes in the Thread and nothing is extracted until it is
- * answered, by a button (`answer`) or in words (`matchAnswer`). A dropped file, a message with no
- * card named, and anybody's message who is not a tour admin are never sorted. So pressing the
- * button can now be one, two or three calls against the same daily cap, which is why the cap moved
- * to 60 with this (`20261223120003_model_call_cap_60.sql`).
+ * **A typed message is sorted first, since M2-64** (#31, docs/adr/0008). A tour admin's message
+ * goes to `sortMessage`, which says whether it is a question about the Tour, a new Source, or a
+ * Correction to the card named above the input, or that it cannot tell. Sure, it comes back to the
+ * box as `sorted`, which says how it was read and sends it back with `reading` set after a moment,
+ * unless the reader switches or stops it; unsure, a clarifying question goes in the Thread and
+ * nothing is extracted or answered until it is answered, by a button (`answer`) or in words
+ * (`matchAnswer`). A dropped file, a message too long to be a question with no card named, and
+ * anybody's message who is not a tour admin are never sorted. So pressing the button can be one,
+ * two or three calls against the same daily cap, which is why the cap moved to 60
+ * (`20261223120003_model_call_cap_60.sql`). Since the second slice of M2-68 (#35) a message with
+ * no card named is sorted too, between a question and a new Source (ADR 0008, consequences).
  *
  * **Two ways in and one of everything after**, which is the shape M2-08 was careful about. The
  * branch is one `if` deciding which of `createTextSource` and `createFileSource` writes the row;
@@ -96,8 +105,8 @@ import { ONE_AT_A_TIME, capReachedMessage, uploadMessage } from "./source-state"
 const EXTRACTION_TIMEOUT_MS = 120_000;
 
 const EMPTY =
-  "There's nothing to read yet. Paste an email, type a change, or choose an image or a PDF of a " +
-  "schedule or an advance.";
+  "There's nothing to read yet. Paste an email, type a change or a question, or choose an image " +
+  "or a PDF of a schedule or an advance.";
 
 const TOO_LONG =
   `That's longer than one source can be (${MAX_SOURCE_CHARACTERS.toLocaleString("en-GB")} ` +
@@ -282,8 +291,8 @@ export async function readSource(_previous: SourceState, formData: FormData): Pr
 
   /*
    * The reading is set when the box sends a message back after saying how it was read, and when the
-   * reader switched it (ADR 0008). Not trusted for anything: either reading is one the reader may
-   * choose, and each is the policies' answer from here on.
+   * reader switched it (ADR 0008). Not trusted for anything: every reading is one the reader may
+   * choose, and each is the policies' answer from here on — a question is anybody's on the Tour.
    */
   if (isReading(posted)) return act(who, tourId, posted, text, target, raw);
 
@@ -310,7 +319,7 @@ async function sortAndAct(
    * their message read as a Source, which `source_insert_admin` decides, as it always did.
    */
   const admin = await canAdminTour(who.supabase, tourId);
-  if (admin === "no") return answerAbout(who, tourId, raw);
+  if (admin === "no") return answerAbout(who, tourId, raw, raw);
   if (admin !== "yes") return readText(who, tourId, text, raw);
 
   const thread = await readThread(who.supabase, tourId, new Date());
@@ -320,13 +329,15 @@ async function sortAndAct(
   const open = openQuestion(thread.cards);
   if (open) return matchReply(who, tourId, open, thread.cards, text, raw);
 
-  // Nothing was named above the input, so there is nothing to correct and no call to make.
-  if (target === null) return readText(who, tourId, text, raw);
-
+  /*
+   * Nothing named above the input means nothing to correct, and the message is sorted between a
+   * question and a new Source (#35's second slice). A card named that is no longer pending is said,
+   * rather than sorted as if none had been named: the reader meant that card.
+   */
   const pending = pendingCards(thread.cards);
-  const card = pending.find((each) => each.id === target);
+  const card = target === null ? null : (pending.find((each) => each.id === target) ?? null);
 
-  if (!card) return { status: "invalid", message: NOT_WAITING, text: raw };
+  if (target !== null && !card) return { status: "invalid", message: NOT_WAITING, text: raw };
 
   let sorted: Awaited<ReturnType<typeof sortMessage>>;
 
@@ -334,11 +345,13 @@ async function sortAndAct(
     sorted = await sortMessage(who.supabase, {
       tourId,
       message: text,
-      card: sortCardOf(card),
-      others: pending
-        .filter((each) => each.id !== card.id)
-        .map(sortCardOf)
-        .filter((each) => each !== null),
+      card: card && sortCardOf(card),
+      others: card
+        ? pending
+            .filter((each) => each.id !== card.id)
+            .map(sortCardOf)
+            .filter((each) => each !== null)
+        : [],
       signal: AbortSignal.timeout(SORT_TIMEOUT_MS),
     });
   } catch (thrown) {
@@ -348,14 +361,16 @@ async function sortAndAct(
     throw thrown;
   }
 
+  const named = card?.id ?? null;
+
   if ("act" in sorted) {
-    // A reading the code decided without a call has nothing to say about how it read the message,
-    // so it is acted on. Unreachable here today: `sortWithoutModel` acts only when no card is named.
-    if (!sorted.called) return act(who, tourId, sorted.act, text, card.id, raw);
-    return { status: "sorted", reading: sorted.act, target: card.id, text: raw };
+    // A reading the code decided without a call was the only one there was, so there is nothing to
+    // switch to and it is acted on: a paste too long to be a question, with no card named.
+    if (!sorted.called) return act(who, tourId, sorted.act, text, named, raw);
+    return { status: "sorted", reading: sorted.act, target: named, text: raw };
   }
 
-  return ask(who, tourId, card.id, text, raw);
+  return ask(who, tourId, named, text, raw);
 }
 
 /**
@@ -389,9 +404,9 @@ const ANSWER_TOO_SLOW =
  * before any call is made, and `thread_message_insert_question` refuses the row. `tour` is posted by
  * the form and names the Tour and nothing more, as in `readSource`.
  *
- * Today the box that posts here is drawn only for somebody who is not a tour admin. An admin's
- * message is sorted (ADR 0008), and a `question` reading for the sorter is the second slice of #35;
- * nothing here would refuse an admin.
+ * The box that posts here is drawn only for somebody who is not a tour admin. An admin's message is
+ * sorted (ADR 0008), and one read as a question reaches `answerAbout` through `act`; nothing here
+ * would refuse an admin.
  */
 export async function askAboutTour(
   _previous: SourceState,
@@ -405,15 +420,28 @@ export async function askAboutTour(
   const who = await requireSignedInPerson();
   if (!who || !tourId) return { status: "refused", message: NOT_ON_THIS_TOUR, text: raw };
 
-  return answerAbout(who, tourId, raw);
+  return answerAbout(who, tourId, raw, raw);
 }
 
 /**
  * Answer `raw` as a question and put both in the reader's Thread. Nothing is written unless an answer
- * came back: a failed or capped call leaves the question in the box, and the Thread as it was.
+ * came back: a failed or capped call leaves the question in the box, and the Thread as it was. `raw`
+ * is what goes back in the box, which for a clarifying question's button is not the question.
+ *
+ * **An instruction from a tour admin is not answered "only a tour admin can"** (#35's second slice).
+ * It gets here when the sorter, or the admin, read a change as a question, and the answer call then
+ * recognised it as a change; that sentence would tell an admin they cannot do what they can. The
+ * admin check is made only then, since it is one read more and every other answer is the same for
+ * everybody. `unknown` keeps the member's sentence, which is true of anybody it reaches wrongly
+ * except that it says less.
  */
-async function answerAbout(who: Who, tourId: string, raw: string): Promise<SourceState> {
-  const question = raw.trim();
+async function answerAbout(
+  who: Who,
+  tourId: string,
+  asked: string,
+  raw: string,
+): Promise<SourceState> {
+  const question = asked.trim();
 
   if (question === "") return { status: "invalid", message: QUESTION_EMPTY, text: raw };
   if (question.length > MAX_QUESTION_CHARACTERS) {
@@ -454,6 +482,13 @@ async function answerAbout(who: Who, tourId: string, raw: string): Promise<Sourc
     clearTimeout(timer);
   }
 
+  if (
+    answered.answeredAs === "instruction" &&
+    (await canAdminTour(who.supabase, tourId)) === "yes"
+  ) {
+    answered = { ...answered, answer: CHANGE_NOT_QUESTION };
+  }
+
   const organizationId = await organizationOf(who, tourId);
   if (!organizationId) return { status: "failed", message: FAILED, text: raw };
 
@@ -481,11 +516,15 @@ async function answerAbout(who: Who, tourId: string, raw: string): Promise<Sourc
   return { status: "sent" };
 }
 
-/** Put a clarifying question about `text` in the reader's Thread (ADR 0008). Nothing is extracted. */
+/**
+ * Put a clarifying question about `text` in the reader's Thread (ADR 0008). Nothing is extracted or
+ * answered. `aboutId` is the card named above the input, or null when none was, and the question
+ * then chooses between a question and a new Source.
+ */
 async function ask(
   who: Who,
   tourId: string,
-  aboutId: string,
+  aboutId: string | null,
   text: string,
   raw: string,
 ): Promise<SourceState> {
@@ -527,9 +566,12 @@ async function matchReply(
   const about = pendingCards(cards).find((each) => each.id === open.aboutId);
   const card = about ? sortCardOf(about) : null;
 
-  // `openQuestion` returns only a question about a pending card, so this is a card that stopped
-  // waiting between the two reads. The reply is the reader's to keep, and the question stays.
-  if (!card) return { status: "invalid", message: QUESTION_MOOT, text: raw };
+  // `openQuestion` returns only a question about no card or about a pending one, so this is a card
+  // that stopped waiting between the two reads. The reply is the reader's to keep, and the question
+  // stays.
+  if (open.aboutId !== null && !card) {
+    return { status: "invalid", message: QUESTION_MOOT, text: raw };
+  }
 
   let match: Awaited<ReturnType<typeof matchAnswer>>;
 
@@ -538,7 +580,7 @@ async function matchReply(
       tourId,
       message: open.content,
       card,
-      offered: READINGS,
+      offered: readingsFor(open.content, card !== null),
       reply,
       signal: AbortSignal.timeout(SORT_TIMEOUT_MS),
     });
@@ -620,7 +662,10 @@ async function answerQuestion(answer: string, tourId: string, raw: string): Prom
   return done;
 }
 
-/** Do what the reading says: draft a new proposal, or revise the named card. */
+/**
+ * Do what the reading says: answer it as a question, draft a new proposal, or revise the named card.
+ * A question is checked against its own ceiling by `answerAbout`, not a Source's.
+ */
 async function act(
   who: Who,
   tourId: string,
@@ -629,6 +674,8 @@ async function act(
   target: string | null,
   raw: string,
 ): Promise<SourceState> {
+  if (reading === "question") return answerAbout(who, tourId, text, raw);
+
   const checked = checkPaste(text);
   if ("problem" in checked) {
     return {
@@ -834,10 +881,6 @@ export async function undoCorrection(formData: FormData): Promise<void> {
   if (error) console.error("[chat] could not undo a revision", error.code, error.message);
 
   revalidatePath("/chat");
-}
-
-function isReading(value: string): value is Reading {
-  return (READINGS as readonly string[]).includes(value);
 }
 
 /**
