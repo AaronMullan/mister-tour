@@ -1319,10 +1319,14 @@ function toProposals(
    * two items share names neither, and stays as written so `resolveProposals` refuses it as naming
    * no earlier item; a value no ref matches is left alone too, so a model that still counts
    * (`item/3`) is read as before. Only reference columns and `on_day` are rewritten: those are the
-   * only places a value names a record, and a `notes` saying "item/hotel" is text.
+   * only places a value names a record, and a `notes` saying "item/hotel" is text. A ref of digits
+   * alone is not a name: `item/2` is a count whatever any item called itself, or a ref `"2"` on the
+   * fourth item would quietly move a counted reference there (PR #99's review; `probe:wire` has
+   * the case, and it goes red without this guard).
    */
   const positions = new Map<string, number | null>();
   wire.items.forEach((item, index) => {
+    if (/^\d+$/.test(item.ref)) return;
     positions.set(item.ref, positions.has(item.ref) ? null : index + 1);
   });
   const byPosition = (value: unknown): unknown => {

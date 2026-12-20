@@ -325,6 +325,16 @@ function allProposed(answer: unknown): Record<string, unknown>[] | null {
   );
 }
 {
+  // The set calls itself "1" from position 2, so the counted reading (the hotel) and the name
+  // reading (the set) disagree; a fixture where they agreed could not fail. A count wins.
+  const got = allProposed(list(HOTEL, { ...SET, ref: "1" }, booking("item/1")));
+  check(
+    "a ref of digits alone is not a name, so item/<n> stays a count",
+    got?.[2]?.accommodation_id === "item/1",
+    JSON.stringify(got?.[2]),
+  );
+}
+{
   const got = allProposed(list(HOTEL, booking("item/hotel", "item/hotel")));
   check(
     "a free-text column holding item/<ref> is text, and is not rewritten",
