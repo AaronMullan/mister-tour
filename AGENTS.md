@@ -521,7 +521,13 @@ server is already running`, with the holder's PID and directory, **exit 1**. Bar
   command printed ten `alter default privileges … revoke all` and `… grant` statements for `anon`
   and `authenticated`. Each one restates what `pg_default_acl` already holds there, so none of
   them changes anything. With `--use-migra` the same diff printed nothing, and `rls.sql` and
-  `constraints.sql` both passed. 3.x diffs with pg-delta by default. **CI**
+  `constraints.sql` both passed. 3.x diffs with pg-delta by default. **CI does not see them**: PR #98's run, which builds
+  both sides on 3.7.0, passed the drift step with an empty diff. So they belong to a stack an
+  older CLI created, and `supabase stop --no-backup && supabase start` clears them at the cost of
+  the local data. The gate still fires under pg-delta: a table created by hand on the local stack
+  put 8 lines naming it into CI's command, and none after it was dropped. Not measured under
+  pg-delta: that an edited comment inside a function body still counts as drift (the PL/pgSQL
+  bullet above was measured under migra).
   **What else 3.x changed that this repo leans on**, read from the v3.0.0 release notes rather than
   recalled. A command given no target acts on the local stack, so a bare `supabase db push` pushes
   to the **local** database and not to production. `--local` does nothing except warn. `--linked`

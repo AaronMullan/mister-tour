@@ -32,7 +32,13 @@
 # request; `--local` prepares the text as one statement and refuses (`cannot insert multiple
 # commands into a prepared statement`). Both measured on CLI 2.115.0 with `select 1; select 2` —
 # production inside a `begin … rollback`. UNVERIFIED on 3.x: that `--remote` still goes through the
-# Management API and still takes many statements. So the local stack is reached
+# Management API and still takes many statements.
+#
+# **`--linked` has not been run on CLI 3.x at all.** Under 3.7.0 the first `--remote` command in a
+# shell waits on a macOS Keychain dialog for the access token unless `SUPABASE_ACCESS_TOKEN` is set
+# (measured with `db push --remote --dry-run`, AGENTS.md's `db push` bullet), so an agent's shell
+# hangs here. Run `--linked --dry-run` yourself once before relying on it. If `db query` fails, the
+# script stops before emptying the bucket: `set -e` and an exit status of 1, measured locally. So the local stack is reached
 # with `psql` inside its database container, the form AGENTS.md documents, with `ON_ERROR_STOP`.
 #
 # Neither path runs psql meta-commands, so the fixture's `\set` variables are substituted below and
