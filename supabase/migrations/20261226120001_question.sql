@@ -42,6 +42,14 @@ alter table public.thread_message
   add constraint thread_message_cites_is_array
     check (cites is null or jsonb_typeof(cites) = 'array'),
 
+  -- Bounded, because the asker's session writes it and no model call stands between a direct
+  -- PostgREST insert and the row (PR #96's review). `MAX_CITES` in `src/lib/tour/question.ts`.
+  add constraint thread_message_cites_bounded
+    -- A `case`, so a non-array is refused by the check above rather than raising here.
+    check (case when jsonb_typeof(cites) = 'array'
+                then jsonb_array_length(cites) <= 20 and octet_length(cites::text) <= 8000
+                else true end),
+
   add constraint thread_message_answer_length
     check (answer is null or char_length(btrim(answer)) between 1 and 4000),
 

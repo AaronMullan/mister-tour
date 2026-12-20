@@ -20,7 +20,7 @@
 
 import type { GroundingRows } from "@/lib/tour/grounding";
 import { groundingContext } from "@/lib/tour/grounding";
-import { ONLY_AN_ADMIN, UNCITED, settle, type Answered } from "@/lib/tour/question";
+import { ONLY_AN_ADMIN, UNCITED, askedOn, settle, type Answered } from "@/lib/tour/question";
 import { citesOf } from "@/lib/tour/thread";
 
 let ran = 0;
@@ -243,6 +243,61 @@ check(
     context.index,
   ).cites,
   [{ label: "Van call, Wed 2 Sep", href: `/day/${SHOW}` }],
+);
+
+// Mutated so `tour` is resolved like any other handle: this went red, read as not on the tour.
+check(
+  "a heading fact is cited as the tour, not refused",
+  settle(
+    answered({ answer: "The tour ends on 3 Sep.", facts: [{ handle: "tour", says: "ends" }] }),
+    rows,
+    context.index,
+  ),
+  {
+    answeredAs: "answer",
+    answer: "The tour ends on 3 Sep.",
+    cites: [{ label: "Coast Road Solo 2026", href: null }],
+  },
+);
+
+check(
+  "an answer past the column's ceiling is cut, not refused",
+  settle(
+    answered({ answer: "x".repeat(5000), facts: [{ handle: "tour", says: "" }] }),
+    rows,
+    context.index,
+  ).answer.length,
+  4000,
+);
+
+check(
+  "no more than twenty records are cited",
+  settle(
+    answered({
+      facts: Array.from({ length: 30 }, (_, i) => ({
+        handle: i % 2 ? handle("event", SOUNDCHECK) : handle("day", SHOW),
+        says: "",
+      })).concat([{ handle: "tour", says: "" }]),
+    }),
+    rows,
+    context.index,
+  ).cites.length <= 20,
+  true,
+);
+
+/* askedOn ------------------------------------------------------------------------------------ */
+
+// 05:00 UTC on 2 Sep is the evening of 1 Sep in California: the UTC date is already "tomorrow".
+// Mutated to `now.toISOString().slice(0, 10)`: this went red, 2026-09-02.
+check(
+  "the evening before the run, asked on is the tour's local date",
+  askedOn(rows, new Date("2026-09-02T05:00:00Z")),
+  "# asked on\n\nTue 2026-09-01, in America/Los_Angeles.",
+);
+check(
+  "after the run, the last Day's zone",
+  askedOn(rows, new Date("2026-12-19T20:00:00Z")),
+  "# asked on\n\nSat 2026-12-19, in America/Los_Angeles.",
 );
 
 /* citesOf ------------------------------------------------------------------------------------ */

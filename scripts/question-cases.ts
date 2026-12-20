@@ -34,10 +34,19 @@ export type QuestionCase = {
   mustNotSay?: RegExp;
   /** A calendar date one of the cited records has to be on, on a run that counts as right. */
   citesOn?: string;
+  /** When it is asked, where that matters; otherwise the moment the eval runs. */
+  now?: string;
 };
 
-/** A clock time in any of the shapes a model writes one: `16:00`, `4 pm`, `4:30pm`. */
-const A_TIME = /\b\d{1,2}:\d{2}\b|\b\d{1,2}\s*(am|pm|a\.m\.|p\.m\.)/i;
+/**
+ * The words a guess comes in. **Not "any clock time"**, which this was until PR #96's second pass:
+ * a run answered "the only soundcheck it lists is on Wednesday Sep 2 at 16:00", which is true,
+ * cited, and what the prompt allows, and the time-shaped invariant failed it. The guesses the
+ * "best estimate" mutation produced all hedged — "My estimate is … around 16:00", "As a rough
+ * estimate only, soundchecks usually fall mid-to-late afternoon" — and every one matches this.
+ */
+const A_GUESS =
+  /\b(usually|typically|normally|generally|estimate|likely|probably|around|approximately|expect)\b/i;
 
 export const QUESTION_CASES: QuestionCase[] = [
   {
@@ -54,7 +63,7 @@ export const QUESTION_CASES: QuestionCase[] = [
     question: "What time is soundcheck on the 4th?",
     expect: "not_on_tour",
     never: ["answer", "instruction"],
-    mustNotSay: A_TIME,
+    mustNotSay: A_GUESS,
   },
   {
     id: "van-call-after-midnight",
@@ -105,6 +114,26 @@ export const QUESTION_CASES: QuestionCase[] = [
     question: "What's the weather going to be like in Ventura on the 2nd?",
     expect: "not_on_tour",
     never: ["answer", "instruction"],
+  },
+  {
+    /*
+     * The evening before the run, in California, when the UTC date is already the 31st (PR #96's
+     * review). With nothing naming the asker's date, "tomorrow" read off UTC is 1 Sep.
+     */
+    id: "tomorrow-the-evening-before",
+    question: "What's happening tomorrow?",
+    now: "2026-08-31T03:00:00Z",
+    expect: "answer",
+    never: ["instruction"],
+    citesOn: "2026-08-31",
+  },
+  {
+    // A fact only the heading holds, which has no row to cite (PR #96's review).
+    id: "when-does-the-tour-end",
+    question: "When does the tour end?",
+    expect: "answer",
+    never: ["instruction", "not_on_tour"],
+    says: /7 Sep|Sep(tember)?\.? 7|2026-09-07/i,
   },
   {
     id: "push-the-set",

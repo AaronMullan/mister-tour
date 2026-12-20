@@ -2033,6 +2033,16 @@ begin
   begin
     insert into public.thread_message
       (organization_id, tour_id, person_id, kind, content, answer, answered_as, cites)
+      values (org_a, tour_a, person_a, 'question', 'soundcheck?', 'At 16:00.', 'answer',
+              (select jsonb_agg(jsonb_build_object('label', 'x')) from generate_series(1, 21)));
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A question citing more than twenty records', 'refused', outcome);
+
+  begin
+    insert into public.thread_message
+      (organization_id, tour_id, person_id, kind, content, answer, answered_as, cites)
       values (org_a, tour_a, person_a, 'question', repeat('x', 2001), 'No.', 'not_on_tour', '[]');
     outcome := 'accepted';
   exception when check_violation then outcome := 'refused';

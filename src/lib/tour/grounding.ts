@@ -893,6 +893,11 @@ function heading(rows: GroundingRows, now: Date): string {
      * Only where there are dates to point at. A Tour with no `starts_on`, no `ends_on` and no Days
      * prints neither field — `field` drops an absent pair — and the sentence then referred the
      * reader to dates that are not above it.
+     *
+     * **Written for extraction, and a question reads it too** (M2-68). A question has no Source, and
+     * "what's on tomorrow?" asked the evening before a run is about the asker's date, so
+     * `src/lib/tour/question.ts` adds the date it was asked on and tells the model to read relative
+     * dates from that rather than from this sentence (PR #96's review).
      */
     ...(today
       ? []

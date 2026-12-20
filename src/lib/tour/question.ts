@@ -6,7 +6,12 @@ import { z } from "zod";
 import type { Database } from "@/lib/supabase/database.types";
 import type { ChangesetTarget, ModelCallStatus } from "@/lib/supabase/types";
 import { CHANGESET_TARGETS } from "@/lib/supabase/types";
-import { dayAndMonthLabel, parseCalendarDate, weekdayLabel } from "@/lib/tour/dates";
+import {
+  calendarDateIn,
+  dayAndMonthLabel,
+  parseCalendarDate,
+  weekdayLabel,
+} from "@/lib/tour/dates";
 import {
   EXTRACTION_ROUTING,
   type ServedBy,
@@ -108,7 +113,9 @@ Reply with one kind:
 - not_on_tour: TOUR does not say. Never guess, estimate, or fill in what is usual for a show. In answer, say plainly that the tour doesn't have it. If a record has something close (the day is there but has no soundcheck time on it), you may say what it does have, listing that record in facts.
 - instruction: the message asks for a change to the tour rather than for information: "push the set to 9:15", "add a hotel on the 3rd", "cancel the phoner". Leave facts empty and answer empty. A question about whether something could change, or who to ask, is still a question.
 
-The heading in TOUR says what today is, so "tomorrow" and "Friday" are read from it. A date with no month is in the tour's dates.`;
+The facts at the top of TOUR (the act, the tour's name, its start and end dates, how many days) have no handle of their own: cite them with the handle \`tour\`.
+
+Read "today", "tomorrow" and a weekday from ASKED ON below, not from the heading in TOUR, whose sentence about a Source is for another kind of request and does not apply here. A date with no month is in the tour's dates.`;
 
 /**
  * The model's reply, settled into what the Thread shows. Pure, so `npm run probe:question` can run
@@ -130,13 +137,29 @@ export function settle(answered: Answered, rows: GroundingRows, index: Grounding
   const seen = new Set<string>();
 
   for (const fact of answered.facts) {
+    if (cites.length >= MAX_CITES) break;
+
+    /*
+     * The heading's facts — act, tour name, dates, Day count — have no row handle, so they are
+     * cited as `tour` (PR #96's review). Without it a correct "when does the tour end?" could cite
+     * nothing and was shown as not on the tour.
+     */
+    if (fact.handle.trim() === "tour") {
+      if (seen.has("tour")) continue;
+      seen.add("tour");
+      cites.push({ label: rows.tour.name, href: null });
+      continue;
+    }
+
     const found = resolveAny(fact.handle, index);
     if (!found || seen.has(`${found.target}/${found.id}`)) continue;
     seen.add(`${found.target}/${found.id}`);
     cites.push(citeOf(rows, index, found.target, found.id));
   }
 
-  const sentence = answered.answer.trim();
+  // Clamped to `thread_message_answer_length`, so a long answer is cut rather than refused after
+  // it was paid for (PR #96's review).
+  const sentence = clamp(answered.answer.trim(), MAX_ANSWER_CHARACTERS);
 
   if (answered.kind === "answer" && (cites.length === 0 || sentence === "")) {
     return { answeredAs: "not_on_tour", answer: UNCITED, cites: [] };
@@ -147,6 +170,40 @@ export function settle(answered: Answered, rows: GroundingRows, index: Grounding
     answer: sentence === "" ? UNCITED : sentence,
     cites,
   };
+}
+
+/** `thread_message_answer_length`'s ceiling. */
+const MAX_ANSWER_CHARACTERS = 4_000;
+
+/** `thread_message_cites_bounded`'s ceiling. An answer naming more records than this is not one. */
+const MAX_CITES = 20;
+
+function clamp(text: string, most: number): string {
+  return text.length <= most ? text : `${text.slice(0, most - 1).trimEnd()}…`;
+}
+
+/**
+ * The date the question is asked on, for "today" and "tomorrow" (PR #96's review).
+ *
+ * The grounding heading names today only when a Day on the Tour is today; otherwise it gives a UTC
+ * instant and a sentence written for extraction, telling the model to resolve a Source's relative
+ * dates against the tour's dates. Neither is right for "what's on tomorrow?" asked the evening
+ * before the run starts: the UTC date is already the next day in California. So this names the
+ * date where the tour is — in the zone of the next Day if the run has not reached today, otherwise
+ * the last — which is where the person asking is, being on it. During the run the heading's own
+ * `today` already answers, and this agrees with it.
+ */
+export function askedOn(rows: GroundingRows, now: Date): string {
+  const days = [...rows.tour.day].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const next = days.find((day) => day.date >= calendarDateIn(day.timezone, now));
+  const zone = (next ?? days.at(-1))?.timezone;
+
+  if (!zone) return "# asked on\n\nUnknown: this tour has no Days.";
+
+  const date = calendarDateIn(zone, now);
+  const parsed = parseCalendarDate(date);
+
+  return `# asked on\n\n${parsed ? `${weekdayLabel(parsed)} ` : ""}${date}, in ${zone}.`;
 }
 
 /** The target a handle names, read off its prefix and confirmed by the index. */
@@ -295,7 +352,7 @@ export async function answerQuestion(
       // Pinned to the provider whose key the plan's credits pay for, as extraction is (M3-10).
       providerOptions: { ...EXTRACTION_ROUTING },
       instructions: INSTRUCTIONS,
-      prompt: `${context.text}\n\n# question\n\n${question}`,
+      prompt: `${context.text}\n\n${askedOn(rows, now)}\n\n# question\n\n${question}`,
       maxOutputTokens: 1_000,
       abortSignal: signal,
       output: Output.object({ name: "answer", schema: ANSWERED }),

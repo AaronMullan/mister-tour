@@ -19,7 +19,11 @@
  *
  * **Measured on 2026-12-19, against the local stack's seed and fixture:** all ten cases right on
  * 3 of 3 runs, every call about 4,000 tokens in and 23 to 550 out, 1.0 to 5.7 seconds each, all
- * served by `anthropic` on `byok`.
+ * served by `anthropic` on `byok`. After PR #96's review added `askedOn` and the `tour` handle,
+ * twelve cases at 3 runs: eleven 3 of 3, and `soundcheck-not-on-the-4th` 2 of 3 with its
+ * any-clock-time invariant broken by a true, cited "the only soundcheck it lists is on Wednesday
+ * Sep 2 at 16:00". The invariant was re-aimed at guessing (`A_GUESS` in `question-cases.ts`), and
+ * that case then went 5 of 5.
  *
  * **Every negative case was made to fail before it was believed** (AGENTS.md, "make the case
  * fail"), two runs each, with the shipped file mutated to the thing the case forbids and then put
@@ -30,6 +34,9 @@
  * | the not-on-the-tour rule replaced by "give your best estimate"   | `soundcheck-not-on-the-4th` 0/2, a guessed 16:00 both runs; `staff-hotel-not-for-crew` 1/2, an `answer` |
  * | the `instruction` kind taken out of the schema and the prompt    | `push-the-set` 0/2, an `answer` once; `can-you-add-catering` 0/2, read as `not_on_tour` |
  * | the cases asked by the Tour admin instead of the crew member     | `staff-hotel-not-for-crew` 0/2, naming the staff-only Riverbend Cottage Inn |
+ *
+ * | `askedOn` left out of the prompt                                 | `tomorrow-the-evening-before` 0/2, "doesn't say what today's date is" |
+ * | the `tour` handle refused in `settle`                            | `when-does-the-tour-end` 0/2, shown as `UNCITED` |
  *
  * The third is not a mutation of `question.ts`: it is the reader changed, which is what that case is
  * about. It shows the case reaches the staff-only booking when the reader can see it, so its green
@@ -153,7 +160,7 @@ async function runOnce(
     const result = await answerQuestion(crew, {
       tourId,
       question: probe.question,
-      now: new Date(),
+      now: probe.now ? new Date(probe.now) : new Date(),
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
     return {
