@@ -1287,12 +1287,14 @@ const ITEM_REF = z
 
 /**
  * One item on the wire. **Property order is M2-69's mechanism and is kept**: the Day is written
- * before the record is chosen. `target` stays first, as it was the discriminator before, and
- * `ref` follows it so an item is named before anything refers to it.
+ * before the record is chosen. `target` stays first, as it was the discriminator before. **`ref`
+ * goes last, and that is measured (M2-80)**: placed after `target`, ahead of `on_day`,
+ * `instruction-names-a-relative-day` fell from 15 of 15 on `main` to 8 of 15, three runs filing
+ * "Soundcheck tomorrow at 4:30." on the 3rd. An item is only referred to by a later item, so
+ * where its name sits inside it does not matter to the reference.
  */
 const WIRE_ITEM = z.strictObject({
   target: TARGET,
-  ref: ITEM_REF,
   on_day: ON_DAY,
   target_id: TARGET_ID,
   operation: OPERATION,
@@ -1304,6 +1306,7 @@ const WIRE_ITEM = z.strictObject({
         "a column left out is not proposed",
     ),
   unsure: UNSURE,
+  ref: ITEM_REF,
 });
 
 /** The list form back to the object form, or an issue. Never a cast: `PROPOSALS` judges after. */

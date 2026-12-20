@@ -81,17 +81,17 @@ check(
   `${branches.length} branches`,
 );
 check(
-  "the item names itself first (M2-80), writes on_day before target_id and operation (M2-69), the quote before its values (M2-65)",
+  "the item writes on_day before target_id and operation (M2-69), the quote before its values (M2-65), and its ref last (M2-80)",
   JSON.stringify(Object.keys(item.properties as Node)) ===
     JSON.stringify([
       "target",
-      "ref",
       "on_day",
       "target_id",
       "operation",
       "source_quote",
       "proposed",
       "unsure",
+      "ref",
     ]),
   Object.keys(item.properties as Node).join(", "),
 );
