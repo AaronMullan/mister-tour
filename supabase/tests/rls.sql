@@ -1922,6 +1922,92 @@ begin
 end;
 $$;
 
+-- Questions about the Tour (M2-68) -------------------------------------------------------------
+-- Anybody on the Tour may ask, into their own Thread only (ADR 0006). The question and its answer
+-- are one row the asker's session writes once the answer is in, so the columns it carries are
+-- granted for INSERT and nothing about it for UPDATE. Each refusal below was made to fail by
+-- mutation, on the local stack with `alter policy` and put back: the `is_tour_member` clause
+-- removed turned the stranger's case to `inserted`; the `person_id` clause removed turned the
+-- crew-writes-into-admin's case to `inserted`.
+
+do $$
+declare
+  org_a     uuid := (select v from _fx where k = 'org_a');
+  tour      uuid := (select v from _fx where k = 'tour');
+  p_admin   uuid := (select v from _fx where k = 'p_admin');
+  p_crew    uuid := (select v from _fx where k = 'p_crew');
+  p_stranger uuid := (select id from public.person where full_name = 'Fixture Stranger');
+  crew_claims text := json_build_object(
+    'sub', (select v from _fx where k = 'au_crew'), 'role', 'authenticated')::text;
+  stranger_claims text := json_build_object(
+    'sub', (select v from _fx where k = 'au_stranger'), 'role', 'authenticated')::text;
+  outcome   text;
+  affected  bigint;
+begin
+  insert into _writes
+  select 'authenticated may ' || priv || ' thread_message.' || col, expected,
+         case when has_column_privilege('authenticated', 'public.thread_message', col, priv)
+              then 'yes' else 'no' end
+  from (values ('insert', 'answer', 'yes'), ('insert', 'answered_as', 'yes'),
+               ('insert', 'cites', 'yes'), ('update', 'answer', 'no'),
+               ('update', 'answered_as', 'no'), ('update', 'cites', 'no'))
+    as g(priv, col, expected);
+
+  -- Crew, on the Tour and not its admin: the person this is built for.
+  perform set_config('request.jwt.claims', crew_claims, true);
+  set local role authenticated;
+  begin
+    insert into public.thread_message
+      (organization_id, tour_id, person_id, kind, content, answer, answered_as, cites)
+    values (org_a, tour, p_crew, 'question', 'soundcheck?', 'At 16:00.', 'answer', '[]');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew asks about their Tour', 'inserted', outcome);
+
+  -- Into the admin's Thread: the Person on the row is not the writer.
+  set local role authenticated;
+  begin
+    insert into public.thread_message
+      (organization_id, tour_id, person_id, kind, content, answer, answered_as, cites)
+    values (org_a, tour, p_admin, 'question', 'soundcheck?', 'At 16:00.', 'answer', '[]');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew puts a question in admin''s Thread', 'refused', outcome);
+
+  -- Crew's own question, and the answer changed afterwards: nothing is granted for that.
+  set local role authenticated;
+  begin
+    update public.thread_message set answer = 'At 15:00.'
+     where person_id = p_crew and kind = 'question';
+    get diagnostics affected = row_count;
+    outcome := affected || ' rows';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('crew rewrites an answer they were given', 'refused', outcome);
+
+  -- In the organization and on no Tour: not somebody who may ask about this one.
+  perform set_config('request.jwt.claims', stranger_claims, true);
+  set local role authenticated;
+  begin
+    insert into public.thread_message
+      (organization_id, tour_id, person_id, kind, content, answer, answered_as, cites)
+    values (org_a, tour, p_stranger, 'question', 'soundcheck?', 'At 16:00.', 'answer', '[]');
+    outcome := 'inserted';
+  exception when insufficient_privilege then outcome := 'refused';
+  end;
+  execute 'set local role none';
+  insert into _writes values ('a Person on no Tour asks about it', 'refused', outcome);
+
+  delete from public.thread_message where kind = 'question';
+  perform set_config('request.jwt.claims', '', true);
+end;
+$$;
+
 -- Corrections (M2-64) ----------------------------------------------------------------------------
 -- A Correction is written by a tour admin, in their own name, about a Source in their own Thread
 -- (owner's decision on #31). Each case is aimed at one clause of `correction_insert_own_thread`:

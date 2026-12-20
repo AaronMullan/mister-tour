@@ -43,6 +43,14 @@
  */
 export const MAX_SOURCE_CHARACTERS = 40_000;
 
+/**
+ * The longest question about the Tour (M2-68), here for the reason the ceiling above is: the box in
+ * the browser counts against it, and `src/lib/tour/question.ts` is not a module a client component
+ * may import (it brings the model call with it). `thread_message_question_length` holds the same
+ * number in the database. A question is a sentence; a paste this long is a Source.
+ */
+export const MAX_QUESTION_CHARACTERS = 2_000;
+
 export type PasteProblem = "empty" | "too-long";
 
 /**

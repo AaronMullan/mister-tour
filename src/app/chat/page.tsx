@@ -9,6 +9,7 @@ import { canAdminTour } from "@/lib/tour/source";
 import { THREAD_LIMIT, pendingCards, readThread, sortCardOf } from "@/lib/tour/thread";
 
 import { TourHeader, TourNav } from "../tour-chrome";
+import { QuestionBox } from "./question-box";
 import { ScrollToEnd } from "./scroll-to-end";
 import { SourceBox } from "./source-box";
 import { BOX_ID, type ChipCard } from "./source-state";
@@ -125,7 +126,10 @@ export default async function ChatPage() {
       <TourHeader />
 
       <div className="bg-panel border-blue px-gutter border-b-2 pt-4.5 pb-4">
-        <h1 className="font-label text-30 leading-none font-bold uppercase">Add a source</h1>
+        {/* What the box below does for this reader: a member of the Tour asks about it (M2-68). */}
+        <h1 className="font-label text-30 leading-none font-bold uppercase">
+          {mayAdd === "no" ? "Ask about the tour" : "Add a source"}
+        </h1>
         <p className="text-dim text-14 mt-1.5">
           {tour.name}
           {dateRangeLabel(tour.starts_on, tour.ends_on) !== null && (
@@ -146,11 +150,18 @@ export default async function ChatPage() {
         */}
         {thread?.older && (
           <p className="text-dim text-13 text-pretty">
-            Only the latest {THREAD_LIMIT} are shown here. Every source is on{" "}
-            <Link href="/sources" className="text-blue">
-              the sources list
-            </Link>
-            .
+            Only the latest {THREAD_LIMIT} are shown here.
+            {/* Not for a member: `/sources` is admin-only in full, so the link would say no. */}
+            {mayAdd !== "no" && (
+              <>
+                {" "}
+                Every source is on{" "}
+                <Link href="/sources" className="text-blue">
+                  the sources list
+                </Link>
+                .
+              </>
+            )}
           </p>
         )}
 
@@ -191,17 +202,12 @@ export default async function ChatPage() {
 
         {/*
           A member of the tour reads every Day on it and may add to none of them — Sources are
-          admin-only in full, read included (ADR 0003), which is why this says what it says rather
-          than offering a box that would be refused. `can_admin_tour` is the same question
-          `source_insert_admin` asks; the tab is drawn for everybody because the tab bar is the same
-          on every screen.
+          admin-only in full, read included (ADR 0003). What they can do here is ask about the tour
+          (M2-68, ADR 0006), so they get that box instead of a sentence saying no. `can_admin_tour`
+          is the same question `source_insert_admin` asks; an instruction typed here is answered
+          "only a tour admin can change the tour" (`src/lib/tour/question.ts`).
         */}
-        {mayAdd === "no" && (
-          <p className="border-rule bg-panel text-ink-soft text-15 border p-4 text-pretty">
-            Only a tour admin can add a source to this tour. Ask whoever set it up — what comes out
-            of one still has to be approved before anything changes.
-          </p>
-        )}
+        {mayAdd === "no" && <QuestionBox tourId={tour.id} />}
 
         {/*
           And the third answer, which says nothing about the reader. The check did not come back, so

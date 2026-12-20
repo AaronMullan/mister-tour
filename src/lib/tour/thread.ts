@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database.types";
 
 import { type LookItem, TARGET_NOUN, setApproval } from "./changeset-review";
+import type { AnsweredAs, Cite } from "./question";
 import { type SortCard, afterUnmatched } from "./sort";
 
 /**
@@ -32,7 +33,7 @@ export const THREAD_LIMIT = 20;
  * `changeset_correction_id_fkey` and its Source's meter rows through `source`.
  */
 // prettier-ignore
-const THREAD_COLUMNS = "id, created_at, kind, content, about_message_id, typed_answers, source(id, kind, label, content, created_at, changeset(id, status, created_at, changeset_item(id, sort_order, operation, target, proposed, status, unsure)), model_call(purpose, status, created_at)), correction(id, content, created_at, changeset(id, status), source(model_call(purpose, status, created_at)))";
+const THREAD_COLUMNS = "id, created_at, kind, content, about_message_id, typed_answers, answer, answered_as, cites, source(id, kind, label, content, created_at, changeset(id, status, created_at, changeset_item(id, sort_order, operation, target, proposed, status, unsure)), model_call(purpose, status, created_at)), correction(id, content, created_at, changeset(id, status), source(model_call(purpose, status, created_at)))";
 
 type SourceKind = Database["public"]["Enums"]["source_kind"];
 type ChangesetStatus = Database["public"]["Enums"]["changeset_status"];
@@ -133,7 +134,23 @@ export type ClarificationCard = {
   typedAnswers: number;
 };
 
-export type ThreadCard = SourceCard | CorrectionCard | ClarificationCard;
+/**
+ * A question the reader asked about the Tour, with the answer they were given (M2-68, ADR 0006).
+ * Written once, with its answer, so there is no state in which it is waiting.
+ */
+export type QuestionCard = {
+  kind: "question";
+  id: string;
+  createdAt: string;
+  /** What they asked. */
+  content: string;
+  answer: string;
+  answeredAs: AnsweredAs;
+  /** The records the answer came from, labelled as they were when it was answered. */
+  cites: Cite[];
+};
+
+export type ThreadCard = SourceCard | CorrectionCard | ClarificationCard | QuestionCard;
 
 export type Thread = {
   cards: ThreadCard[];
@@ -148,6 +165,9 @@ type Row = {
   content: string | null;
   about_message_id: string | null;
   typed_answers: number;
+  answer: string | null;
+  answered_as: string | null;
+  cites: unknown;
   correction: {
     id: string;
     content: string;
@@ -225,25 +245,64 @@ export async function readThread(
     .from("thread_message")
     .select(THREAD_COLUMNS)
     .eq("tour_id", tourId)
-    .neq("kind", "source");
+    .in("kind", ["correction", "clarification"]);
   if (oldest !== undefined) others = others.gte("created_at", oldest);
 
-  const rest = await others;
+  /*
+   * **Questions have a window of their own** (M2-68). A question is about no card, so the reasoning
+   * above does not hold for it, and a crew member has no Source cards at all: with no oldest card to
+   * read from, every question they ever asked would come back on every render. So the newest
+   * `THREAD_LIMIT` questions, and "older" when there are more.
+   */
+  const questions = supabase
+    .from("thread_message")
+    .select(THREAD_COLUMNS)
+    .eq("tour_id", tourId)
+    .eq("kind", "question")
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(THREAD_LIMIT + 1);
 
-  if (rest.error) {
-    console.error("[thread] could not read the thread", rest.error.code, rest.error.message);
-    return null;
+  const [rest, asked] = await Promise.all([others, questions]);
+
+  for (const result of [rest, asked]) {
+    if (result.error) {
+      console.error("[thread] could not read the thread", result.error.code, result.error.message);
+      return null;
+    }
   }
 
-  const rows = [...shown, ...((rest.data ?? []) as unknown as Row[])].sort((a, b) =>
+  const askedRows = (asked.data ?? []) as unknown as Row[];
+
+  const rows = [
+    ...shown,
+    ...((rest.data ?? []) as unknown as Row[]),
+    ...askedRows.slice(0, THREAD_LIMIT),
+  ].sort((a, b) =>
     a.created_at === b.created_at ? a.id.localeCompare(b.id) : a.created_at < b.created_at ? -1 : 1,
   );
 
-  return { older, cards: rows.map((row) => cardOf(row, now)) };
+  return {
+    older: older || askedRows.length > THREAD_LIMIT,
+    cards: rows.map((row) => cardOf(row, now)),
+  };
 }
 
 function cardOf(row: Row, now: Date): ThreadCard {
   if (row.kind === "correction") return correctionCardOf(row, now);
+
+  if (row.kind === "question") {
+    return {
+      kind: "question",
+      id: row.id,
+      createdAt: row.created_at,
+      // All three not null for this kind, by the `…_matches_kind` checks (M2-68).
+      content: row.content ?? "",
+      answer: row.answer ?? "",
+      answeredAs: answeredAsOf(row.answered_as),
+      cites: citesOf(row.cites),
+    };
+  }
 
   if (row.kind === "clarification") {
     return {
@@ -465,4 +524,30 @@ export function openQuestion(cards: ThreadCard[]): ClarificationCard | null {
     }
   }
   return null;
+}
+
+/** `answered_as`, which `thread_message_answered_as_check` holds to these three. */
+function answeredAsOf(value: string | null): AnsweredAs {
+  return value === "answer" || value === "instruction" ? value : "not_on_tour";
+}
+
+/**
+ * `cites`, read defensively: the asker's own session wrote it (the migration says why that is
+ * accepted), so a row shaped otherwise is drawn with the entries that are well formed. An `href`
+ * that is not one of this app's Day Sheets is dropped rather than linked.
+ */
+export function citesOf(value: unknown): Cite[] {
+  if (!Array.isArray(value)) return [];
+
+  return value.flatMap((each): Cite[] => {
+    if (typeof each !== "object" || each === null) return [];
+    const { label, href } = each as { label?: unknown; href?: unknown };
+    if (typeof label !== "string" || label === "") return [];
+    return [
+      {
+        label,
+        href: typeof href === "string" && /^\/day\/[0-9a-f-]{36}$/.test(href) ? href : null,
+      },
+    ];
+  });
 }

@@ -12,7 +12,8 @@ import { ModelCallCapReached, beginModelCall, finishModelCall } from "@/lib/tour
  * Sorting what a tour admin types into the Thread (M2-81, #84; docs/adr/0008).
  *
  * A typed message is a new Source or a Correction to the pending card named above the input, and a
- * question once M2-68 (#35) builds questions. A model call sorts it, and when it is unsure the app
+ * question once the second slice of M2-68 (#35) teaches the sorter one; the first slice built
+ * questions for somebody who is not a tour admin, whose message is never sorted (`question.ts`). A model call sorts it, and when it is unsure the app
  * asks the reader before anything is extracted. This file is the sorting and nothing else: it
  * writes nothing to the Thread and starts no extraction. `/chat` starts using it with M2-64 (#31),
  * the first task in which a Correction does something (owner's decision, 2026-12-17), so a reading
@@ -22,7 +23,7 @@ import { ModelCallCapReached, beginModelCall, finishModelCall } from "@/lib/tour
  * own sense of ambiguity is not enough (CLAMBER):
  *
  * - With no card pending there is nothing to correct, so the message is a new Source and no call is
- *   made. Until #35 that is the only other reading.
+ *   made. Until #35's second slice that is the only other reading.
  * - A message ending in a question mark while a card is pending is asked about, whatever the model
  *   would say, and no call is made for it either.
  * - Which card a Correction revises is the reader's, named above the input. The model only says
@@ -41,7 +42,7 @@ import { ModelCallCapReached, beginModelCall, finishModelCall } from "@/lib/tour
  */
 export const SORT_MODEL = "anthropic/claude-haiku-5.5";
 
-/** What an admin's typed message can be, until M2-68 (#35) adds `question`. */
+/** What an admin's typed message can be, until #35's second slice adds `question`. */
 export type Reading = "source" | "correction";
 
 /** Every reading, in the order a clarifying question offers them. */

@@ -42,7 +42,7 @@ check("no card pending: a new Source, no call", sortWithoutModel("push the set t
   called: false,
   because: null,
 });
-// Even a question: with nothing pending, until #35 there is no other reading.
+// Even a question: with nothing pending, until #35's second slice there is no other reading.
 check(
   "no card pending, a question: still a new Source",
   sortWithoutModel("what time is soundcheck?", null),
