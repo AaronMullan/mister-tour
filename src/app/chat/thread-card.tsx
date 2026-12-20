@@ -1,7 +1,8 @@
 import Link from "next/link";
 
 import { PastedAt } from "@/components/pasted-at";
-import { type SortCard, afterUnmatched, readingLabel, readingsFor } from "@/lib/tour/sort";
+import { CHANGE_NOT_QUESTION } from "@/lib/tour/question";
+import { type SortCard, readingLabel, readingsFor } from "@/lib/tour/sort";
 import type {
   ClarificationCard,
   CorrectionCard,
@@ -28,6 +29,7 @@ export function ThreadCardView({
   card,
   about,
   boxId,
+  open = false,
 }: {
   card: ThreadCard;
   /** For a clarifying question: the card it is about, as the sorter saw it, or null if not pending. */
@@ -37,11 +39,13 @@ export function ThreadCardView({
    * for a tour admin, so it also says whose Thread this is.
    */
   boxId: string | null;
+  /** For a clarifying question: whether it is the one a typed message answers (`openQuestion`). */
+  open?: boolean;
 }) {
   if (card.kind === "correction") return <CorrectionCardView card={card} />;
-  if (card.kind === "question") return <QuestionCardView card={card} admin={boxId !== null} />;
+  if (card.kind === "question") return <QuestionCardView card={card} />;
   if (card.kind === "clarification") {
-    return <ClarificationCardView card={card} about={about} boxId={boxId} />;
+    return <ClarificationCardView card={card} about={about} boxId={boxId} open={open} />;
   }
   return <SourceCardView card={card} />;
 }
@@ -190,12 +194,13 @@ function ClarificationCardView({
   card,
   about,
   boxId,
+  open,
 }: {
   card: ClarificationCard;
   about: SortCard | null;
   boxId: string | null;
+  open: boolean;
 }) {
-  const typed = afterUnmatched(card.typedAnswers) === "ask-again";
   /** About a card that stopped waiting, rather than asked with no card named at all. */
   const moot = card.aboutId !== null && about === null;
   /*
@@ -242,10 +247,14 @@ function ClarificationCardView({
               {readingLabel(reading, about)}
             </button>
           ))}
-          {/* A moot question takes no typed answer: `openQuestion` passes it by. */}
+          {/*
+            A moot question takes no typed answer: `openQuestion` passes it by. Nor does one past its
+            typed replies, an older one, or one asked with no card once a card is pending; `open` is
+            `openQuestion`'s own answer, so the sentence and the box agree.
+          */}
           {!moot && (
             <p className="text-dim text-13 text-pretty">
-              {typed
+              {open
                 ? "Tap one, or say which in the box below."
                 : "Tap one. Nothing is read until you do."}
             </p>
@@ -273,7 +282,7 @@ function ClarificationCardView({
  * unresolved colour, which is the palette's word for "a human still has to decide this": the tour
  * does not hold the answer, or somebody else has to make the change.
  */
-function QuestionCardView({ card, admin }: { card: QuestionCard; admin: boolean }) {
+function QuestionCardView({ card }: { card: QuestionCard }) {
   return (
     <li className="border-rule bg-panel flex flex-col gap-3 border p-3.5">
       <div className="flex items-baseline gap-3">
@@ -288,8 +297,8 @@ function QuestionCardView({ card, admin }: { card: QuestionCard; admin: boolean 
           <span className="font-label text-unresolved text-12 tracking-16 uppercase">
             {card.answeredAs !== "instruction"
               ? "Not on the tour"
-              : // An admin's instruction is answered `CHANGE_NOT_QUESTION`, not "only an admin".
-                admin
+              : // From the answer as it was written, not the reader's role now (PR #97's review).
+                card.answer === CHANGE_NOT_QUESTION
                 ? "A change, not a question"
                 : "Only a tour admin"}
           </span>

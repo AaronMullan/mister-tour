@@ -507,7 +507,7 @@ export function sortCardOf(card: SourceCard): SortCard | null {
 
 /**
  * The open clarifying question a typed message answers: the newest one still taking typed answers,
- * about a card still pending or about none.
+ * about a card still pending, or about none while none is pending.
  * One that has had `TYPED_ANSWERS_PER_QUESTION` unmatched replies takes only its buttons, so a
  * message typed after that is a new message and is sorted as one (ADR 0008).
  */
@@ -521,7 +521,10 @@ export function openQuestion(cards: ThreadCard[]): ClarificationCard | null {
       afterUnmatched(card.typedAnswers) === "ask-again" &&
       // A question about a card that stopped waiting has nothing left to choose between, so it
       // does not capture what is typed next; its card offers the readings still open (PR #88).
-      (card.aboutId === null || pending.has(card.aboutId))
+      // One asked with no card named takes typed replies only while there is still none: once a
+      // card is pending, the box names it and what is typed is aimed there, and nothing else would
+      // ever retire the question (PR #97's review). Its buttons still answer it.
+      (card.aboutId === null ? pending.size === 0 : pending.has(card.aboutId))
     ) {
       return card;
     }

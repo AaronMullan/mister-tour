@@ -80,13 +80,17 @@ check(
 
 /* pendingCards and openQuestion (M2-64) --------------------------------------------------------- */
 
-function question(id: string, typedAnswers: number): ClarificationCard {
+function question(
+  id: string,
+  typedAnswers: number,
+  aboutId: string | null = "a",
+): ClarificationCard {
   return {
     kind: "clarification",
     id,
     createdAt: "2026-12-17T20:00:00Z",
     content: "make it 6pm",
-    aboutId: "a",
+    aboutId,
     typedAnswers,
   };
 }
@@ -133,6 +137,19 @@ check(
   null,
 );
 check("no question: nothing to answer", openQuestion([card("a", "proposed")]), null);
+// #35's second slice: a question asked with no card named.
+check(
+  "a question about no card takes a reply while none is pending",
+  openQuestion([card("a", "applied"), question("q", 0, null)])?.id,
+  "q",
+);
+// Mutated to `aboutId === null || …`, which is what shipped first: answered "q". A message typed
+// at a card pending since must be sorted against that card (PR #97's review).
+check(
+  "a question about no card takes none once a card is pending",
+  openQuestion([question("q", 0, null), card("b", "proposed")]),
+  null,
+);
 
 console.log(`\n${ran - failed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
