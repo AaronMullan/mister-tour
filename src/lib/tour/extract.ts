@@ -431,11 +431,15 @@ const LOWER_BOUND = z.registry<{ min: number }>();
 const COUNT = z.number().int().register(LOWER_BOUND, { min: 1 });
 /** A position in a list: `event.sort_order`. */
 const POSITION = z.number().int().register(LOWER_BOUND, { min: 0 });
-/** A handle naming a record that already exists, or `item/<n>` naming one this Changeset creates. */
+/**
+ * A handle naming a record that already exists, or `item/<ref>` naming one this Changeset creates
+ * by the `ref` its item gave itself (M2-80). `toProposals` turns that into `item/<n>`.
+ */
 const REFERENCE = z
   .string()
   .describe(
-    "A handle from the context (`day/3`), or `item/<n>` for a record this Changeset creates",
+    "A handle from the context (`day/3`), or `item/<ref>` for a record this Changeset creates, " +
+      "where `<ref>` is the `ref` that item gave itself",
   );
 
 const COLUMNS = {
@@ -1262,11 +1266,33 @@ const COLUMN_BRANCHES = (() => {
 const TARGET = z.enum(CHANGESET_TARGETS as unknown as [ChangesetTarget, ...ChangesetTarget[]]);
 
 /**
+ * The name an item gives itself, so another item can refer to it without counting (M2-80, #82).
+ *
+ * **Counting was the mechanism until this, and it failed on long lists.** The model used to write
+ * `item/<n>`, its own 1-based position. On a 4,660-character advance that came back as 27 and 28
+ * items, it wrote `item/23` for a booking whose Accommodation was item 25, and `item/25` for a
+ * passenger whose travel leg came later; both were refused, 2 of 3 runs, and the refused booking
+ * was the hotel the advance was sent to give. A name the item states is copied rather than
+ * counted. `toProposals` turns it back into a position, so nothing after the wire changes.
+ *
+ * Required and not nullable, so it adds no optional and no union-typed parameter: the two limits
+ * `WIRE_ITEM`'s comment records.
+ */
+const ITEM_REF = z
+  .string()
+  .describe(
+    "A short name for this item, different from every other item's: `hotel`, `rae-flight`. " +
+      "Another item refers to this one as `item/<ref>`",
+  );
+
+/**
  * One item on the wire. **Property order is M2-69's mechanism and is kept**: the Day is written
- * before the record is chosen. `target` stays first, as it was the discriminator before.
+ * before the record is chosen. `target` stays first, as it was the discriminator before, and
+ * `ref` follows it so an item is named before anything refers to it.
  */
 const WIRE_ITEM = z.strictObject({
   target: TARGET,
+  ref: ITEM_REF,
   on_day: ON_DAY,
   target_id: TARGET_ID,
   operation: OPERATION,
@@ -1285,8 +1311,31 @@ function toProposals(
   wire: { items: z.infer<typeof WIRE_ITEM>[] },
   context: z.RefinementCtx,
 ): unknown {
+  /*
+   * `item/<ref>` back to `item/<n>`, the 1-based position `resolveProposals` reads (M2-80). A ref
+   * two items share names neither, and stays as written so `resolveProposals` refuses it as naming
+   * no earlier item; a value no ref matches is left alone too, so a model that still counts
+   * (`item/3`) is read as before. Only reference columns and `on_day` are rewritten: those are the
+   * only places a value names a record, and a `notes` saying "item/hotel" is text.
+   */
+  const positions = new Map<string, number | null>();
+  wire.items.forEach((item, index) => {
+    positions.set(item.ref, positions.has(item.ref) ? null : index + 1);
+  });
+  const byPosition = (value: unknown): unknown => {
+    if (typeof value !== "string") return value;
+    const named = value.trim().match(/^item\/(.+)$/);
+    const at = named ? positions.get(named[1]) : undefined;
+    return typeof at === "number" ? `item/${at}` : value;
+  };
+
   return {
-    items: wire.items.map((item, index) => {
+    items: wire.items.map((named, index) => {
+      // `ref` is the wire's alone: `PROPOSALS` is strict and has no such key.
+      const item: Omit<typeof named, "ref"> & { ref?: string } = { ...named };
+      delete item.ref;
+      const references: Partial<Record<string, ChangesetTarget>> = REFERENCE_COLUMNS[item.target];
+      item.on_day = byPosition(item.on_day) as typeof item.on_day;
       const proposed: Record<string, unknown> = {};
       for (const pair of item.proposed as { column: string; value: unknown }[]) {
         const dot = pair.column.indexOf(".");
@@ -1306,7 +1355,10 @@ function toProposals(
             message: `${column} is proposed twice`,
           });
         }
-        proposed[column] = pair.value;
+        proposed[column] =
+          table === item.target && Object.hasOwn(references, column)
+            ? byPosition(pair.value)
+            : pair.value;
       }
       /*
        * **`day_id` from `on_day` on a create that left it out**, because on a create they are the
@@ -1437,7 +1489,8 @@ export function repairDoubleEncodedProposals(text: string | undefined): Proposal
  * post-widening grep, which filters any file the diff touched and this file is the diff.
  * M2-01 left the convention to M2-04 and M2-06 to settle and this is it: `item/<n>`,
  * 1-based over the returned list, in a namespace no `changeset_target` occupies, so
- * `<target>/<number>` stays unambiguous. `sort_order` is the apply order and `applied_id` is what
+ * `<target>/<number>` stays unambiguous. Since M2-80 the model writes `item/<ref>`, a name the item
+ * gave itself, and `toProposals` turns it into that position before anything else reads it. `sort_order` is the apply order and `applied_id` is what
  * the forward reference resolves against at apply time.
  *
  * **These instructions outrank a field's `.describe()`, which is not obvious and is measured.** A
@@ -1519,12 +1572,14 @@ const INSTRUCTIONS = [
   "# referring to records",
   "",
   "Refer to a record that already exists by its handle, exactly as written above: `day/3`,",
-  "`venue/1`. The rule above stands — never invent a handle for something you are creating. To",
-  "refer instead to a record proposed earlier in your own list, write `item/<n>`, counting your",
-  "items from 1. A booking at an Accommodation this same Source introduces is",
-  '`{"target": "accommodation_booking", "proposed": [{"column": "accommodation_booking.day_id",',
-  '"value": "day/3"}, {"column": "accommodation_booking.accommodation_id", "value": "item/1"}]}`',
-  "where item 1 creates the Accommodation —",
+  "`venue/1`. The rule above stands — never invent a handle for something you are creating.",
+  "Give every item a `ref`, a short name no other item in your list uses. To refer to a record",
+  "proposed earlier in your own list, write `item/` and that item's `ref` — never its position in",
+  "the list. A booking at an Accommodation this same Source introduces is",
+  '`{"target": "accommodation_booking", "ref": "hotel-booking", "proposed": [{"column":',
+  '"accommodation_booking.day_id", "value": "day/3"}, {"column":',
+  '"accommodation_booking.accommodation_id", "value": "item/hotel"}]}`',
+  'where the item creating the Accommodation has `"ref": "hotel"` —',
   "the Day is an existing handle, because a",
   "booking belongs to a Day that is already above. Order your items so anything referred to comes",
   "first.",
@@ -1697,7 +1752,8 @@ export function resolveProposals(proposals: Proposals, index: GroundingIndex): R
   /*
    * Where `item/<n>` may point, and what it becomes.
    *
-   * The model counts its own list from 1 and knows nothing about refusals; M2-06 sees only the rows
+   * Positions count the model's list from 1 — since M2-80 the model writes `item/<ref>` and
+   * `toProposals` does the counting — and know nothing about refusals; M2-06 sees only the rows
    * that were written and addresses them by `sort_order`. Those two numberings diverge the moment
    * an item is refused, so a reference is **rewritten** on the way in rather than stored as the
    * model wrote it — `item/<sort_order>` in the database, always. Measured rather than reasoned:
@@ -1762,10 +1818,12 @@ export function resolveProposals(proposals: Proposals, index: GroundingIndex): R
         break;
       }
 
-      const forward = value.match(/^item\/(\d+)$/);
+      // Any `item/…`, not only digits: a `ref` `toProposals` could not turn into a position — one
+      // two items share, or one no item has — reaches here as written and names no earlier item.
+      const forward = value.match(/^item\/(.+)$/);
 
       if (forward) {
-        const names = writtenAt.get(Number(forward[1]));
+        const names = /^\d+$/.test(forward[1]) ? writtenAt.get(Number(forward[1])) : undefined;
 
         if (names === undefined) {
           broken = `\`${column}\` is \`${value}\`, which is not an item proposed before this one`;
