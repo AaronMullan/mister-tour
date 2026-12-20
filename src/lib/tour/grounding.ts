@@ -29,9 +29,10 @@ import { nightsOfBooking } from "@/lib/tour/nights";
  *
  * **There is no filtering here and there must not be** (docs/adr/0002). A staff-only booking is in
  * the context because the policies handed it over, not because this file decided it should be.
- * Today the reader is always a Tour admin — a Source is admin-only (M2-01) and extraction hangs off
- * dropping one — so the practical answer is "everything on the Tour", and if that ever stops being
- * true the context narrows on its own. That last clause is measured rather than hoped for (M2-67):
+ * For extraction the reader is always a Tour admin — a Source is admin-only (M2-01) and extraction
+ * hangs off dropping one — so there the answer is "everything on the Tour". **A question is read
+ * by anybody on the Tour** (M2-68, `src/lib/tour/question.ts`), and for them the context narrows on
+ * its own. That is measured rather than hoped for (M2-67):
  * `npm run probe:grounding-rls` builds this context for a `member` of the seeded Tour and finds the
  * staff-only Travel and booking, another Tour and another organization's rows all absent, while
  * the Tour admin or the secret key reads each of them — and each case went red when the policy it

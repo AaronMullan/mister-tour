@@ -1993,6 +1993,52 @@ begin
   end;
   insert into _results values ('Thread Correction card with no Correction', 'refused', outcome);
 
+  -- A question carries its answer and nothing else does (M2-68).
+  begin
+    insert into public.thread_message (organization_id, tour_id, person_id, kind, content)
+      values (org_a, tour_a, person_a, 'question', 'soundcheck?');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A question with no answer', 'refused', outcome);
+
+  begin
+    insert into public.thread_message
+      (organization_id, tour_id, person_id, kind, content, about_message_id, answer, answered_as, cites)
+      select org_a, tour_a, person_a, 'clarification', 'make it 6pm', m.id, 'At 18:00.', 'answer', '[]'
+        from public.thread_message m where m.person_id = person_a limit 1;
+    outcome := case when found then 'accepted' else 'no card to ask about' end;
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A clarifying question carrying an answer', 'refused', outcome);
+
+  begin
+    insert into public.thread_message
+      (organization_id, tour_id, person_id, kind, content, answer, answered_as, cites)
+      values (org_a, tour_a, person_a, 'question', 'soundcheck?', 'At 16:00.', 'guessed', '[]');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A question answered as something else', 'refused', outcome);
+
+  begin
+    insert into public.thread_message
+      (organization_id, tour_id, person_id, kind, content, answer, answered_as, cites)
+      values (org_a, tour_a, person_a, 'question', 'soundcheck?', 'At 16:00.', 'answer', '{}');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A question whose cites are not a list', 'refused', outcome);
+
+  begin
+    insert into public.thread_message
+      (organization_id, tour_id, person_id, kind, content, answer, answered_as, cites)
+      values (org_a, tour_a, person_a, 'question', repeat('x', 2001), 'No.', 'not_on_tour', '[]');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A question longer than 2,000 characters', 'refused', outcome);
+
   begin
     insert into public.correction (organization_id, tour_id, source_id, content)
       values (org_a, tour_a, src, '   ');

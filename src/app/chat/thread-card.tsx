@@ -2,7 +2,13 @@ import Link from "next/link";
 
 import { PastedAt } from "@/components/pasted-at";
 import { READINGS, type SortCard, afterUnmatched, readingLabel } from "@/lib/tour/sort";
-import type { ClarificationCard, CorrectionCard, SourceCard, ThreadCard } from "@/lib/tour/thread";
+import type {
+  ClarificationCard,
+  CorrectionCard,
+  QuestionCard,
+  SourceCard,
+  ThreadCard,
+} from "@/lib/tour/thread";
 
 import { ArrowRightIcon } from "../icons";
 import { deleteCard, undoCorrection } from "./actions";
@@ -30,6 +36,7 @@ export function ThreadCardView({
   boxId: string | null;
 }) {
   if (card.kind === "correction") return <CorrectionCardView card={card} />;
+  if (card.kind === "question") return <QuestionCardView card={card} />;
   if (card.kind === "clarification") {
     return <ClarificationCardView card={card} about={about} boxId={boxId} />;
   }
@@ -242,6 +249,64 @@ function ClarificationCardView({
 
       <div className="flex justify-end">
         <RemoveCard id={card.id} label="Never mind" />
+      </div>
+    </li>
+  );
+}
+
+/**
+ * A question the reader asked and the answer they got (M2-68, ADR 0006): the question, the answer,
+ * and the records it came from. No artboard, like every card here.
+ *
+ * **The records sit under the answer as links to the Day Sheets they are on**, which is "names the
+ * record each fact came from" made into something the reader can check in one tap. ADR 0006 cites
+ * Ding et al.: a citation raises trust whether or not anybody checks it, so it has to be one that
+ * leads to the record rather than a decoration.
+ *
+ * Not on the tour and the admin-only reply are said in the label above the answer, in the
+ * unresolved colour, which is the palette's word for "a human still has to decide this": the tour
+ * does not hold the answer, or somebody else has to make the change.
+ */
+function QuestionCardView({ card }: { card: QuestionCard }) {
+  return (
+    <li className="border-rule bg-panel flex flex-col gap-3 border p-3.5">
+      <div className="flex items-baseline gap-3">
+        <span className="font-label text-dim text-12 tracking-16 grow uppercase">Question</span>
+        <PastedAt at={card.createdAt} verb="asked" />
+      </div>
+
+      <p className="text-ink text-15 line-clamp-4 text-pretty break-words">{card.content}</p>
+
+      <div className="border-blue flex flex-col gap-2 border-l-2 pl-3">
+        {card.answeredAs !== "answer" && (
+          <span className="font-label text-unresolved text-12 tracking-16 uppercase">
+            {card.answeredAs === "instruction" ? "Only a tour admin" : "Not on the tour"}
+          </span>
+        )}
+        <p className="text-ink-soft text-15 text-pretty break-words">{card.answer}</p>
+
+        {card.cites.length > 0 && (
+          <ul aria-label="From" className="flex flex-col">
+            {card.cites.map((cite, i) => (
+              <li key={i}>
+                {cite.href === null ? (
+                  <span className="text-dim text-13 block py-1">{cite.label}</span>
+                ) : (
+                  <Link href={cite.href} className="min-h-touch flex items-center gap-2 py-1">
+                    <span className="text-blue text-13 grow">{cite.label}</span>
+                    <span className="text-blue shrink-0">
+                      <ArrowRightIcon size={16} />
+                    </span>
+                  </Link>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="flex justify-end">
+        <RemoveCard id={card.id} />
       </div>
     </li>
   );

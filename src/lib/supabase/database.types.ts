@@ -1005,6 +1005,9 @@ export type Database = {
       thread_message: {
         Row: {
           about_message_id: string | null
+          answer: string | null
+          answered_as: string | null
+          cites: Json | null
           content: string | null
           correction_id: string | null
           created_at: string
@@ -1018,6 +1021,9 @@ export type Database = {
         }
         Insert: {
           about_message_id?: string | null
+          answer?: string | null
+          answered_as?: string | null
+          cites?: Json | null
           content?: string | null
           correction_id?: string | null
           created_at?: string
@@ -1031,6 +1037,9 @@ export type Database = {
         }
         Update: {
           about_message_id?: string | null
+          answer?: string | null
+          answered_as?: string | null
+          cites?: Json | null
           content?: string | null
           correction_id?: string | null
           created_at?: string
@@ -1597,7 +1606,11 @@ export type Database = {
         | "error"
         | "started"
       source_kind: "text" | "image" | "pdf"
-      thread_message_kind: "source" | "correction" | "clarification"
+      thread_message_kind:
+        | "source"
+        | "correction"
+        | "clarification"
+        | "question"
       tour_access: "admin" | "member"
       travel_mode: "flight" | "drive" | "bus" | "train" | "ferry" | "other"
       visibility: "tour" | "staff"
@@ -1761,7 +1774,12 @@ export const Constants = {
         "started",
       ],
       source_kind: ["text", "image", "pdf"],
-      thread_message_kind: ["source", "correction", "clarification"],
+      thread_message_kind: [
+        "source",
+        "correction",
+        "clarification",
+        "question",
+      ],
       tour_access: ["admin", "member"],
       travel_mode: ["flight", "drive", "bus", "train", "ferry", "other"],
       visibility: ["tour", "staff"],

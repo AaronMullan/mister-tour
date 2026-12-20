@@ -6,6 +6,7 @@
  *   npm run probe:eval -- --runs 1  # one run each; reports, and refuses to call it a result
  *   npm run probe:eval -- set-time-moves hotel-word-leak
  *   npm run probe:eval -- --sort    # the sorter's labelled cases instead (M2-81), pennies
+ *   npm run probe:eval -- --questions  # answering a question, as crew (M2-68)
  *
  * **This costs money, which is why it is a probe and not part of `npm run db:test` or of CI.**
  * Eighteen cases at five runs is ninety calls, about **$2.25** — scaled from the $0.025 a call
@@ -64,6 +65,7 @@ import { type GroundingDay, groundingRows } from "@/lib/tour/grounding";
 import { bookingsForNight } from "@/lib/tour/nights";
 
 import { CASES, FIXTURE, type EvalCase, type EvalResult } from "./eval-cases";
+import { evalQuestions } from "./eval-question";
 import { evalSort } from "./eval-sort";
 import { seededTourId, signedInClient } from "./probe-session";
 
@@ -699,6 +701,13 @@ async function main(): Promise<void> {
   if (argv.includes("--sort")) {
     const { runs, only } = readArgs(argv.filter((arg) => arg !== "--sort"));
     await evalSort(runs, only);
+    return;
+  }
+
+  // Answering a question (M2-68, #35): another call, model and verdict. `scripts/eval-question.ts`.
+  if (argv.includes("--questions")) {
+    const { runs, only } = readArgs(argv.filter((arg) => arg !== "--questions"));
+    await evalQuestions(runs, only);
     return;
   }
 

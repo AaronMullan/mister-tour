@@ -1992,7 +1992,7 @@ type SourceRow = {
  * makes it happen — so a JWKS hiccup on a perfectly good session must not abort an extraction
  * blaming the caller for passing the wrong client. Raised by PR #43's review.
  */
-async function requireSessionClient(supabase: SupabaseClient<Database>): Promise<void> {
+export async function requireSessionClient(supabase: SupabaseClient<Database>): Promise<void> {
   const { data, error } = await supabase.auth.getClaims();
 
   if (error) {

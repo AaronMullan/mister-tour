@@ -5,7 +5,8 @@ import { revalidatePath } from "next/cache";
 import { requireSignedInPerson } from "@/lib/auth/person";
 import { extractChangeset, reviseChangeset } from "@/lib/tour/extract";
 import { ModelCallCapReached } from "@/lib/tour/model-call";
-import { MAX_SOURCE_CHARACTERS, checkPaste } from "@/lib/tour/paste";
+import { MAX_QUESTION_CHARACTERS, MAX_SOURCE_CHARACTERS, checkPaste } from "@/lib/tour/paste";
+import { answerQuestion as answerAboutTour } from "@/lib/tour/question";
 import { READINGS, type Reading, afterUnmatched, matchAnswer, sortMessage } from "@/lib/tour/sort";
 import type { SourceCreation } from "@/lib/tour/source";
 import { canAdminTour, createFileSource, createTextSource } from "@/lib/tour/source";
@@ -304,13 +305,13 @@ async function sortAndAct(
 ): Promise<SourceState> {
   /*
    * **Only a tour admin's message is sorted** (ADR 0008; PR #86's review). Anybody else's is a
-   * question once M2-68 (#35) builds questions. Until then it goes the way it always went, where
-   * `source_insert_admin` refuses it. `sortMessage` would turn its refused reservation into an `ask`,
-   * which would put a question in the Thread of somebody who cannot answer it.
+   * question (M2-68), which is what their box posts to `askAboutTour` anyway; this is the same answer
+   * for a POST that reached here instead. `unknown` is not "no": an admin whose check blipped gets
+   * their message read as a Source, which `source_insert_admin` decides, as it always did.
    */
-  if ((await canAdminTour(who.supabase, tourId)) !== "yes") {
-    return readText(who, tourId, text, raw);
-  }
+  const admin = await canAdminTour(who.supabase, tourId);
+  if (admin === "no") return answerAbout(who, tourId, raw);
+  if (admin !== "yes") return readText(who, tourId, text, raw);
 
   const thread = await readThread(who.supabase, tourId, new Date());
 
@@ -355,6 +356,129 @@ async function sortAndAct(
   }
 
   return ask(who, tourId, card.id, text, raw);
+}
+
+/**
+ * How long a question's answer gets (M2-68). The model reads the Tour, a few thousand tokens, and
+ * writes a few sentences. UNVERIFIED: how long that takes in production; `npm run probe:eval --
+ * --questions` prints each call's time, which is where this number should be checked against.
+ */
+const QUESTION_TIMEOUT_MS = 60_000;
+
+const QUESTION_EMPTY = "There's nothing to ask yet. Type a question about the tour.";
+
+const QUESTION_TOO_LONG =
+  `That's longer than a question can be (${MAX_QUESTION_CHARACTERS.toLocaleString("en-GB")} ` +
+  `characters). Ask about one thing at a time.`;
+
+const NOT_ON_THIS_TOUR = "You're not on this tour, so there's nothing here to ask about.";
+
+const NOT_ANSWERED =
+  "That didn't get an answer — nothing was saved. Your question is still in the box; try again.";
+
+const ANSWER_TOO_SLOW =
+  "Answering took too long and was stopped, so nothing was saved. Your question is still in the " +
+  "box; try again in a moment.";
+
+/**
+ * Ask a question about the Tour (M2-68, #35; docs/adr/0006): anybody on it may, and the answer goes
+ * in their own Thread with the question.
+ *
+ * Public like every Server Function, so it starts with `requireSignedInPerson`. Who may ask is the
+ * database's answer twice over: `begin_model_call` refuses a question from anybody not on the Tour
+ * before any call is made, and `thread_message_insert_question` refuses the row. `tour` is posted by
+ * the form and names the Tour and nothing more, as in `readSource`.
+ *
+ * Today the box that posts here is drawn only for somebody who is not a tour admin. An admin's
+ * message is sorted (ADR 0008), and a `question` reading for the sorter is the second slice of #35;
+ * nothing here would refuse an admin.
+ */
+export async function askAboutTour(
+  _previous: SourceState,
+  formData: FormData,
+): Promise<SourceState> {
+  const raw = String(formData.get("text") ?? "");
+  const tourId = String(formData.get("tour") ?? "");
+
+  if (raw.trim() === "") return { status: "invalid", message: QUESTION_EMPTY, text: raw };
+
+  const who = await requireSignedInPerson();
+  if (!who || !tourId) return { status: "refused", message: NOT_ON_THIS_TOUR, text: raw };
+
+  return answerAbout(who, tourId, raw);
+}
+
+/**
+ * Answer `raw` as a question and put both in the reader's Thread. Nothing is written unless an answer
+ * came back: a failed or capped call leaves the question in the box, and the Thread as it was.
+ */
+async function answerAbout(who: Who, tourId: string, raw: string): Promise<SourceState> {
+  const question = raw.trim();
+
+  if (question === "") return { status: "invalid", message: QUESTION_EMPTY, text: raw };
+  if (question.length > MAX_QUESTION_CHARACTERS) {
+    return { status: "invalid", message: QUESTION_TOO_LONG, text: raw };
+  }
+
+  const deadline = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    deadline.abort();
+  }, QUESTION_TIMEOUT_MS);
+
+  let answered: Awaited<ReturnType<typeof answerAboutTour>>;
+
+  try {
+    answered = await answerAboutTour(who.supabase, {
+      tourId,
+      question,
+      now: new Date(),
+      signal: deadline.signal,
+    });
+  } catch (thrown) {
+    if (thrown instanceof ModelCallCapReached) {
+      return { status: "failed", message: capped(thrown, "not-sent"), text: raw };
+    }
+
+    // `begin_model_call`'s refusal for somebody not on the Tour, and the grounding read's for a Tour
+    // they cannot see, are both "not yours" and say the same thing.
+    const message = String((thrown as Error)?.message ?? "");
+    if (/Not on this tour|no readable tour/.test(message)) {
+      return { status: "refused", message: NOT_ON_THIS_TOUR, text: raw };
+    }
+
+    console.error("[chat] a question was not answered", thrown);
+    return { status: "failed", message: timedOut ? ANSWER_TOO_SLOW : NOT_ANSWERED, text: raw };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const organizationId = await organizationOf(who, tourId);
+  if (!organizationId) return { status: "failed", message: FAILED, text: raw };
+
+  const { error } = await who.supabase.from("thread_message").insert({
+    organization_id: organizationId,
+    tour_id: tourId,
+    person_id: who.personId,
+    kind: "question",
+    content: question,
+    answer: answered.answer,
+    answered_as: answered.answeredAs,
+    cites: answered.cites,
+  });
+
+  if (error) {
+    console.error("[chat] could not keep a question", error.code, error.message);
+    return {
+      status: error.code === "42501" ? "refused" : "failed",
+      message: error.code === "42501" ? NOT_ON_THIS_TOUR : FAILED,
+      text: raw,
+    };
+  }
+
+  revalidatePath("/chat");
+  return { status: "sent" };
 }
 
 /** Put a clarifying question about `text` in the reader's Thread (ADR 0008). Nothing is extracted. */
