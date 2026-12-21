@@ -1035,10 +1035,13 @@ Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
       "noon on the 3rd, that is the 4th. Without this case the half of the rule M2-62 added would " +
       "be measured only by a case that fails for another reason, and a regression to the 3rd " +
       "would read as the same old `known` — raised by PR #40's review.\n\n" +
-      "**M2-74 (#45) found the rate had not moved.** After PR #42 changed `on_day`'s " +
-      "description, this case filed the soundcheck on the 3rd in 2 of 20 runs, against 0 of 20 " +
-      "before. On `main` at 2eb94e9 it was 0 of 20, and `instruction-names-a-relative-day` 0 of " +
-      "20. Pooled since PR #42, that is 2 of 40, which does not separate from 0 of 20.\n\n" +
+      "**M2-74 (#45) found no evidence the rate moved, which is not evidence it did not.** After " +
+      "PR #42 changed `on_day`'s description, this case filed the soundcheck on the 3rd in 2 of " +
+      "20 runs, against 0 of 20 before. On `main` at 2eb94e9, which also carries #99's `ref`, it " +
+      "was 0 of 20. Pooled across those two builds that is 2 of 40, which does not separate from " +
+      "0 of 20; either rate could still be several percent. `instruction-names-a-relative-day` " +
+      "on 2eb94e9 was 2 of 30 in #82's measure and 0 of 20 in M2-74's, so 2 of 50, against 0 of " +
+      "35 before #99. That does not separate either.\n\n" +
       "**UNVERIFIED: what causes the rare wrong night.** One reading: in the fixture `day/4` is " +
       "the 3rd, so tomorrow, the 4th, shares a number with today's handle. M2-74 tried `on_day` " +
       "as a date instead, which removes that step. The two typed cases had 0 wrong nights in 40, " +
