@@ -1099,6 +1099,14 @@ const OPERATION = z.enum(["create", "update"]);
  * asserts. **It is not read on a Day itself or on a join table**: a Day's
  * `target_id` is the Day, and `travel_person` or `accommodation_booking_person` hangs off a record
  * that already has one.
+ *
+ * **A handle and not a date, and a date was tried (M2-74, #45).** The fixture's `day/4` is the
+ * 3rd, so "tomorrow" read on the 3rd shares a number with today's handle, which looked like the
+ * cause of the rare wrong night in `instruction-adds-on-a-relative-day`. With `on_day` asking for
+ * `YYYY-MM-DD`, resolved to the Day on that date, the two typed relative-day cases had 0 wrong
+ * nights in 40 runs, as `main` also had. But `email-body-names-a-relative-day` created its undated
+ * soundcheck in 5 of 20 runs, against 0 of 20 on `main` (p≈0.047). Measured with
+ * `npm run probe:eval` on 2026-12-21; the case's `about` has the rest.
  */
 const ON_DAY = z
   .string()

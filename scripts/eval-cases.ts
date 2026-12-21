@@ -1034,7 +1034,17 @@ Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
       "on the 2nd, so what is left is whether a typed tomorrow is the reader's tomorrow. Read at " +
       "noon on the 3rd, that is the 4th. Without this case the half of the rule M2-62 added would " +
       "be measured only by a case that fails for another reason, and a regression to the 3rd " +
-      "would read as the same old `known` — raised by PR #40's review.",
+      "would read as the same old `known` — raised by PR #40's review.\n\n" +
+      "**M2-74 (#45) found the rate had not moved.** After PR #42 changed `on_day`'s " +
+      "description, this case filed the soundcheck on the 3rd in 2 of 20 runs, against 0 of 20 " +
+      "before. On `main` at 2eb94e9 it was 0 of 20, and `instruction-names-a-relative-day` 0 of " +
+      "20. Pooled since PR #42, that is 2 of 40, which does not separate from 0 of 20.\n\n" +
+      "**UNVERIFIED: what causes the rare wrong night.** One reading: in the fixture `day/4` is " +
+      "the 3rd, so tomorrow, the 4th, shares a number with today's handle. M2-74 tried `on_day` " +
+      "as a date instead, which removes that step. The two typed cases had 0 wrong nights in 40, " +
+      "the same as `main`, so that settles nothing about the cause. And " +
+      "`email-body-names-a-relative-day` then created its undated soundcheck in 5 of 20 runs, " +
+      "against 0 of 20 on `main`, so it was dropped. See `ON_DAY` in `extract.ts`.",
     now: "2026-09-03T12:00:00-07:00",
     source: "Add a soundcheck tomorrow at 4:30.",
     assertions: [
