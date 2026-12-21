@@ -386,6 +386,22 @@ export function refusesNothing(why: string): Assertion {
   };
 }
 
+/**
+ * No item was refused for naming another item of the same list, the defect M2-80 (#82) is about.
+ *
+ * Narrower than `refusesNothing` on purpose: a long advance gives the model plenty of honest
+ * reasons to have an item refused, and this case is about one of them. The pattern is the two
+ * reasons `resolveProposals` gives a forward reference that does not land — it names an item that
+ * creates something else, or no earlier item at all — and both quote the `item/<n>` as written.
+ */
+export function refusesNoForwardReference(why: string): Assertion {
+  return {
+    says: `refuses no item for its \`item/<n>\` reference — ${why}`,
+    holds: (result) =>
+      result.refused.every((refusal) => !/is `item\/[^`]*`, which/.test(refusal.reason)),
+  };
+}
+
 /* The cases -------------------------------------------------------------------------------------
  *
  * Each watches a different way extraction goes quietly wrong. The first twelve are emails a
@@ -1157,6 +1173,133 @@ Rae — two changes for the 2nd: the set moves to 20:45, and doors move to 18:30
     assertions: [
       updates("event", FIXTURE.setEvent).setting({ starts_at_local: "20:45" }),
       leavesAlone("event", FIXTURE.doorsEvent, "the correction says the doors stay at 19:00"),
+    ],
+  },
+
+  {
+    id: "long-advance-references",
+    about:
+      "A full venue advance for the Sonoma show, 4,660 characters, which comes back as 25 to 30 " +
+      "items. The run of show, the contacts and the travel make it long, and the point is near the end: " +
+      "an Accommodation the same email introduces, booked for the party, and a flight with a " +
+      "passenger. Both of those refer to an item earlier in the same list.\n\n" +
+      "**Why a long Source.** Every other case here proposes a handful of items, so the model never " +
+      "has to count far. On this one it wrote `item/23` for a booking whose Accommodation was item " +
+      "25, and the booking was refused (M2-80, #82; measured 2 of 3 runs on `7654fae`). The refusal " +
+      "is correct; what it cost is the hotel booking the advance was sent to give.\n\n" +
+      "**The source is #56's, verbatim**, quoted in #82's comment.",
+    source: `From: Jonah Ferreira <jonah@aldercreekwinery.example>
+To: Dana Whitfield
+Subject: RE: ADVANCE — Marisol Vance — Alder Creek Estate Winery — Fri 9/4/2026 — FINAL
+
+Hi Dana,
+
+Thanks for your patience on this one — attaching our final production advance below. Please read
+it all the way through, a few things have moved since the tech pack went out in July. Anything in
+CAPS is a hard requirement from the estate, not from us.
+
+=====================================================================
+EVENT: Marisol Vance — Summer Lawn Series
+DATE: Friday, September 4, 2026
+VENUE: Alder Creek Estate Winery — The Oak Lawn (outdoor)
+ADDRESS: 14200 Alder Creek Road, Sonoma, CA 95476
+CAPACITY: 650 GA lawn, 80 reserved tables
+=====================================================================
+
+VENUE CONTACTS
+
+- Jonah Ferreira — Events & Production Manager — jonah@aldercreekwinery.example — 707-555-0142
+  (day-of point of contact, on site from 10:00)
+- Lucia Ambrose — Hospitality Lead — lucia@aldercreekwinery.example — 707-555-0188
+  (green room, catering, wine service for the band)
+- Teddy Okonkwo — House Sound (FOH) — teddy.okonkwo@baysoundco.example — 415-555-0117
+- Mirela Sandoval — Box Office / Ticketing — boxoffice@aldercreekwinery.example — 707-555-0101
+- Security is contracted through Redline Event Staff; lead on the night is Gus Petrakis,
+  707-555-0164.
+
+RUN OF SHOW (all times Pacific)
+
+10:00  Venue access / estate gate opens for production
+11:30  Production load-in (backline via the service road — see parking)
+13:00  Lunch for crew, catered, in the barrel room
+14:30  Line check
+15:30  Soundcheck — Marisol (60 min)
+16:45  Soundcheck — support (Hollis Grey, 30 min)
+17:30  Dinner, catered, barrel room
+18:00  Doors
+19:00  Hollis Grey (support), 40 min
+20:00  Marisol Vance, 90 min
+21:30  HARD CURFEW — ESTATE NOISE ORDINANCE. NO ENCORES PAST 21:30.
+21:45  Load out
+23:00  Van call to hotel
+
+LOAD-IN & PARKING
+
+Trucks and vans come in through the SERVICE GATE on Lovall Valley Loop, NOT the main estate
+entrance. The gate code is 4471#. One sprinter and one trailer fit behind the stage; anything
+larger has to stage at the lower lot and shuttle. Please send plates by 9/1.
+
+HOSPITALITY
+
+Green room is the Tasting Pavilion. We'll stock per the rider. Lucia has the band's wine list —
+estate rosé and the reserve Pinot, as requested. Wi-Fi: ACE-Guest / password lawnseries26.
+
+TRAVEL
+
+We understand the party is driving down from Big Sur on the 3rd and staying in Sonoma two nights.
+For the onward to Sacramento on the 5th: our shuttle van can take the band to the Sterling
+Theatre, depart 11:00 from the hotel, roughly 1h 30m. Let me know if you want it — it's on us.
+
+Also confirming Rae's flight in: Alaska 1442, SFO arrival 9/4 at 09:15 from Seattle (dep 07:10),
+and we'll have a car meet her at the curb and bring her straight to the estate.
+
+ACCOMMODATION
+
+We've held rooms for you at The Vintner's Rest, 540 West Spain Street, Sonoma, CA 95476 —
+5 rooms, check-in 9/3 from 15:00, check-out 9/5 by 11:00. Confirmation VR-88213. Rate is the
+artist rate, billed to the estate per the deal memo. Front desk: 707-555-0130.
+
+SETTLEMENT
+
+Settlement after the show with Jonah in the estate office. Merch is 80/20 with the estate selling
+by default; if you're bringing your own seller let us know and it moves to 85/15.
+
+ADDITIONAL
+
+- Press: Sonoma Index-Tribune would like a 10-minute phoner with Marisol on 9/3 at 14:00.
+  Please confirm.
+- A local photographer, Ines Calloway (ines@callowayphoto.example), is approved for the first
+  three songs from the pit.
+- Weather: if the forecast is over 30% rain by 9/2 we move indoors to the Barrel Hall
+  (capacity 400). We'll call it by noon on the 2nd.
+
+Thanks again — looking forward to having you out.
+
+Jonah
+
+--
+Jonah Ferreira
+Events & Production Manager
+Alder Creek Estate Winery
+14200 Alder Creek Road · Sonoma, CA 95476
+707-555-0142
+
+CONFIDENTIALITY NOTICE: This email and any attachments are for the exclusive and confidential use
+of the intended recipient. If you are not the intended recipient, please do not read, distribute
+or take action in reliance upon this message. If you have received this in error, please notify
+the sender immediately by return email and promptly delete this message and its attachments from
+your computer system. We do not waive attorney-client or work product privilege by the
+transmission of this message.
+
+> On Tue, Aug 18, 2026 at 4:12 PM Dana Whitfield wrote:
+> Hi Jonah — circling back on the advance for the 4th. Do you have the final run of show and the
+> hotel confirmation yet? Rae is flying in that morning separately from the band. Thanks — Dana`,
+    assertions: [
+      creates("accommodation_booking", { confirmation_code: "VR-88213" }),
+      refusesNoForwardReference(
+        "the booking and the flight's passenger each name an item this Source creates",
+      ),
+      createsNo("day", "the 3rd, 4th and 5th are all already Days on this tour"),
     ],
   },
 ];

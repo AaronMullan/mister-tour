@@ -44,6 +44,11 @@
  * counted at 27 of 27 each and checked by parsing both layers back. The empty quote is the honest
  * value: the capture predates the field and carries no quote.
  *
+ * **A fourth: M2-80 (#82) added a required `ref` to every item**, so each item gained
+ * `"ref":"<n>"` after `target`, `<n>` being its own 1-based position — counted at 27 of 27 and
+ * checked by parsing both layers back. A position as the name keeps the capture's own `item/3` and
+ * `item/22` meaning what the model meant by them when it counted.
+ *
  * `npm run probe:repair`, gating the App job in CI through `probe:pure`, which discovers it (M2-50)
  * rather than naming it. Needs no database, no
  * network and no model call.
@@ -71,6 +76,7 @@ const CAPTURED = readFileSync(
  */
 const ONE_ITEM = {
   target: "event",
+  ref: "set",
   on_day: "day/4",
   target_id: null,
   operation: "create",

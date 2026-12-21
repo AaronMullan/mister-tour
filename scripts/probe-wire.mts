@@ -34,7 +34,8 @@
  */
 import { z } from "zod";
 
-import { ANSWER } from "@/lib/tour/extract";
+import { ANSWER, resolveProposals } from "@/lib/tour/extract";
+import type { GroundingIndex } from "@/lib/tour/grounding";
 
 let failed = 0;
 let passed = 0;
@@ -80,7 +81,7 @@ check(
   `${branches.length} branches`,
 );
 check(
-  "the item writes on_day before target_id and operation (M2-69), the quote before its values (M2-65)",
+  "the item writes on_day before target_id and operation (M2-69), the quote before its values (M2-65), and its ref last (M2-80)",
   JSON.stringify(Object.keys(item.properties as Node)) ===
     JSON.stringify([
       "target",
@@ -90,6 +91,7 @@ check(
       "source_quote",
       "proposed",
       "unsure",
+      "ref",
     ]),
   Object.keys(item.properties as Node).join(", "),
 );
@@ -132,6 +134,7 @@ function wire(target: string, operation: string, onDay: string | null, proposed:
     items: [
       {
         target,
+        ref: "only",
         on_day: onDay,
         target_id: operation === "update" ? "event/1" : null,
         operation,
@@ -238,6 +241,136 @@ function proposedOf(answer: unknown): Record<string, unknown> | null {
     "a column named for another table is refused even where this table has one by that name",
     got === null,
     JSON.stringify(got),
+  );
+}
+
+/* `ref` and `item/<ref>` (M2-80, #82) --------------------------------------------------------------
+ *
+ * The model names each item and refers to it by that name; `toProposals` turns the name into the
+ * position `resolveProposals` has always read. Each case below was aimed by breaking the conversion
+ * the way the case forbids and watching it go red — see the PR for the four mutations.
+ */
+type WireItem = { target: string; ref: string; on_day: string | null; proposed: Pair[] };
+function list(...items: WireItem[]) {
+  return {
+    items: items.map((item) => ({
+      target: item.target,
+      ref: item.ref,
+      on_day: item.on_day,
+      target_id: null,
+      operation: "create",
+      source_quote: "",
+      proposed: item.proposed,
+      unsure: false,
+    })),
+  };
+}
+const HOTEL: WireItem = {
+  target: "accommodation",
+  ref: "hotel",
+  on_day: null,
+  proposed: [{ column: "accommodation.name", value: "The Vintner's Rest" }],
+};
+const SET: WireItem = {
+  target: "event",
+  ref: "set",
+  on_day: "day/5",
+  proposed: [{ column: "event.title", value: "Set" }],
+};
+function booking(accommodation: string, notes?: string): WireItem {
+  return {
+    target: "accommodation_booking",
+    ref: "booking",
+    on_day: "day/5",
+    proposed: [
+      { column: "accommodation_booking.accommodation_id", value: accommodation },
+      ...(notes ? [{ column: "accommodation_booking.notes", value: notes }] : []),
+    ],
+  };
+}
+/** Every item's `proposed`, or null when `ANSWER` refused the answer. */
+function allProposed(answer: unknown): Record<string, unknown>[] | null {
+  const parsed = ANSWER.safeParse(answer);
+  return parsed.success
+    ? parsed.data.items.map((item) => item.proposed as Record<string, unknown>)
+    : null;
+}
+{
+  // The set sits between, so the booking's reference is not to the item just before it, and a
+  // conversion that counted backwards or used the referring item's own position would miss.
+  const got = allProposed(list(HOTEL, SET, booking("item/hotel")));
+  check(
+    "item/<ref> becomes the position of the item that gave itself that ref",
+    got?.[2]?.accommodation_id === "item/1",
+    JSON.stringify(got?.[2]),
+  );
+}
+{
+  const got = allProposed(list(HOTEL, { ...SET, ref: "hotel" }, booking("item/hotel")));
+  check(
+    "a ref two items share is left as written, naming neither",
+    got?.[2]?.accommodation_id === "item/hotel",
+    JSON.stringify(got?.[2]),
+  );
+}
+{
+  // `item/2` is the set here and the model meant the hotel at 1; were a counted reference dropped
+  // or re-counted, this would change. It is read as written, so `resolveProposals` refuses it for
+  // naming an Event, exactly as before M2-80.
+  const got = allProposed(list(HOTEL, SET, booking("item/2")));
+  check(
+    "a counted item/<n> that matches no ref is left as written",
+    got?.[2]?.accommodation_id === "item/2",
+    JSON.stringify(got?.[2]),
+  );
+}
+{
+  // The set calls itself "1" from position 2, so the counted reading (the hotel) and the name
+  // reading (the set) disagree; a fixture where they agreed could not fail. A count wins.
+  const got = allProposed(list(HOTEL, { ...SET, ref: "1" }, booking("item/1")));
+  check(
+    "a ref of digits alone is not a name, so item/<n> stays a count",
+    got?.[2]?.accommodation_id === "item/1",
+    JSON.stringify(got?.[2]),
+  );
+}
+{
+  const got = allProposed(list(HOTEL, booking("item/hotel", "item/hotel")));
+  check(
+    "a free-text column holding item/<ref> is text, and is not rewritten",
+    got?.[1]?.notes === "item/hotel" && got?.[1]?.accommodation_id === "item/1",
+    JSON.stringify(got?.[1]),
+  );
+}
+{
+  const got = ANSWER.safeParse(list(HOTEL));
+  check(
+    "ref does not survive the wire — PROPOSALS has no such key",
+    got.success && !("ref" in got.data.items[0]),
+    got.success ? JSON.stringify(got.data.items[0]) : "refused",
+  );
+}
+{
+  /*
+   * A ref nothing could turn into a position reaches `resolveProposals` as `item/hotel`. Before
+   * M2-80 its forward pattern took digits only, so that fell through to the index and was refused
+   * as "not a accommodation in the context", which blames the wrong thing. The stub index knows
+   * the one Day and nothing else, so the booking's `day_id` passes and the forward path decides.
+   */
+  const index = {
+    resolve: (handle: string) => (handle === "day/5" ? "d5" : null),
+    handleOf: () => null,
+    daysOf: () => new Set(),
+  };
+  const parsed = ANSWER.safeParse(list(HOTEL, { ...SET, ref: "hotel" }, booking("item/hotel")));
+  const refused = parsed.success
+    ? resolveProposals(parsed.data, index as unknown as GroundingIndex).refused
+    : [];
+  const reason = refused.find((r) => r.target === "accommodation_booking")?.reason ?? "";
+  check(
+    "an item/<ref> left unresolved is refused as naming no earlier item",
+    reason.includes("which is not an item proposed before this one"),
+    reason || JSON.stringify(refused),
   );
 }
 
