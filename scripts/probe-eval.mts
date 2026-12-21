@@ -11,6 +11,9 @@
  * **Run one pass at a time against a stack, even from separate worktrees.** Every pass signs in as
  * the same account (`signedInClient`, `scripts/probe-session.ts`), and on 2026-12-20 (M2-80) one of
  * two parallel passes failed with `AuthApiError otp_expired`; run one after the other they worked.
+ * **So a different `PROBE_EMAIL` per worktree is not a way round it**: each extraction pass also
+ * begins by deleting every Source labelled `eval:` (see `LABEL`), another pass's included. That
+ * second collision is read off the code, not observed.
  *
  * **This costs money, which is why it is a probe and not part of `npm run db:test` or of CI.**
  * Eighteen cases at five runs is ninety calls, about **$2.25** — scaled from the $0.025 a call
