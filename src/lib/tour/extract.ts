@@ -1090,7 +1090,9 @@ const OPERATION = z.enum(["create", "update"]);
  *   as the 3rd and one leaving `on_day` null.
  * - With the dates section saying an unanchored email's `on_day` is null: 5 of 5, every `on_day`
  *   the 4th. This is what shipped, and the full set's pass after it scored the case 5 of 5 again
- *   with nothing else regressing.
+ *   with nothing else regressing. M2-72 (#41) later replaced that sentence: told an unanchored
+ *   email's `on_day` is null, the model wrote a placeholder item with a null `on_day` rather than
+ *   none, so the dates section now says to leave such a thing out.
  *
  * **It is checked, not just written** — `resolveProposals` refuses a Day-bound create whose
  * `on_day` is null, any Day-bound item whose `on_day` disagrees with its `day_id`, and an update
@@ -1106,7 +1108,11 @@ const OPERATION = z.enum(["create", "update"]);
  * `YYYY-MM-DD`, resolved to the Day on that date, the two typed relative-day cases had 0 wrong
  * nights in 40 runs, as `main` also had. But `email-body-names-a-relative-day` created its undated
  * soundcheck in 5 of 20 runs, against 0 of 20 on `main` (p≈0.047). Measured with
- * `npm run probe:eval` on 2026-12-21; the case's `about` has the rest.
+ * `npm run probe:eval` on 2026-12-21; the case's `about` has the rest. **That 0 of 20 was
+ * flattered, found a day later (M2-72, #41):** with the raw items logged, most of `main`'s passing
+ * runs were a placeholder update naming no record, which `resolveProposals` refuses, and `main` at
+ * 3fb3c81 created the soundcheck in 3 of 19. Against that, 5 of 20 does not separate, so the date
+ * was not shown to be worse. It was not shown to be better either, and a handle stays.
  */
 const ON_DAY = z
   .string()
@@ -1617,9 +1623,10 @@ const INSTRUCTIONS = [
   "",
   "An email — a From or Subject line, a greeting, a sign-off, anything forwarded — was written on a",
   "day you are not told. Resolve its relative dates against a date it states itself. Where it states",
-  "none, and the Tour's dates do not make the word unambiguous, its `on_day` is null rather than",
-  "resolved against `today`: an email forwarded on Friday and read on Monday means something",
-  'different by "tomorrow", and you cannot tell which.',
+  "none, and the Tour's dates do not make the word unambiguous, leave what it says happens then out",
+  "of what you propose rather than resolving it against `today`: an email forwarded on Friday and",
+  'read on Monday means something different by "tomorrow", you cannot tell which, and a change',
+  "that cannot say which Day it is on is not one anybody can approve.",
   "",
   'An instruction typed to you — "doors back to 7:30", "lobby call tomorrow at 8" — has no',
   "sender, no headers and nothing forwarded, and was written as this context was built. Its today",
