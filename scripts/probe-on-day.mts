@@ -105,7 +105,9 @@ const CASES: Case[] = [
       proposed: { starts_at_local: "20:45" },
     },
     written: true,
-    why: "the record is named, so an undated email can still move its time (PR #42's review)",
+    why:
+      "the resolver writes it (PR #42's review); whether the prompt should propose it is " +
+      "`undated-email-moves-a-named-record`'s question, and since M2-85 the answer is no",
   },
   {
     what: "a create whose on_day and day_id disagree",
