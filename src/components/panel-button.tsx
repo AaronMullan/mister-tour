@@ -33,7 +33,7 @@ type PanelButtonProps = ComponentProps<"button"> & {
  * step is the same for all three and is below.
  *
  * `enabled:` on every one of them, because `disabled` is real here — the sign-in button and
- * `/chat`'s READ THIS both carry it while a write is in flight, and a button that brightens under
+ * `/chat`'s SEND both carry it while a write is in flight, and a button that brightens under
  * the pointer while refusing the press is telling the reader the opposite of the truth.
  */
 const TONE_CLASSES = {

@@ -56,7 +56,7 @@ export default async function DemoPage() {
       </div>
 
       <ol className="text-ink-soft text-15 flex list-decimal flex-col gap-2 pl-5 text-pretty">
-        <li>Paste an advance email into Chat, or drop in a PDF or a photo of one.</li>
+        <li>Paste an advance email into the Thread, or drop in a PDF or a photo of one.</li>
         <li>Mister Tour proposes what should change on which day.</li>
         <li>Check the times and numbers, approve it, and the Day Sheet changes.</li>
       </ol>

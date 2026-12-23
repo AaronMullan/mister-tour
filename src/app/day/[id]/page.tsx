@@ -39,7 +39,7 @@ import { ChevronLeftIcon, NoteIcon } from "../../icons";
 import { EditLink } from "./edit-link";
 import { Schedule } from "./schedule";
 import { SheetActions } from "./sheet-actions";
-import { ChangedChip, Contact, LabelledLine, Section, SectionHeading } from "./sections";
+import { ChangedChip, Contact, LabelledLine, MapLink, Section, SectionHeading } from "./sections";
 
 /**
  * The Day Sheet (M1c-04) — `design/Main.dc.html`, and the thing this product is for.
@@ -275,7 +275,11 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
 
       {(venueAddress || venueNotes || venueContacts.length > 0) && (
         <Section label="Venue">
-          {venueAddress && <p className="text-15 text-pretty">{venueAddress}</p>}
+          {venueAddress && (
+            <p className="text-15 text-pretty">
+              <MapLink address={venueAddress} />
+            </p>
+          )}
           {/*
             The venue's own people, inside VENUE where the artboard draws them — which it could not
             do until M1c-07 gave them a table. Above the note, as `design/Main.dc.html` orders it:
@@ -413,7 +417,17 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
           {bookings.map((booking) => (
             <div key={booking.id} className="flex flex-col gap-1">
               <p className="text-15 flex flex-wrap items-baseline gap-2 text-pretty">
-                <span>{booking.headline}</span>
+                {/* The address alone is the link, so the hotel's name is not a map search. */}
+                <span>
+                  {booking.address ? (
+                    <>
+                      {booking.name && `${booking.name} · `}
+                      <MapLink address={booking.address} />
+                    </>
+                  ) : (
+                    booking.headline
+                  )}
+                </span>
                 {changedSince(booking.updated_at, viewedAt) && <ChangedChip />}
                 {entryBadge(bookings, booking.visibility)}
               </p>
