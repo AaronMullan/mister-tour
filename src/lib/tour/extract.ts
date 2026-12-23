@@ -2766,6 +2766,12 @@ async function writeChangeset(
   served: ServedBy | null,
   revision: Revision | null,
 ): Promise<Extraction> {
+  // Opt-in, for `npm run probe:eval`: a case can pass only because `resolveProposals` refused the
+  // wrong item, so what the model said has to be readable before it is filtered. Nothing deployed
+  // sets this.
+  if (process.env.EXTRACT_LOG_PROPOSALS === "1") {
+    console.error(`[extract] proposals for source ${source.id}:`, JSON.stringify(proposals));
+  }
   const resolved = resolveProposals(proposals, context.index);
   const refused = resolved.refused;
   const quotes = groundQuotes(
