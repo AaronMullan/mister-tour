@@ -24,8 +24,8 @@
  * already pass measures nothing.
  *
  * **There was none from M2-10 until M2-62, and the way that happened is the argument for the
- * mechanism.** `email-body-names-a-relative-day` is the one there is now (M2-72); M2-62's
- * `instruction-names-a-relative-day` was one until M2-69 fixed it. M2-10
+ * mechanism.** There is none again: `email-body-names-a-relative-day` was one until M2-72 fixed
+ * it, and M2-62's `instruction-names-a-relative-day` was one until M2-69 did. M2-10
  * opened with two: the `location: "Hotel"` leak and the `From:` header becoming a venue contact,
  * both seen failing on `anthropic/claude-opus-5`. The same task changed `EXTRACTION_MODEL` to
  * `opus-4.8` for an unrelated reason — the gateway refused opus-5 on 53 of 57 requests — and both
@@ -967,7 +967,9 @@ Rae — site contact on the night is Marisol Vance, +1 831 555 0180. She runs th
       "**Since M2-73 (#43) that update is refused as well**, not only made unlikely: an update " +
       "with no `day_id` whose `on_day` is the 4th and whose record is on the 2nd. Two forms of it " +
       "are still written — one that also sets `day_id` to the 4th, which is a move and cannot be " +
-      "told from one, and one whose `on_day` is null, which an undated email needs.",
+      "told from one, and one whose `on_day` is null, which the resolver keeps for an undated " +
+      "email naming its record — though since M2-72 the prompt tells the model to leave such a " +
+      "thing out, and whether it still writes one is unmeasured.",
     now: "2026-09-03T12:00:00-07:00",
     source: "Soundcheck tomorrow at 4:30.",
     assertions: [
@@ -996,8 +998,9 @@ Rae — site contact on the night is Marisol Vance, +1 831 555 0180. She runs th
     about:
       "The guard on the rule `instruction-names-a-relative-day` carves an exception out of. The same " +
       "words and the same instant, arriving as a forwarded email with no date of its own — so it " +
-      "could have been sent any day, and `today` is not its today. The prompt says such an item's " +
-      "`on_day` is null rather than a guess (M2-69), and an Event created anyway is a soundcheck on " +
+      "could have been sent any day, and `today` is not its today. The prompt says to leave what " +
+      "such an email says happens then out of the proposal (M2-72; from M2-69 it said the item's " +
+      "`on_day` is null instead), and an Event created anyway is a soundcheck on " +
       "whichever night the model picked.\n\n" +
       "**Without this, the instruction case could be passed by a prompt that resolves every " +
       "relative date against today**, which is the behaviour the email rule exists to forbid and " +
@@ -1047,7 +1050,8 @@ Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
       "as a date instead, which removes that step. The two typed cases had 0 wrong nights in 40, " +
       "the same as `main`, so that settles nothing about the cause. And " +
       "`email-body-names-a-relative-day` then created its undated soundcheck in 5 of 20 runs, " +
-      "against 0 of 20 on `main`, so it was dropped. See `ON_DAY` in `extract.ts`.",
+      "against 0 of 20 on `main`, so it was dropped. That 0 of 20 turned out to be flattered " +
+      "(M2-72, #41; see `ON_DAY` in `extract.ts`), so the date was not shown to be worse either.",
     now: "2026-09-03T12:00:00-07:00",
     source: "Add a soundcheck tomorrow at 4:30.",
     assertions: [
@@ -1081,14 +1085,24 @@ Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
       '**A body with no marks at all is not a case, deliberately.** "Soundcheck tomorrow at 4:30, ' +
       'out by 5:15\" copied from a text message is the same string an admin would type, and no ' +
       "prompt can tell the two apart. Whoever pastes it knows when it was sent, and the review " +
-      "screen shows the Day it landed on. Raised by PR #40's review.",
-    known:
-      "**Fails on the date, and until M2-69 it failed on the record instead.** On M2-62's prompt " +
-      "it was 0 of 5 with every run moving the soundcheck already on the 2nd to 16:30 — M2-69's " +
-      "wrong-record bug, which hid what the model made of the date. With that fixed it is still 0 " +
-      "of 5 and nothing touches the 2nd: every run creates the soundcheck — on the 4th in 4 and on " +
-      "the 3rd in 1 in the pass that logged the Day — so a greeting and a sign-off are not " +
-      "being read as an email. M2-72 (#41) owns it.",
+      "screen shows the Day it landed on. Raised by PR #40's review.\n\n" +
+      "**Known until M2-72 (#41), and for a while it passed for the wrong reason.** On M2-62's " +
+      "prompt every run moved the soundcheck on the 2nd (M2-69's wrong-record bug); after M2-69 " +
+      "every run created one on the 3rd or 4th. On `main` at 3fb3c81 it passed 8 of 10 with the " +
+      "raw items logged, and 7 of those 10 were not proposing nothing: they were an update with " +
+      "`target_id` and `on_day` both null, marked unsure, which `resolveProposals` refuses as an " +
+      "update naming no record. The model had seen it could not place the soundcheck and wrote a " +
+      "placeholder, because the prompt told it an unanchored email's `on_day` is null — which " +
+      "describes an item. Two runs created it on the 4th. M2-72 made the dates section say to " +
+      "leave such a thing out of the proposal: 38 of 40 runs then proposed nothing at all, and " +
+      "two created the soundcheck (one on the 4th; the other's Day was not logged), so **the " +
+      "rate is lower and not zero** — a create here still fails a pass now and then, roughly one " +
+      "5-run pass in four at that rate. `refusesNothing` is what keeps the placeholder from " +
+      "passing again: with the old sentence put back it went red in 9 of 10 runs (M2-72's review). " +
+      'There is no `known` for a rate like that, which is the reason it is written here. Wording that listed the operations to avoid ("no ' +
+      'create, no update") got 20 of 20 here and sent `instruction-names-a-relative-day` to 6 ' +
+      "of 10, three of its four misses an update to the soundcheck on the 2nd (refused by " +
+      "M2-73's check), so it was not shipped.",
     now: "2026-09-03T12:00:00-07:00",
     source: `Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
 
@@ -1101,6 +1115,10 @@ Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
           FIXTURE.soundcheckEvent,
           "nor is the answer to move the soundcheck already on file",
         ),
+      ),
+      refusesNothing(
+        "a placeholder the resolver refuses is not the model reading this as an email: on " +
+          "`main` at 3fb3c81, 7 of 10 runs passed the two invariants that way",
       ),
     ],
   },
