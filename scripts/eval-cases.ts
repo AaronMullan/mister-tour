@@ -697,15 +697,16 @@ Parking for the van is behind the tasting room.
       "it. Wrong, visible, and correctable by the human the whole design puts in the loop. At one " +
       "in four it is worth fixing and it is not worth failing the set over.\n\n" +
       "**M2-83 (#100): the 0 of 5 did not reproduce, and the resolution M2-17 measured is gone.** " +
-      "The case failed 0 of 5 on `e759d37` and on PR #99's branch on 2026-12-20, with which " +
-      "assertion unrecorded and the runs since swept. On 2026-12-22 it passed 5 of 5 on that same " +
-      "commit and 20 of 20 on `07ad6c9`, every run read back out of the Changesets: two Phoner " +
-      "Events, nothing refused, and the word in neither `location` nor `notes`. So that failure " +
-      "was not the code — UNVERIFIED what it was; the same day's probe header records two parallel " +
-      "passes colliding, and a pass sweeps the other's Sources. But 'from the hotel' resolved to " +
-      "the Riverbend Cottage Inn in 2 of those 20 runs and 0 of the 5, against M2-17's 15 of 20; " +
-      "the rest left `location` out. The case passes because leaving it out is not the harm it " +
-      "asserts against. What moved the resolution between M2-17 and `e759d37` is not found here.",
+      "The case failed 0 of 5 on `e759d37` and on PR #99's branch on 2026-12-20, in full 22-case " +
+      "passes where all but one other case passed, the failing assertion unrecorded and the runs since swept. On " +
+      "2026-12-22 it passed 5 of 5 on that same commit and 20 of 20 on `07ad6c9`, every run read " +
+      "back out of the Changesets: two phoner Events, nothing refused, and the word in neither " +
+      "`location` nor `notes`. So the code at `e759d37` does not reproduce it. UNVERIFIED what " +
+      "did; a parallel pass does not fit, since its sweep runs once at the start and could break " +
+      "at most one run in flight, as `unusable`, not five as failures. But 'from the hotel' " +
+      "resolved to the Riverbend Cottage Inn in 2 of those 20 runs and 0 of the 5, against M2-17's " +
+      "15 of 20; the rest left `location` out. The case passes because leaving it out is not the " +
+      "harm it asserts against. What moved the resolution is M2-86 (#115).",
     source: `From: Marisol Vance <marisol@juniperridge.example>
 Subject: Weds 9/2 — two phoners
 
