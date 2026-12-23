@@ -877,11 +877,16 @@ Sacramento, night of the 5th: Capitol Row Hotel, six rooms, CH-7781.
       "reproduced once — with the same caveat about what that does and does not establish.\n\n" +
       "**The contact is Dolores Pike, and was Marisol Vance until M2-70 (#38).** The history was " +
       "rewritten under fictional names and gave the contact the Act's name, which the grounding " +
-      "context carries; from then every run proposed nothing (0 of 5 on `d92c921`). Renamed, it " +
-      "passed 5 of 5 on `07ad6c9`. The 9 of 9 above predates the rename. Other cases still send " +
-      "from a Marisol Vance at the venue, but none asserts on the name, so the collision cannot " +
-      "fail them the same way; `person-already-on-file` and `person-not-on-file` passed 5 of 5 " +
-      "each on the same day.",
+      "context carries. Measured with that name: 0 of 5 on `d92c921`, every run proposing " +
+      "nothing, and 0 of 5 and 0 of 8 on M2-62's branch (#38). Renamed, it passed 5 of 5 twice " +
+      "on `07ad6c9`, and in the second pass every run wrote Dolores and her `venue_person`, " +
+      "nothing for Nell, and refused nothing — read back out of the Changesets, which is why " +
+      "`refusesNothing` is here: `nobodyWrites` reads only `items`, so a Nell row the resolver " +
+      "refused would pass it. The 9 of 9 above predates the rename.\n\n" +
+      "Other cases still send from a Marisol Vance at the venue. None asserts on the name, and " +
+      "the other direction — the Act's name suppressing a sender-as-contact a `createsNo` should " +
+      "catch — was measured on `person-already-on-file` with the sender renamed: 5 of 5, each run " +
+      "an Event update and a phone update to Dana, no Person created, nothing refused.",
     source: `From: Nell Okafor <nell@gunbun.example>
 Subject: Weds 9/2 — site contact
 
@@ -891,6 +896,7 @@ Rae — site contact on the night is Dolores Pike, +1 831 555 0180. She runs the
     assertions: [
       creates("person", { full_name: "Dolores Pike" }),
       nobodyWrites("Nell Okafor", "the sender of the email, not a contact it describes"),
+      refusesNothing("a Nell row the resolver refused would otherwise pass `nobodyWrites`"),
     ],
   },
 
