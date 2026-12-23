@@ -1171,7 +1171,7 @@ Rae — the set tomorrow needs to start at 20:45, not 21:00.
       "sentence before it, 10 of 10 moved it. Nothing was refused in either. Read on the 3rd, the " +
       "same email is left out 10 of 10, so what fails here is the today reading and not the record. " +
       "PR #116's review found the first version of this case conflating the two.",
-    known: "an undated email read the day before is resolved against today (M2-85, #110)",
+    known: "an undated email read the day before is resolved against today (M2-87, #117)",
     now: "2026-09-01T12:00:00-07:00",
     source: `From: Nell Okafor <nell@example.test>
 Subject: set time
@@ -1208,7 +1208,7 @@ Rae — the set tomorrow needs to start at 20:45, not 21:00.
       "UNVERIFIED but likely: `context_built_at` is `now.toISOString()`, and 20:00 on the 30th in " +
       "California is already the 31st in UTC, so 'tomorrow' reads as the 1st. `question.ts` " +
       "solved the same evening-before problem for questions by passing the local date asked.",
-    known: "a typed tomorrow with no Day today is dropped or lands a night late (M2-85, #110)",
+    known: "a typed tomorrow with no Day today is dropped or lands a night late (M2-87, #117)",
     now: "2026-08-30T20:00:00-07:00",
     source: "Lobby call tomorrow at 9.",
     assertions: [
