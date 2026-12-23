@@ -1905,11 +1905,11 @@ export function resolveProposals(proposals: Proposals, index: GroundingIndex): R
 
       if (!onDay) {
         // A create has to land somewhere and an unsettled Day is the email that cannot say
-        // where. An update already names its record, so a null `on_day` there is not refused:
-        // "set tomorrow needs to start at 20:45" in an undated email is still a sound edit.
-        // Since M2-72 the prompt tells the model to leave out what an undated email says happens
-        // then, which probably covers this edit too; UNVERIFIED, since no eval case puts one in
-        // front of it. This branch stays so that if the model does write one, it is not refused.
+        // where. An update already names its record, so a null `on_day` there is not refused.
+        // That was PR #42's call. Since M2-85 (#110) the owner's decision is that "set tomorrow
+        // needs to start at 20:45" in an undated email should be left out, and the prompt does
+        // that: `undated-email-moves-a-named-record` proposed nothing in 10 of 10 runs on
+        // `07ad6c9`. This branch stays so that a model which does write one is not refused.
         if (item.operation === "create") {
           refuse("the Source does not settle which Day this is on");
           return;

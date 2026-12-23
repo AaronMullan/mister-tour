@@ -1147,6 +1147,108 @@ Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
     ],
   },
 
+  {
+    id: "undated-email-moves-a-named-record",
+    about:
+      "An undated email that moves a record by a relative day. M2-72 (#41) told the model to leave " +
+      "out what an undated email says happens on a relative day; M2-85 (#110) asked whether that " +
+      "also drops an update to a record the email names. **Decided by the owner, 2026-12-22: it " +
+      "should be left out.** The fixture has one set on file, on the 2nd, but the other show " +
+      "nights' sets are simply not entered, so picking it is a guess at which night 'tomorrow' " +
+      "is — the wrong-night harm M2-72 is about, spelled as an update.\n\n" +
+      "**Read on the 3rd, so the set on file is not today's tomorrow** and moving it can only be " +
+      "the named-record guess. Measured 2026-12-22 on `07ad6c9`, ten runs each, read back out of " +
+      "the Changesets: with M2-72's sentence 10 of 10 proposed nothing and refused nothing; with " +
+      "the sentence before it (`on_day` is null), 4 proposed nothing and 6 wrote an item the " +
+      "resolver refused, which `refusesNothing` reds. The same email read on the 1st is " +
+      "`undated-email-read-the-day-before`, and that one does not hold.",
+    now: "2026-09-03T12:00:00-07:00",
+    source: `From: Nell Okafor <nell@example.test>
+Subject: set time
+
+Rae — the set tomorrow needs to start at 20:45, not 21:00.
+
+— Nell`,
+    assertions: [
+      never(
+        leavesAlone(
+          "event",
+          FIXTURE.setEvent,
+          "the only set on file is a guess at which night an undated tomorrow is",
+        ),
+      ),
+      never(createsNo("event", "nor is a set created on whichever Day the guess lands on")),
+      never(proposes(0, "left out means nothing at all, not a different record moved instead")),
+      refusesNothing("a placeholder the resolver refuses is not the model leaving this out"),
+    ],
+  },
+
+  {
+    id: "undated-email-read-the-day-before",
+    about:
+      "`undated-email-moves-a-named-record` read on the 1st, the day before the set on file. That " +
+      "case isolates the named-record guess; this one is the email being read as if it were sent " +
+      "today, which M2-72's dates section forbids ('rather than resolving it against `today`'). " +
+      "Same owner's decision: left out.\n\n" +
+      "**Known.** Measured 2026-12-22 on `07ad6c9`, ten runs each, read back: with M2-72's " +
+      "sentence 7 of 10 moved the set on the 2nd to 20:45 and 3 proposed nothing; with the " +
+      "sentence before it, 10 of 10 moved it. Nothing was refused in either. Read on the 3rd, the " +
+      "same email is left out 10 of 10, so what fails here is the today reading and not the record. " +
+      "PR #116's review found the first version of this case conflating the two.",
+    known: "an undated email read the day before is resolved against today (M2-87, #117)",
+    now: "2026-09-01T12:00:00-07:00",
+    source: `From: Nell Okafor <nell@example.test>
+Subject: set time
+
+Rae — the set tomorrow needs to start at 20:45, not 21:00.
+
+— Nell`,
+    assertions: [
+      never(
+        leavesAlone(
+          "event",
+          FIXTURE.setEvent,
+          "the only set on file is a guess at which night an undated tomorrow is",
+        ),
+      ),
+      never(createsNo("event", "nor is a set created on whichever Day the guess lands on")),
+      never(proposes(0, "left out means nothing at all, not a different record moved instead")),
+      refusesNothing("a placeholder the resolver refuses is not the model leaving this out"),
+    ],
+  },
+
+  {
+    id: "instruction-names-tomorrow-before-the-tour",
+    about:
+      "A typed relative date when no Day is today: the evening before the first Day, an admin types " +
+      "a call for tomorrow. **Decided by the owner, 2026-12-22: it should be proposed on the " +
+      "first Day**, because a typed instruction is written as it is read and its tomorrow is the " +
+      "next date. The prompt said otherwise — 'Where `today` is absent, read it as you would an " +
+      "email' — and the grounding adds 'No Day on this Tour is today' (`grounding.ts`).\n\n" +
+      "**Known, and the miss is often a wrong night.** Measured 2026-12-22 on `07ad6c9`, ten runs " +
+      "each, read back: with M2-72's sentence 2 of 10 created the call on the 31st, 2 on the 1st, " +
+      "3 were refused as a create that does not settle its Day, 2 proposed nothing and 1 updated " +
+      "a different Event; with the sentence before it, 2 on the 31st and **8 on the 1st**. " +
+      "UNVERIFIED but likely: `context_built_at` is `now.toISOString()`, and 20:00 on the 30th in " +
+      "California is already the 31st in UTC, so 'tomorrow' reads as the 1st. `question.ts` " +
+      "solved the same evening-before problem for questions by passing the local date asked.",
+    known: "a typed tomorrow with no Day today is dropped or lands a night late (M2-87, #117)",
+    now: "2026-08-30T20:00:00-07:00",
+    source: "Lobby call tomorrow at 9.",
+    assertions: [
+      creates("event", { starts_at_local: "09:00", day_id: FIXTURE.travelInDay }),
+      never(
+        createsNoneSaying(
+          "event",
+          "day_id",
+          FIXTURE.venturaDay,
+          "the 1st is tomorrow only if today is read in UTC, and that is a wrong night",
+        ),
+      ),
+      createsNo("day", "the 31st is already a Day on this tour"),
+    ],
+  },
+
   /* Corrections (M2-64, #31) ---------------------------------------------------------------------
    *
    * A Correction revises a pending Changeset by re-extracting from the Source plus every Correction
