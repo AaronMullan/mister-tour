@@ -435,11 +435,14 @@ export function ReadinessCluster({ slots, dayId }: { slots: ReadinessSlot[]; day
  * of them is, or that the cluster opens the sheet. A `<details>` rather than a one-time hint, so it
  * needs no stored state to remember being dismissed and is still there the second time somebody
  * wonders; closed by default, so the rows keep the screen. The glyphs are the marks themselves at
- * the row's own size, drawn hollow in `faint` for the key and then once per state, so the key cannot
- * drift from what the rows draw.
+ * the row's own size, drawn hollow in `faint` for the key and then once per state. Travel is drawn
+ * once per mode, from `MODE`'s own keys, because a row draws its travel mark as the way the party
+ * travels and a key showing only the plane would not explain a van (PR #114's review).
  *
  * `print:hidden`, on the cluster's own argument: the printed list carries no marks to explain.
  */
+const TRAVEL_MODES = Object.keys(MODE) as TravelMode[];
+
 export function ReadinessLegend() {
   const states: { state: ReadinessState; label: string }[] = [
     { state: "done", label: "Done" },
@@ -457,12 +460,15 @@ export function ReadinessLegend() {
         <ul className="flex flex-wrap gap-x-4 gap-y-2">
           {REQUIREMENTS.map((requirement) => (
             <li key={requirement} className="flex items-center gap-1.5">
-              <ReadinessMark
-                requirement={requirement}
-                state="missing"
-                mode={null}
-                id={`ko-legend-${requirement}`}
-              />
+              {(requirement === "travel" ? TRAVEL_MODES : [null]).map((mode) => (
+                <ReadinessMark
+                  key={mode ?? "none"}
+                  requirement={requirement}
+                  state="missing"
+                  mode={mode}
+                  id={`ko-legend-${requirement}-${mode ?? "none"}`}
+                />
+              ))}
               {REQUIREMENT_LABEL[requirement]}
             </li>
           ))}

@@ -59,7 +59,7 @@ export default function SourcesError({
           Try again
         </PanelButton>
         <Link href="/chat" className="text-14">
-          Back to the chat
+          Back to the Thread
         </Link>
       </div>
     </div>
