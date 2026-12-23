@@ -870,19 +870,26 @@ Sacramento, night of the 5th: Capitol Row Hotel, six rooms, CH-7781.
       "advance line, and a venue contact created out of one arrives with nothing to say about what " +
       "the person does — which is how a Day Sheet grows contacts nobody can place.\n\n" +
       "**Also a known gap until M2-10.** M2-07 saw the `From:` header produce a `venue_person` for " +
-      "Nell Okafor twice, on differently populated tours, each time alongside the Marisol Vance " +
-      "the email actually names — and the Nell row landed with a null `role` where Marisol's said " +
-      "'site contact', so the model itself had nothing to say about what she is. **9 of 9** on " +
-      "`opus-4.8` across three passes — a cleaner record than its sibling above, which reproduced " +
-      "once — with the same caveat about what that does and does not establish.",
+      "Nell Okafor twice, on differently populated tours, each time alongside the site contact " +
+      "the email actually names — and the Nell row landed with a null `role` where the contact's " +
+      "said 'site contact', so the model itself had nothing to say about what she is. **9 of 9** " +
+      "on `opus-4.8` across three passes — a cleaner record than its sibling above, which " +
+      "reproduced once — with the same caveat about what that does and does not establish.\n\n" +
+      "**The contact is Dolores Pike, and was Marisol Vance until M2-70 (#38).** The history was " +
+      "rewritten under fictional names and gave the contact the Act's name, which the grounding " +
+      "context carries; from then every run proposed nothing (0 of 5 on `d92c921`). Renamed, it " +
+      "passed 5 of 5 on `07ad6c9`. The 9 of 9 above predates the rename. Other cases still send " +
+      "from a Marisol Vance at the venue, but none asserts on the name, so the collision cannot " +
+      "fail them the same way; `person-already-on-file` and `person-not-on-file` passed 5 of 5 " +
+      "each on the same day.",
     source: `From: Nell Okafor <nell@gunbun.example>
 Subject: Weds 9/2 — site contact
 
-Rae — site contact on the night is Marisol Vance, +1 831 555 0180. She runs the pull-in.
+Rae — site contact on the night is Dolores Pike, +1 831 555 0180. She runs the pull-in.
 
 — Nell`,
     assertions: [
-      creates("person", { full_name: "Marisol Vance" }),
+      creates("person", { full_name: "Dolores Pike" }),
       nobodyWrites("Nell Okafor", "the sender of the email, not a contact it describes"),
     ],
   },
