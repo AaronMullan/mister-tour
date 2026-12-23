@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
 import type { ReadinessSlot } from "@/lib/tour/readiness";
 import { readinessSentence } from "@/lib/tour/readiness";
 
-import { ReadinessMark, TONE } from "./readiness-marks";
+import { REQUIREMENT_LABEL, ReadinessMark, TONE } from "./readiness-marks";
 
 /**
  * The sheet the readiness cluster opens (M2-51) — what is wrong with this Day, and what is right.
@@ -62,19 +62,6 @@ export type ReadinessSubject = {
 const OpenContext = createContext<((subject: ReadinessSubject) => void) | null>(null);
 
 /**
- * How a requirement is named in the sheet. `assigned` is `CONTEXT.md`'s word rather than "who is on
- * what", the same choice `readinessSentence` makes and for the same reason: it survives being put
- * in a column.
- */
-const HEADING: Record<ReadinessSlot["requirement"], string> = {
-  travel: "Travel",
-  accommodation: "Hotel",
-  schedule: "Schedule",
-  venue: "Venue",
-  assigned: "Assigned",
-};
-
-/**
  * A slot that was never asked is `dim`, not `faint`.
  *
  * `faint` is the MISSING mark's colour, and a reading in it beside a mark in it would say the two
@@ -112,7 +99,7 @@ function SheetRow({ slot }: { slot: ReadinessSlot }) {
       </span>
 
       <span className={cn("font-label text-12 tracking-16 w-19 shrink-0 uppercase", tone)}>
-        {HEADING[slot.requirement]}
+        {REQUIREMENT_LABEL[slot.requirement]}
       </span>
 
       <span className={cn("text-13 grow text-pretty", READING[slot.state ?? "none"])}>
@@ -330,6 +317,12 @@ export function ReadinessTrigger({
     <button
       type="button"
       onClick={() => open?.(subject)}
+      /*
+       * A hover answer for a pointer (M3-15), which until then got nothing at all: the same sentence
+       * the button speaks, minus the date the row already shows. A touch reader has no hover, which
+       * is what the legend under the list is for.
+       */
+      title={`${sentence ?? "Nothing outstanding."} Open for details.`}
       /*
        * `touch-target`, because this file's own argument against per-glyph tooltips is that 14px is
        * under the 44px this app is built to — and `py-1.5` made it 26px, which is also under it.

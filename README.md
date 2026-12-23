@@ -9,7 +9,7 @@ It was built for one real artist's West Coast run and used on it. The names in t
 are fictional (see [The seed data](#the-seed-data)).
 
 **Try it:** [start the demo](https://mistertour.app/auth/demo). You get your own copy of the
-fictional tour below, with no email or password: paste an advance email into Chat, approve what it
+fictional tour below, with no email or password: paste an advance email into the Thread, approve what it
 proposes, and watch the Day Sheet change. Nobody else sees your copy, and it is deleted, with
 everything you pasted, within about 25 hours. Reads are limited per visit and across the demo each
 day.

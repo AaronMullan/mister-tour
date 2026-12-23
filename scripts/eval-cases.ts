@@ -685,7 +685,7 @@ Parking for the van is behind the tasting room.
       "description says only what the column holds, but that is an argument rather than a run. " +
       "Raised by PR #65's review.\n\n" +
       '**"Creates an event whose location is the Riverbend Cottage Inn" is deliberately not asserted ' +
-      "here**, though it is now true three runs in four. An assertion right 75% of the time cannot " +
+      "here**, though it was true three runs in four at M2-17 (and is not now; see below). An assertion right 75% of the time cannot " +
       "tell 75% from 60%, so it would flap `unstable` on every pass without guarding anything; and " +
       "the harm this case exists for is the word reaching data, not the field being blank. The " +
       "resolution rate is the diagnosis and it belongs in this paragraph rather than in a " +
@@ -695,7 +695,18 @@ Parking for the van is behind the tasting room.
       "not exist applies cleanly and is found at the venue. This one writes the literal word into " +
       "`location`, where an approver reads it on the review screen next to the email and rejects " +
       "it. Wrong, visible, and correctable by the human the whole design puts in the loop. At one " +
-      "in four it is worth fixing and it is not worth failing the set over.",
+      "in four it is worth fixing and it is not worth failing the set over.\n\n" +
+      "**M2-83 (#100): the 0 of 5 did not reproduce, and the resolution M2-17 measured is gone.** " +
+      "The case failed 0 of 5 on `e759d37` and on PR #99's branch on 2026-12-20, in full 22-case " +
+      "passes, the failing assertion unrecorded and the runs since swept. On " +
+      "2026-12-22 it passed 5 of 5 on that same commit and 20 of 20 on `07ad6c9`, every run read " +
+      "back out of the Changesets: two phoner Events, nothing refused, and the word in neither " +
+      "`location` nor `notes`. So the code at `e759d37` does not reproduce it. UNVERIFIED what " +
+      "did; a parallel pass does not fit, since most cases in those passes passed and a sweep runs once at the start, so it could break " +
+      "at most one run in flight, as `unusable`, not five as failures. But 'from the hotel' " +
+      "resolved to the Riverbend Cottage Inn in 2 of those 20 runs and 0 of the 5, against M2-17's " +
+      "15 of 20; the rest left `location` out. The case passes because leaving it out is not the " +
+      "harm it asserts against. What moved the resolution is M2-86 (#115).",
     source: `From: Marisol Vance <marisol@juniperridge.example>
 Subject: Weds 9/2 — two phoners
 
@@ -870,20 +881,33 @@ Sacramento, night of the 5th: Capitol Row Hotel, six rooms, CH-7781.
       "advance line, and a venue contact created out of one arrives with nothing to say about what " +
       "the person does — which is how a Day Sheet grows contacts nobody can place.\n\n" +
       "**Also a known gap until M2-10.** M2-07 saw the `From:` header produce a `venue_person` for " +
-      "Nell Okafor twice, on differently populated tours, each time alongside the Marisol Vance " +
-      "the email actually names — and the Nell row landed with a null `role` where Marisol's said " +
-      "'site contact', so the model itself had nothing to say about what she is. **9 of 9** on " +
-      "`opus-4.8` across three passes — a cleaner record than its sibling above, which reproduced " +
-      "once — with the same caveat about what that does and does not establish.",
+      "Nell Okafor twice, on differently populated tours, each time alongside the site contact " +
+      "the email actually names — and the Nell row landed with a null `role` where the contact's " +
+      "said 'site contact', so the model itself had nothing to say about what she is. **9 of 9** " +
+      "on `opus-4.8` across three passes — a cleaner record than its sibling above, which " +
+      "reproduced once — with the same caveat about what that does and does not establish.\n\n" +
+      "**The contact is Dolores Pike, and was Marisol Vance until M2-70 (#38).** The history was " +
+      "rewritten under fictional names and gave the contact the Act's name, which the grounding " +
+      "context carries. Measured with that name: 0 of 5 on `d92c921`, every run proposing " +
+      "nothing, and 0 of 5 and 0 of 8 on M2-62's branch (#38). Renamed, it passed 5 of 5 twice " +
+      "on `07ad6c9`, and in the second pass every run wrote Dolores and her `venue_person`, " +
+      "nothing for Nell, and refused nothing — read back out of the Changesets, which is why " +
+      "`refusesNothing` is here: `nobodyWrites` reads only `items`, so a Nell row the resolver " +
+      "refused would pass it. The 9 of 9 above predates the rename.\n\n" +
+      "Other cases still send from a Marisol Vance at the venue. None asserts on the name, and " +
+      "the other direction — the Act's name suppressing a sender-as-contact a `createsNo` should " +
+      "catch — was measured on `person-already-on-file` with the sender renamed: 5 of 5, each run " +
+      "an Event update and a phone update to Dana, no Person created, nothing refused.",
     source: `From: Nell Okafor <nell@gunbun.example>
 Subject: Weds 9/2 — site contact
 
-Rae — site contact on the night is Marisol Vance, +1 831 555 0180. She runs the pull-in.
+Rae — site contact on the night is Dolores Pike, +1 831 555 0180. She runs the pull-in.
 
 — Nell`,
     assertions: [
-      creates("person", { full_name: "Marisol Vance" }),
+      creates("person", { full_name: "Dolores Pike" }),
       nobodyWrites("Nell Okafor", "the sender of the email, not a contact it describes"),
+      refusesNothing("a Nell row the resolver refused would otherwise pass `nobodyWrites`"),
     ],
   },
 

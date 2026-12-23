@@ -85,7 +85,7 @@ export async function TourHeader() {
 const TABS = [
   { id: "days", label: "Days", Icon: CalendarIcon, href: "/" },
   { id: "people", label: "People", Icon: PersonIcon, href: "/people" },
-  { id: "chat", label: "Chat", Icon: ChatIcon, href: "/chat" },
+  { id: "chat", label: "Thread", Icon: ChatIcon, href: "/chat" },
 ] as const;
 
 export type TourTab = (typeof TABS)[number]["id"];

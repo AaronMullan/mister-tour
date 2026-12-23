@@ -602,7 +602,7 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
             disabled={pending}
             className="grow"
           >
-            {pending ? (doingLabel ?? "Reading") : "Read this"}
+            {pending ? (doingLabel ?? "Reading") : "Send"}
           </PanelButton>
         </div>
       )}
