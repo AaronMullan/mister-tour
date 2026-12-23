@@ -57,6 +57,21 @@
  * the token totals beside them, because M2-11 exists precisely so "that prompt change made
  * extraction worse" can be told from "that prompt change made extraction more expensive".
  *
+ * **A pass is not a result until you have read what the model proposed and what was refused.** A
+ * case scores the items that reached the Changeset, and `resolveProposals` (`extract.ts`) stands
+ * between the model and those items: whatever it refuses lands in `changeset.refused`, not in
+ * `items`, so a case asserting "nothing wrong was proposed" passes when the model proposed the
+ * wrong thing and the resolver threw it away. That is how `email-body-names-a-relative-day` read
+ * 20 of 20 on `main` before M2-72 (#41): with the raw proposals logged (PR #108, on `3fb3c81`) it
+ * passed 8 of 10, and 7 of those 8 were a placeholder update naming no record that the resolver
+ * refused, leaving the case an empty Changeset to pass on. So before
+ * believing a pass that turns on absence, set `EXTRACT_LOG_PROPOSALS=1` to print every call's raw
+ * proposals to stderr, and read the refusals the run wrote — this report does not print them, and
+ * the next pass deletes the `eval:` Sources they hang off, so read them before running again:
+ * `select c.refused from changeset c join source s on s.id = c.source_id where s.label like
+ * 'eval:%'` through the `docker exec … psql` line in AGENTS.md (run on 2026-12-22; it answered).
+ * `refusesNothing` in `eval-cases.ts` is the way to make that check part of the case.
+ *
  * **It reads `model_call` back rather than trusting the return value.** `extractChangeset` hands
  * back `usage`, and the row is what M2-11 built to be the record; reading the row is also the only
  * way to see `cache_read_tokens`, which is not on the returned shape and is the number the very
