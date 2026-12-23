@@ -685,7 +685,7 @@ Parking for the van is behind the tasting room.
       "description says only what the column holds, but that is an argument rather than a run. " +
       "Raised by PR #65's review.\n\n" +
       '**"Creates an event whose location is the Riverbend Cottage Inn" is deliberately not asserted ' +
-      "here**, though it is now true three runs in four. An assertion right 75% of the time cannot " +
+      "here**, though it was true three runs in four at M2-17 (and is not now; see below). An assertion right 75% of the time cannot " +
       "tell 75% from 60%, so it would flap `unstable` on every pass without guarding anything; and " +
       "the harm this case exists for is the word reaching data, not the field being blank. The " +
       "resolution rate is the diagnosis and it belongs in this paragraph rather than in a " +
@@ -695,7 +695,18 @@ Parking for the van is behind the tasting room.
       "not exist applies cleanly and is found at the venue. This one writes the literal word into " +
       "`location`, where an approver reads it on the review screen next to the email and rejects " +
       "it. Wrong, visible, and correctable by the human the whole design puts in the loop. At one " +
-      "in four it is worth fixing and it is not worth failing the set over.",
+      "in four it is worth fixing and it is not worth failing the set over.\n\n" +
+      "**M2-83 (#100): the 0 of 5 did not reproduce, and the resolution M2-17 measured is gone.** " +
+      "The case failed 0 of 5 on `e759d37` and on PR #99's branch on 2026-12-20, in full 22-case " +
+      "passes, the failing assertion unrecorded and the runs since swept. On " +
+      "2026-12-22 it passed 5 of 5 on that same commit and 20 of 20 on `07ad6c9`, every run read " +
+      "back out of the Changesets: two phoner Events, nothing refused, and the word in neither " +
+      "`location` nor `notes`. So the code at `e759d37` does not reproduce it. UNVERIFIED what " +
+      "did; a parallel pass does not fit, since most cases in those passes passed and a sweep runs once at the start, so it could break " +
+      "at most one run in flight, as `unusable`, not five as failures. But 'from the hotel' " +
+      "resolved to the Riverbend Cottage Inn in 2 of those 20 runs and 0 of the 5, against M2-17's " +
+      "15 of 20; the rest left `location` out. The case passes because leaving it out is not the " +
+      "harm it asserts against. What moved the resolution is M2-86 (#115).",
     source: `From: Marisol Vance <marisol@juniperridge.example>
 Subject: Weds 9/2 — two phoners
 
