@@ -1132,14 +1132,46 @@ Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
       "should be left out.** The fixture has one set on file, on the 2nd, but the other show " +
       "nights' sets are simply not entered, so picking it is a guess at which night 'tomorrow' " +
       "is — the wrong-night harm M2-72 is about, spelled as an update.\n\n" +
-      "**Known: the model moves it.** Measured 2026-12-22 on `07ad6c9`, ten runs each, read back " +
-      "out of the Changesets: with M2-72's sentence 7 of 10 updated the set to 20:45 and 3 " +
-      "proposed nothing; with the sentence before it (`on_day` is null) 10 of 10 updated it. " +
-      "Nothing was refused in either. So M2-72 helped a little and does not reach a named record, " +
-      "and the case goes red under both wordings. At 3 in 10 a five-run pass can still pass by " +
-      "majority now and then, which reports as a known gap passing; that is noise, not a fix, " +
-      "unless the never-assertion is also clean.",
-    known: "an undated email's relative day still moves the one record on file (M2-85, #110)",
+      "**Read on the 3rd, so the set on file is not today's tomorrow** and moving it can only be " +
+      "the named-record guess. Measured 2026-12-22 on `07ad6c9`, ten runs each, read back out of " +
+      "the Changesets: with M2-72's sentence 10 of 10 proposed nothing and refused nothing; with " +
+      "the sentence before it (`on_day` is null), 4 proposed nothing and 6 wrote an item the " +
+      "resolver refused, which `refusesNothing` reds. The same email read on the 1st is " +
+      "`undated-email-read-the-day-before`, and that one does not hold.",
+    now: "2026-09-03T12:00:00-07:00",
+    source: `From: Nell Okafor <nell@example.test>
+Subject: set time
+
+Rae — the set tomorrow needs to start at 20:45, not 21:00.
+
+— Nell`,
+    assertions: [
+      never(
+        leavesAlone(
+          "event",
+          FIXTURE.setEvent,
+          "the only set on file is a guess at which night an undated tomorrow is",
+        ),
+      ),
+      never(createsNo("event", "nor is a set created on whichever Day the guess lands on")),
+      never(proposes(0, "left out means nothing at all, not a different record moved instead")),
+      refusesNothing("a placeholder the resolver refuses is not the model leaving this out"),
+    ],
+  },
+
+  {
+    id: "undated-email-read-the-day-before",
+    about:
+      "`undated-email-moves-a-named-record` read on the 1st, the day before the set on file. That " +
+      "case isolates the named-record guess; this one is the email being read as if it were sent " +
+      "today, which M2-72's dates section forbids ('rather than resolving it against `today`'). " +
+      "Same owner's decision: left out.\n\n" +
+      "**Known.** Measured 2026-12-22 on `07ad6c9`, ten runs each, read back: with M2-72's " +
+      "sentence 7 of 10 moved the set on the 2nd to 20:45 and 3 proposed nothing; with the " +
+      "sentence before it, 10 of 10 moved it. Nothing was refused in either. Read on the 3rd, the " +
+      "same email is left out 10 of 10, so what fails here is the today reading and not the record. " +
+      "PR #116's review found the first version of this case conflating the two.",
+    known: "an undated email read the day before is resolved against today (M2-85, #110)",
     now: "2026-09-01T12:00:00-07:00",
     source: `From: Nell Okafor <nell@example.test>
 Subject: set time
@@ -1156,6 +1188,7 @@ Rae — the set tomorrow needs to start at 20:45, not 21:00.
         ),
       ),
       never(createsNo("event", "nor is a set created on whichever Day the guess lands on")),
+      never(proposes(0, "left out means nothing at all, not a different record moved instead")),
       refusesNothing("a placeholder the resolver refuses is not the model leaving this out"),
     ],
   },
@@ -1180,6 +1213,14 @@ Rae — the set tomorrow needs to start at 20:45, not 21:00.
     source: "Lobby call tomorrow at 9.",
     assertions: [
       creates("event", { starts_at_local: "09:00", day_id: FIXTURE.travelInDay }),
+      never(
+        createsNoneSaying(
+          "event",
+          "day_id",
+          FIXTURE.venturaDay,
+          "the 1st is tomorrow only if today is read in UTC, and that is a wrong night",
+        ),
+      ),
       createsNo("day", "the 31st is already a Day on this tour"),
     ],
   },
