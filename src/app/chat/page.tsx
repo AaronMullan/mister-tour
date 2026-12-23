@@ -22,7 +22,7 @@ import { BOX_ID, type ChipCard } from "./source-state";
 import { ThreadCardView } from "./thread-card";
 
 /**
- * Where an email or a photograph becomes a proposal (M2-07, M2-08) — the CHAT tab, and the front of
+ * Where an email or a photograph becomes a proposal (M2-07, M2-08) — the THREAD tab, and the front of
  * the pipeline ADR 0003 describes.
  *
  * **This is the screen that makes the rest of M2 reachable.** Every piece behind it has been built
@@ -61,7 +61,7 @@ import { ThreadCardView } from "./thread-card";
  */
 
 export const metadata: Metadata = {
-  title: "Chat · Mister Tour",
+  title: "Thread · Mister Tour",
 };
 
 export default async function ChatPage() {
@@ -134,10 +134,12 @@ export default async function ChatPage() {
       <TourHeader />
 
       <div className="bg-panel border-blue px-gutter border-b-2 pt-4.5 pb-4">
-        {/* What the box below does for this reader: a member of the Tour asks about it (M2-68). */}
-        <h1 className="font-label text-30 leading-none font-bold uppercase">
-          {mayAdd === "no" ? "Ask about the tour" : "Add a source"}
-        </h1>
+        {/*
+          The screen's one name, the tab's and `CONTEXT.md`'s (M3-15). It was ADD A SOURCE under a
+          CHAT tab over a READ THIS button; the box under it now takes a Source, a Correction or a
+          question, so naming one of them was naming a third of it. The route stays `/chat`.
+        */}
+        <h1 className="font-label text-30 leading-none font-bold uppercase">Thread</h1>
         <p className="text-dim text-14 mt-1.5">
           {tour.name}
           {dateRangeLabel(tour.starts_on, tour.ends_on) !== null && (

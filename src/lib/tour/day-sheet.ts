@@ -1025,6 +1025,12 @@ function zonedTime(day: SheetDay, time: string | null, timeZone: string | null):
 export type BookingLines = {
   id: string;
   headline: string;
+  /**
+   * The two halves of `headline`, kept apart so the Day Sheet can make the address alone a map link
+   * (M3-15). `headline` is still what the copied text says.
+   */
+  name: string | null;
+  address: string | null;
   meta: string | null;
   /** Whose room is which (M2-22), beside `room_count` rather than instead of it. */
   people: string[];
@@ -1048,6 +1054,8 @@ export function bookingLines(day: SheetDay): BookingLines[] {
     headline:
       joinParts([booking.accommodation?.name, booking.accommodation?.address]) ??
       "Booked — the accommodation is not on this record",
+    name: present(booking.accommodation?.name),
+    address: present(booking.accommodation?.address),
     meta: joinParts([
       booking.confirmation_code ? `Conf. ${booking.confirmation_code}` : null,
       booking.room_count

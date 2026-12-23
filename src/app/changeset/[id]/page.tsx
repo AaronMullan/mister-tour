@@ -217,7 +217,7 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
           */}
           <Link
             href="/chat"
-            aria-label="Back to the chat"
+            aria-label="Back to the Thread"
             className="text-blue touch-target shrink-0"
           >
             <ChevronLeftIcon size={16} />
@@ -469,7 +469,7 @@ function WhereNext({ days, next }: { days: ChangedDay[]; next: NextChangeset | n
           </Link>
         )}
         <Link href="/chat" className={NEXT_LINK}>
-          Back to the chat
+          Back to the Thread
         </Link>
       </div>
     </div>

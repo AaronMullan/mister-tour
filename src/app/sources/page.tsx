@@ -100,7 +100,7 @@ export default async function SourcesPage() {
       <TourHeader />
 
       <div className="bg-panel border-blue px-gutter flex items-center gap-3 border-b-2 pt-4.5 pb-4">
-        <Link href="/chat" aria-label="Back to the chat" className="text-blue shrink-0">
+        <Link href="/chat" aria-label="Back to the Thread" className="text-blue shrink-0">
           <ChevronLeftIcon size={16} />
         </Link>
         <div className="min-w-0">

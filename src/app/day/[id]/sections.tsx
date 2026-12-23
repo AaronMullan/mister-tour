@@ -134,6 +134,26 @@ export function Contact({ contact }: { contact: SheetContact }) {
 }
 
 /**
+ * An address as a link to a map (M3-15) — at a load-in it is the most useful link on the page, and
+ * it sat beside `tel:` numbers as plain text.
+ *
+ * **`maps.apple.com`, because it is the one URL that opens on every device without asking which.**
+ * On an iPhone or a Mac it opens Maps; anywhere else Apple serves its web map. Measured with curl on
+ * 2026-12-22: an Android Chrome and a Windows Chrome user agent were each answered `301` to
+ * `maps.apple.com/search?query=…`, a page titled "Search - Apple Maps". `geo:` was the other
+ * candidate and is the neutral one on paper, but it is an Android scheme and Safari has no handler
+ * for it (UNVERIFIED: not driven on a device). What this costs: an Android reader gets Apple's web
+ * map rather than the Google Maps app (UNVERIFIED as well). Swapping provider is this one line.
+ *
+ * No class of its own, like `Contact`'s `tel:` link: both take the blue every `a` gets in
+ * `globals.css` (read on `next dev`: `rgb(127, 163, 192)` on each, over `ink` body text). The visible
+ * text is left as typed, as the phone number is.
+ */
+export function MapLink({ address }: { address: string }) {
+  return <a href={`https://maps.apple.com/?q=${encodeURIComponent(address)}`}>{address}</a>;
+}
+
+/**
  * The dialable part of a typed-in phone number.
  *
  * **An extension is cut off rather than folded in**, which is the whole reason this is not one

@@ -1,5 +1,6 @@
 import type { TravelMode } from "@/lib/supabase/types";
 import type { ReadinessSlot, ReadinessState, Requirement } from "@/lib/tour/readiness";
+import { REQUIREMENTS } from "@/lib/tour/readiness";
 
 /**
  * The five marks on the end of a Tour view row (M2-44) — is this Day ready, and if not, where.
@@ -278,6 +279,21 @@ const GLYPH: Record<Exclude<Requirement, "travel">, Glyph> = {
   assigned: PEOPLE,
 };
 
+/**
+ * How a requirement is named in the sheet and in the legend. `assigned` is `CONTEXT.md`'s word rather
+ * than "who is on what", the same choice `readinessSentence` makes and for the same reason: it
+ * survives being put in a column. Moved here from `readiness-sheet.tsx` by M3-15 so the legend,
+ * which is server-rendered, can read it: a value exported from a `"use client"` module reaches a
+ * Server Component as a client reference, not as the object.
+ */
+export const REQUIREMENT_LABEL: Record<Requirement, string> = {
+  travel: "Travel",
+  accommodation: "Hotel",
+  schedule: "Schedule",
+  venue: "Venue",
+  assigned: "Assigned",
+};
+
 /** Exported so the sheet's rows are tinted by the same table the marks are (M2-51). */
 export const TONE: Record<ReadinessState, string> = {
   missing: "text-faint",
@@ -409,5 +425,72 @@ export function ReadinessCluster({ slots, dayId }: { slots: ReadinessSlot[]; day
         </span>
       ))}
     </span>
+  );
+}
+
+/**
+ * What the marks mean, folded under the Day list for a reader who has them (M3-15).
+ *
+ * Raised in a walkthrough on 2026-12-11: five glyphs in three colours with nothing saying what any
+ * of them is, or that the cluster opens the sheet. A `<details>` rather than a one-time hint, so it
+ * needs no stored state to remember being dismissed and is still there the second time somebody
+ * wonders; closed by default, so the rows keep the screen. The glyphs are the marks themselves at
+ * the row's own size, drawn hollow in `faint` for the key and then once per state. Travel is drawn
+ * once per mode, from `MODE`'s own keys, because a row draws its travel mark as the way the party
+ * travels and a key showing only the plane would not explain a van (PR #114's review).
+ *
+ * `print:hidden`, on the cluster's own argument: the printed list carries no marks to explain.
+ */
+const TRAVEL_MODES = Object.keys(MODE) as TravelMode[];
+
+export function ReadinessLegend() {
+  const states: { state: ReadinessState; label: string }[] = [
+    { state: "done", label: "Done" },
+    { state: "partial", label: "Half done" },
+    { state: "missing", label: "Missing" },
+  ];
+
+  return (
+    <details className="px-gutter py-4 print:hidden">
+      <summary className="font-label border-rule text-blue text-12 tracking-16 inline-block cursor-pointer list-none border px-2 py-1 font-medium uppercase [&::-webkit-details-marker]:hidden">
+        What the marks mean
+      </summary>
+
+      <div className="text-ink-soft text-14 mt-3 flex flex-col gap-3">
+        <ul className="flex flex-wrap gap-x-4 gap-y-2">
+          {REQUIREMENTS.map((requirement) => (
+            <li key={requirement} className="flex items-center gap-1.5">
+              {(requirement === "travel" ? TRAVEL_MODES : [null]).map((mode) => (
+                <ReadinessMark
+                  key={mode ?? "none"}
+                  requirement={requirement}
+                  state="missing"
+                  mode={mode}
+                  id={`ko-legend-${requirement}-${mode ?? "none"}`}
+                />
+              ))}
+              {REQUIREMENT_LABEL[requirement]}
+            </li>
+          ))}
+        </ul>
+        <ul className="flex flex-wrap gap-x-4 gap-y-2">
+          {states.map(({ state, label }) => (
+            <li key={label} className="flex items-center gap-1.5">
+              <ReadinessMark
+                requirement="schedule"
+                state={state}
+                mode={null}
+                id={`ko-legend-state-${state}`}
+              />
+              {label}
+            </li>
+          ))}
+        </ul>
+        <p className="text-dim text-13 text-pretty">
+          No mark means it doesn&rsquo;t apply to that day. Tap a row&rsquo;s marks to see what is
+          missing.
+        </p>
+      </div>
+    </details>
   );
 }

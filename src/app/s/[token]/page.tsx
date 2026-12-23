@@ -21,7 +21,7 @@ import {
 
 import { LockIcon } from "../../icons";
 import { Schedule } from "../../day/[id]/schedule";
-import { Contact, Section, SectionHeading } from "../../day/[id]/sections";
+import { Contact, MapLink, Section, SectionHeading } from "../../day/[id]/sections";
 
 /**
  * The Share Link view (M1c-08) — `design/ShareLink.dc.html`, and the only screen in the app read by
@@ -217,7 +217,9 @@ export default async function ShareLinkPage({ params }: PageProps<"/s/[token]">)
       */}
       {address ? (
         <Section label="Venue">
-          <p className="text-15 text-pretty">{address}</p>
+          <p className="text-15 text-pretty">
+            <MapLink address={address} />
+          </p>
           {contacts.map((contact) => (
             <Contact key={contact.id} contact={contact} />
           ))}

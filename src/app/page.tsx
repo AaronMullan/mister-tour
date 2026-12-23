@@ -28,6 +28,7 @@ import {
 import { canAdminTour } from "@/lib/tour/source";
 import { type DayViewStamps, changedSince, lastViewedAt } from "@/lib/tour/day-view";
 
+import { ReadinessLegend } from "./readiness-marks";
 import { ReadinessSheetProvider } from "./readiness-sheet";
 import { signOut } from "./auth/actions";
 import { DayRow } from "./day-row";
@@ -357,6 +358,9 @@ export default async function TourPage() {
           readiness={readiness}
         />
       )}
+
+      {/* Only for a reader whose rows carry marks: a crew reader's list has none to explain. */}
+      {readiness.size > 0 && <ReadinessLegend />}
 
       {/*
         Below the days and not above them, asked for directly: "notes on the main page should be
