@@ -10,6 +10,7 @@ import type {
 } from "@/lib/supabase/types";
 import { CHANGESET_TARGETS } from "@/lib/supabase/types";
 import {
+  calendarDateIn,
   matchLocalDateTime,
   parseCalendarDate,
   wallTimeLabel,
@@ -888,6 +889,13 @@ function heading(rows: GroundingRows, now: Date): string {
     field(null, [
       ["context_built_at", now.toISOString()],
       ["today", today ? (todayDate(days, today) ?? null) : null],
+      /*
+       * Only where no Day is today, so the heading every in-run extraction is graded on is
+       * unchanged. Without it the one date a model could read off this heading was the UTC date of
+       * `context_built_at`, which is already tomorrow on a California evening: "lobby call
+       * tomorrow" typed the night before the first Day went on the second Day (M2-87, #117).
+       */
+      ...(today ? [] : localDateFields(days, now)),
     ]),
     /*
      * Only where there are dates to point at. A Tour with no `starts_on`, no `ends_on` and no Days
@@ -904,11 +912,42 @@ function heading(rows: GroundingRows, now: Date): string {
       : starts || ends
         ? [
             "",
-            "No Day on this Tour is today. A relative date in a Source resolves against the dates",
-            "above, not against the day you are reading it.",
+            "No Day on this Tour is today. `local_date` is the date where the Tour is as this was",
+            "built. A relative date in an email resolves against the dates above, not against the",
+            "day you are reading it.",
           ]
         : ["", "This Tour has no dates and no Days. Nothing here anchors a relative date."]),
   ].join("\n");
+}
+
+/**
+ * The date where the tour is: in the zone of the next Day if the run has not reached today,
+ * otherwise the last Day's (PR #96's review, for questions; M2-87, #117, for extraction). Null for
+ * a Tour with no Days, which has no zone to read a date in.
+ *
+ * During the run the heading's own `today` already answers, and this agrees with it. It is the
+ * reader's date and not a Day: the evening before a run it is the day before the first Day.
+ */
+export function localDate(
+  days: readonly { date: string; timezone: string }[],
+  now: Date,
+): { date: string; zone: string } | null {
+  const ordered = [...days].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const next = ordered.find((day) => day.date >= calendarDateIn(day.timezone, now));
+  const zone = (next ?? ordered.at(-1))?.timezone;
+
+  return zone ? { date: calendarDateIn(zone, now), zone } : null;
+}
+
+function localDateFields(days: GroundingDay[], now: Date): [string, FieldValue][] {
+  const local = localDate(days, now);
+
+  return local
+    ? [
+        ["local_date", local.date],
+        ["local_zone", local.zone],
+      ]
+    : [];
 }
 
 /**

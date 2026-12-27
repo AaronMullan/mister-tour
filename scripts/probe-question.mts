@@ -300,6 +300,19 @@ check(
   "# asked on\n\nSat 2026-12-19, in America/Los_Angeles.",
 );
 
+// The extraction side of the same date (M2-87, #117): the heading names it where no Day is today.
+// Mutated so `localDateFields` read `now.toISOString().slice(0, 10)`: the first went red.
+check(
+  "the evening before the run, the heading's local date is the tour's",
+  /local_date=(\S+)/.exec(groundingContext(rows, new Date("2026-09-02T05:00:00Z")).text)?.[1],
+  "2026-09-01",
+);
+check(
+  "during the run, the heading names today and no local date",
+  groundingContext(rows, new Date("2026-09-02T20:00:00Z")).text.includes("local_date="),
+  false,
+);
+
 /* citesOf ------------------------------------------------------------------------------------ */
 
 check("cites read back as written", citesOf([{ label: "Soundcheck", href: `/day/${SHOW}` }]), [
