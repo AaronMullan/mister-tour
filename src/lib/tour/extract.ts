@@ -1552,8 +1552,9 @@ export function repairDoubleEncodedProposals(text: string | undefined): Proposal
  * also told the model never to read the date off `context_built_at`, cost
  * `instruction-names-a-relative-day` and `email-body-names-a-relative-day` placeholder items, so it
  * was cut back. Dropping "null where the Source does not settle which Day" from `ON_DAY` (#110's
- * part c) was tried and changed nothing: 70 of 70 on the seven relative-day cases, against 80 of
- * 80 on the same cases without it. It was left as it was.
+ * part c) was tried and changed nothing: 70 of 70 on the seven relative-day cases at ten runs
+ * each, against 80 of 80 on the same seven without it, where
+ * `undated-email-read-the-day-before` had twenty. It was left as it was.
  */
 const INSTRUCTIONS = [
   "You read one Source — a forwarded email, a tour advance, an itinerary — and propose the changes",

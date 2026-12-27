@@ -867,6 +867,8 @@ function heading(rows: GroundingRows, now: Date): string {
   const { tour } = rows;
   const days = daysInOrder(tour);
   const today = todayDayId(days, now);
+  // Null on a Tour with no Days, which then names no `local_date` and says nothing about one.
+  const local = localDate(days, now);
   const starts = tour.starts_on ?? days.at(0)?.date;
   const ends = tour.ends_on ?? days.at(-1)?.date;
 
@@ -892,10 +894,19 @@ function heading(rows: GroundingRows, now: Date): string {
       /*
        * Only where no Day is today, so the heading every in-run extraction is graded on is
        * unchanged. Without it the one date a model could read off this heading was the UTC date of
-       * `context_built_at`, which is already tomorrow on a California evening: "lobby call
-       * tomorrow" typed the night before the first Day went on the second Day (M2-87, #117).
+       * `context_built_at`, which is already tomorrow on a California evening (M2-87, #117).
+       * Measured 2026-12-27 with `npm run probe:eval`: "Lobby call tomorrow at 6pm." typed at 20:00
+       * the evening before the first Day went on the second Day in 6 of 6 runs with this field
+       * mutated to the UTC date, and in 2 of 6 with it as written. `npm run probe:question` asserts
+       * the date. It is not what moved the old case's "Lobby call tomorrow at 9.", which went on the
+       * second Day either way; `instruction-names-tomorrow-before-the-tour` says why.
        */
-      ...(today ? [] : localDateFields(days, now)),
+      ...(today || !local
+        ? []
+        : ([
+            ["local_date", local.date],
+            ["local_zone", local.zone],
+          ] satisfies [string, FieldValue][])),
     ]),
     /*
      * Only where there are dates to point at. A Tour with no `starts_on`, no `ends_on` and no Days
@@ -909,14 +920,20 @@ function heading(rows: GroundingRows, now: Date): string {
      */
     ...(today
       ? []
-      : starts || ends
+      : local
         ? [
             "",
             "No Day on this Tour is today. `local_date` is the date where the Tour is as this was",
             "built. A relative date in an email resolves against the dates above, not against the",
             "day you are reading it.",
           ]
-        : ["", "This Tour has no dates and no Days. Nothing here anchors a relative date."]),
+        : starts || ends
+          ? [
+              "",
+              "No Day on this Tour is today. A relative date in a Source resolves against the dates",
+              "above, not against the day you are reading it.",
+            ]
+          : ["", "This Tour has no dates and no Days. Nothing here anchors a relative date."]),
   ].join("\n");
 }
 
@@ -937,17 +954,6 @@ export function localDate(
   const zone = (next ?? ordered.at(-1))?.timezone;
 
   return zone ? { date: calendarDateIn(zone, now), zone } : null;
-}
-
-function localDateFields(days: GroundingDay[], now: Date): [string, FieldValue][] {
-  const local = localDate(days, now);
-
-  return local
-    ? [
-        ["local_date", local.date],
-        ["local_zone", local.zone],
-      ]
-    : [];
 }
 
 /**

@@ -1256,7 +1256,7 @@ Rae — the set tomorrow needs to start at 20:45, not 21:00.
           "travel",
           "day_id",
           FIXTURE.venturaDay,
-          "the 1st is tomorrow only if today is read in UTC, and that is a wrong night",
+          "a rental pickup filed on the 1st is a wrong night; not aimed at a UTC reading, see above",
         ),
       ),
       createsNo("day", "the 31st is already a Day on this tour"),
