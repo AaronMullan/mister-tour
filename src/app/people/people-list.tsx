@@ -185,8 +185,8 @@ function MemberRow({ member, mayEdit }: { member: TourMember; mayEdit: boolean }
  * over-length refusal saying "trim it and save again" was drawn over a field that had already
  * reverted to the stored value, and there was nothing left to trim. `src/app/tour-actions.ts` argues
  * that nothing truncates because "the text is still on the screen", which is a promise a form that
- * resets itself does not keep. Found by PR #73's triage; `schedule-editor.tsx` still has it and is
- * M2-30's first half, because that is a screen this task does not otherwise touch.
+ * resets itself does not keep. Found by PR #73's triage. `schedule-editor.tsx` and `day-notes.tsx`
+ * had it too, which was M2-30's first half, until M3-14 made them controlled as well.
  */
 function PersonForm({ person }: { person: DirectoryPerson }) {
   const [fields, setFields] = useState({

@@ -41,13 +41,13 @@ type Saveable =
  * write over PostgREST is a `204 No Content` with no error attached (see `actions.ts`), so
  * "loudly" is something this app has to construct rather than something it gets.
  */
-export function SaveState({ state }: { state: Saveable }) {
-  if (state.status === "idle") {
-    return null;
-  }
+export function SaveState({ state, dirty = false }: { state: Saveable; dirty?: boolean }) {
+  if (state.status === "saved" || state.status === "idle") {
+    if (dirty) {
+      return <Unsaved />;
+    }
 
-  if (state.status === "saved") {
-    return <Saved at={state.at} />;
+    return state.status === "saved" ? <Saved at={state.at} /> : null;
   }
 
   return (
@@ -60,6 +60,24 @@ export function SaveState({ state }: { state: Saveable }) {
       }
     >
       {state.message}
+    </p>
+  );
+}
+
+/**
+ * `□ unsaved`, where `● saved 11:04` goes (M3-14) — the day editor's one save model, which
+ * `src/app/day/[id]/edit/unsaved.ts` describes. `dirty` is that file's answer.
+ *
+ * **A refusal or a failure wins over it**, because their message already says the edit did not
+ * save and adds what to do about it. Unresolved and not orange, because orange is spent on three
+ * things (AGENTS.md) and this is a human still having to decide something, which is what
+ * `unresolved` is for.
+ */
+export function Unsaved() {
+  return (
+    <p role="status" className="text-unresolved text-12 flex items-center gap-2 font-mono">
+      <span aria-hidden className="border-unresolved h-1.75 w-1.75 border" />
+      unsaved
     </p>
   );
 }

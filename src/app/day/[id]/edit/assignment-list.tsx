@@ -12,6 +12,7 @@ import {
   unassignFromBooking,
   unassignFromTravel,
 } from "./actions";
+import { useUnsaved } from "./unsaved";
 import { IDLE, type WriteState } from "./write-state";
 
 /**
@@ -221,9 +222,19 @@ function AddAssignment({
     },
     IDLE,
   );
+  const {
+    form: trackForm,
+    dirty,
+    onChange: trackChange,
+  } = useUnsaved(state, state.status === "saved");
 
   return (
-    <form action={formAction} className="flex flex-col gap-1 pt-1">
+    <form
+      ref={trackForm}
+      action={formAction}
+      onChange={trackChange}
+      className="flex flex-col gap-1 pt-1"
+    >
       <div className="flex flex-wrap items-center gap-2">
         <input type="hidden" name="day_id" value={dayId} />
         <input type="hidden" name={spec.parent} value={parentId} />
@@ -265,7 +276,7 @@ function AddAssignment({
           {pending ? "Adding" : "Add"}
         </button>
       </div>
-      <SaveState state={state} />
+      <SaveState state={state} dirty={dirty} />
     </form>
   );
 }

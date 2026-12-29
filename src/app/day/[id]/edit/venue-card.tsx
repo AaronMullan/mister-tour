@@ -9,6 +9,7 @@ import type { EditorVenueContact } from "@/lib/tour/day-editor";
 
 import { addVenueContact, removeVenueContact, saveVenue } from "./actions";
 import { useTouched } from "./touched";
+import { useUnsaved } from "./unsaved";
 import { IDLE, type WriteState } from "./write-state";
 
 /**
@@ -88,9 +89,8 @@ export function VenueCard({
               could, which is AGENTS.md's widening rule landing two sections down the same screen.
               Anybody tempted to put the "detail" helper back: the two differ exactly here.
             */}
-            No venue linked. {place ? `The day is in ${place}.` : "Nowhere named yet."} Linking one
-            means choosing from every venue the organization holds, which is a screen this app does
-            not have yet.
+            No venue linked{place ? ` — the day is in ${place}` : ""}. One can&rsquo;t be linked
+            from here yet.
           </p>
         )}
       </div>
@@ -120,6 +120,11 @@ const LABEL = "font-label text-dim text-11 tracking-16 uppercase";
  * It costs the divergence `day-city.tsx` records, and the zone is where it shows. Driven on
  * `next dev`: `america/los_angeles` saved, the row read `America/Los_Angeles`, and the box kept the
  * lower-case spelling until the next load.
+ *
+ * **The name and the city are not fields here**, which the on-screen hint said in full until M3-14
+ * cut it to a line. They say which Venue this is, so changing one is choosing a different Venue —
+ * the picker the card's own comment declines to build. A Venue belongs to the organization, so the
+ * line that stayed is the one a reader needs: what is typed here is inherited by the next run.
  */
 function VenueFields({
   dayId,
@@ -151,6 +156,11 @@ function VenueFields({
   const [capacity, setCapacity] = useState(venue.capacity === null ? "" : String(venue.capacity));
   const [timezone, setTimezone] = useState(venue.timezone ?? "");
   const [notes, setNotes] = useState(venue.notes ?? "");
+  const {
+    form: trackForm,
+    dirty,
+    onChange: trackChange,
+  } = useUnsaved(state, state.status === "saved");
 
   const addressField = useId();
   const capacityField = useId();
@@ -159,9 +169,13 @@ function VenueFields({
 
   return (
     <form
+      ref={trackForm}
       action={formAction}
       onFocus={touched.onFocus}
-      onChange={touched.onChange}
+      onChange={(event) => {
+        touched.onChange(event);
+        trackChange();
+      }}
       className="flex flex-col gap-2.5"
     >
       <input type="hidden" name="day_id" value={dayId} />
@@ -238,16 +252,13 @@ function VenueFields({
 
       <div className="flex flex-wrap items-center gap-4">
         <button type="submit" disabled={pending} className={BUTTON}>
-          {pending ? "Saving" : "Save venue"}
+          {pending ? "Saving" : "Save"}
         </button>
-        <SaveState state={state} />
+        <SaveState state={state} dirty={dirty} />
       </div>
 
       <p className="text-dim text-13 text-pretty">
-        A venue belongs to the organization and outlives this tour, so what is typed here is what
-        the next run — and every advance read against it — will inherit. The name and the city are
-        not editable from a day: those say which venue this is, and changing one is choosing a
-        different venue.
+        The venue outlives this tour: the next run here inherits what is typed.
       </p>
     </form>
   );
@@ -368,6 +379,12 @@ function ContactRow({ dayId, contact }: { dayId: string; contact: EditorVenueCon
  * `selected` attribute a form reset restores for a controlled `<select>` — the measurement is in
  * AGENTS.md and the worked example is `travel-editor.tsx`. Keying it on the value instead would
  * remount it on every press of an arrow key.
+ *
+ * **The pool is everyone this reader can already see**: colleagues across every Tour, and the
+ * contacts at Venues they can read (`visibleDirectory`). Until M3-14 the hint also said that
+ * somebody on file nowhere has to be created on the PEOPLE screen, and that this puts them on a
+ * Tour, where a promoter's box office does not belong. That is still true and is now only here: the
+ * empty state below links to PEOPLE when there is nobody at all to offer.
  */
 function AddContact({ dayId, candidates }: { dayId: string; candidates: DirectoryOption[] }) {
   const personField = useId();
@@ -391,9 +408,19 @@ function AddContact({ dayId, candidates }: { dayId: string; candidates: Director
     },
     IDLE,
   );
+  const {
+    form: trackForm,
+    dirty,
+    onChange: trackChange,
+  } = useUnsaved(state, state.status === "saved");
 
   return (
-    <form action={formAction} className="flex flex-col gap-1 pt-1">
+    <form
+      ref={trackForm}
+      action={formAction}
+      onChange={trackChange}
+      className="flex flex-col gap-1 pt-1"
+    >
       <div className="flex flex-wrap items-center gap-2">
         <input type="hidden" name="day_id" value={dayId} />
         <label htmlFor={personField} className="sr-only">
@@ -430,13 +457,10 @@ function AddContact({ dayId, candidates }: { dayId: string; candidates: Director
           {pending ? "Adding" : "Add"}
         </button>
       </div>
-      <SaveState state={state} />
+      <SaveState state={state} dirty={dirty} />
 
       <p className="text-dim text-13 text-pretty">
-        The list is everybody you can already see — your colleagues across every tour, and the
-        contacts at the venues you can read. Somebody who is on file nowhere has to be created on
-        the people screen first, and that puts them on a tour, which a promoter&rsquo;s box office
-        should not be.
+        Everyone you can already see, on any tour or venue.
       </p>
     </form>
   );

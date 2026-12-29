@@ -30,6 +30,7 @@ import { ScheduleEditor } from "./schedule-editor";
 import { ShareLinks } from "./share-links";
 import { TravelEditor } from "./travel-editor";
 import { VenueCard, type DirectoryOption } from "./venue-card";
+import { LeaveGuard } from "./unsaved";
 import { VisibilityToggle } from "./visibility-toggle";
 
 /**
@@ -221,8 +222,16 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
         }
       : null;
 
+  /*
+   * **The whole width of a desktop, where every other screen is a phone column — on purpose**, and
+   * the owner's call on 2026-12-29 (M3-14). This is where a tour manager does the advancing, at a
+   * laptop with an email open beside it. `design/DayEditor.dc.html` is drawn at 1280×900, and the
+   * schedule's six columns and the rail both need the room. Below `md` it is a phone screen like the
+   * rest (`DayRail` says how).
+   */
   return (
     <div className="flex min-h-dvh flex-col md:flex-row">
+      <LeaveGuard />
       <DayRail days={days} currentId={day.id} tourName={day.tour?.name ?? null} />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -329,10 +338,11 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
         */}
         <div className="border-rule-soft border-t px-7 py-5">
           {sandbox ? (
-            <p className="text-dim text-14 max-w-125 text-pretty">
-              Share Links are off in the demo. One is a public link on this site, and in the demo it
-              would serve whatever was pasted to anybody holding it.
-            </p>
+            /*
+              Off because a Share Link is public, and in the demo it would serve whatever a visitor
+              pasted to anybody holding it (ADR 0007).
+            */
+            <p className="text-dim text-14 text-pretty">Share links are off in the demo.</p>
           ) : (
             <ShareLinks dayId={id} links={shareLinks} />
           )}
@@ -524,8 +534,7 @@ function HotelCard({
             </p>
             {datedElsewhere && (
               <p className="text-unresolved text-14 text-pretty">
-                Filed on this day, but its dates — {stayDates[0]} to {stayDates[1]} — do not include
-                this night, so the sheet does not show it here.
+                Its dates, {stayDates[0]} to {stayDates[1]}, miss this night, so the sheet skips it.
               </p>
             )}
 
@@ -542,9 +551,8 @@ function HotelCard({
                     {filedDate
                       ? `${weekdayLabel(filedDate)} ${dayAndMonthLabel(filedDate)}`
                       : "another day"}
-                  </Link>{" "}
-                  and covers this night. Edit it there — a change to it changes every night of the
-                  stay.
+                  </Link>
+                  , which covers this night. Edit it there.
                 </p>
               </div>
             ) : (

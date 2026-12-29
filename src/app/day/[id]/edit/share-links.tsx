@@ -2,10 +2,13 @@
 
 import { useActionState } from "react";
 
+import { Unsaved } from "@/components/save-state";
+
 import type { AdminShareLink, ShareLinkState } from "@/lib/tour/share-admin";
 
 import { mintShareLink, revokeShareLink } from "./share-actions";
 import { MINT_IDLE, REVOKE_IDLE, SHARE_LINK_DAYS } from "./share-state";
+import { useUnsaved } from "./unsaved";
 
 /**
  * The admin's Share Link block in the day editor (M1c-08).
@@ -29,6 +32,11 @@ import { MINT_IDLE, REVOKE_IDLE, SHARE_LINK_DAYS } from "./share-state";
  */
 export function ShareLinks({ dayId, links }: { dayId: string; links: AdminShareLink[] }) {
   const [minted, mintAction, minting] = useActionState(mintShareLink, MINT_IDLE);
+  const {
+    form: trackForm,
+    dirty,
+    onChange: trackChange,
+  } = useUnsaved(minted, minted.status === "minted");
 
   return (
     <section className="flex flex-col gap-2.5">
@@ -40,13 +48,17 @@ export function ShareLinks({ dayId, links }: { dayId: string; links: AdminShareL
       </div>
 
       <div className="bg-card border-rule-soft flex flex-col gap-3.5 border px-4 py-3.5">
-        <p className="text-dim text-14 max-w-125 text-pretty">
-          A link to this day&rsquo;s sheet for somebody with no account — a promoter, a venue, a
-          driver. They see the schedule, the room and who to call, and never the hotel or the
-          travel. Links last {SHARE_LINK_DAYS} days and you can withdraw one at any time.
+        <p className="text-dim text-14 text-pretty">
+          This day for someone with no account, for {SHARE_LINK_DAYS} days. Never the hotel or
+          travel.
         </p>
 
-        <form action={mintAction} className="flex flex-wrap items-center gap-2.5">
+        <form
+          ref={trackForm}
+          action={mintAction}
+          onChange={trackChange}
+          className="flex flex-wrap items-center gap-2.5"
+        >
           <input type="hidden" name="dayId" value={dayId} />
           {/*
             The label is the admin's own note about who this one went to, and it is optional because
@@ -78,6 +90,7 @@ export function ShareLinks({ dayId, links }: { dayId: string; links: AdminShareL
           >
             {minting ? "Creating" : "Create link"}
           </button>
+          {dirty && <Unsaved />}
         </form>
 
         {minted.status === "minted" && <MintedLink url={minted.url} />}

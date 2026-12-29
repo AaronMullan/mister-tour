@@ -10,6 +10,7 @@ import type { EditorTravel } from "@/lib/tour/day-editor";
 import { deleteTravel, saveTravel, setTravelVisibility } from "./actions";
 import { AssignmentList, type Candidate } from "./assignment-list";
 import { useTouched } from "./touched";
+import { useUnsaved } from "./unsaved";
 import { IDLE, type WriteState } from "./write-state";
 import { StaffOnlySwitch } from "./visibility-toggle";
 
@@ -205,6 +206,11 @@ function TravelCard({
     IDLE,
   );
   const [removeState, removeAction, removing] = useActionState(deleteTravel, IDLE);
+  const {
+    form: trackForm,
+    dirty,
+    onChange: trackChange,
+  } = useUnsaved(state, state.status === "saved");
   /*
    * CONTROLLED, AND THE REASON IS A DEFECT MEASURED ON THIS CARD RATHER THAN A PREFERENCE.
    *
@@ -267,17 +273,21 @@ function TravelCard({
             }
             caption={
               travel.visibility === "staff"
-                ? "Crew and the artist don't get this leg at all — not a hidden one."
-                : "Everyone on the tour can read this leg."
+                ? "Crew and the artist don't get it at all."
+                : "Everyone on the tour sees this leg."
             }
           />
         )}
       </div>
 
       <form
+        ref={trackForm}
         action={formAction}
         onFocus={touched.onFocus}
-        onChange={touched.onChange}
+        onChange={(event) => {
+          touched.onChange(event);
+          trackChange();
+        }}
         className="flex flex-col gap-2.5"
       >
         <input type="hidden" name="day_id" value={dayId} />
@@ -431,11 +441,11 @@ function TravelCard({
             disabled={pending}
             className="font-label border-rule text-blue text-12 tracking-16 h-9 cursor-pointer border px-3 font-medium uppercase"
           >
-            {pending ? "Saving" : travel ? "Save" : "Add leg"}
+            {pending ? "Saving" : travel ? "Save" : "Add"}
           </button>
         </div>
 
-        <SaveState state={state} />
+        <SaveState state={state} dirty={dirty} />
       </form>
 
       {travel && (
