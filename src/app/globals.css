@@ -367,9 +367,9 @@
 
   /*
    * Nothing that is only there to be pressed. The sticky action bar and the back chevron each
-   * carry `print:hidden` where they are declared; what is left for this block is the Tour view's
-   * tab bar, which is navigation rather than content and has no single element to hang a utility
-   * on.
+   * carry `print:hidden` where they are declared; what is left for this block is the tab bar —
+   * the Tour view's, and since M3-13 the Day Sheet's, which is the one this rule matters for — which
+   * is navigation rather than content and has no single element to hang a utility on.
    */
   nav[aria-label="Sections"] {
     display: none;

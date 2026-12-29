@@ -92,9 +92,35 @@ export type TourTab = (typeof TABS)[number]["id"];
 
 const TAB_LAYOUT = "flex h-14 grow flex-col items-center justify-center gap-0.75";
 
-export function TourNav({ current }: { current: TourTab }) {
+/**
+ * Two props for the Day Sheet, the one caller that is inside a tab rather than on it (M3-13).
+ *
+ * **`within`**: the Day Sheet belongs to DAYS without being the page DAYS links to, so the tab is
+ * marked current as `aria-current="true"` (the current item of a set) rather than `"page"`, which
+ * would tell a screen reader that pressing it goes nowhere.
+ *
+ * **`spacer`**: the bar is pushed to the foot of a short screen by `mt-auto`. The Day Sheet already
+ * has an `mt-auto` above it, on its sticky action bar, and two auto margins in one flex column
+ * share the free space between them — which would open a gap between that bar and this one. So
+ * there the action bar does the pushing and this bar follows it. Chosen from a table rather than
+ * overridden from outside, because `cn` does not merge conflicting classes.
+ */
+const NAV_SPACER = { true: "mt-auto", false: "" } as const;
+
+export function TourNav({
+  current,
+  within = false,
+  spacer = true,
+}: {
+  current: TourTab;
+  within?: boolean;
+  spacer?: boolean;
+}) {
   return (
-    <nav aria-label="Sections" className="border-rule bg-panel mt-auto flex items-stretch border-t">
+    <nav
+      aria-label="Sections"
+      className={cn("border-rule bg-panel flex items-stretch border-t", NAV_SPACER[`${spacer}`])}
+    >
       {TABS.map(({ id, label, Icon, href }, index) => {
         const divider = index < TABS.length - 1 && "border-rule-soft border-r";
         const contents = (
@@ -108,7 +134,7 @@ export function TourNav({ current }: { current: TourTab }) {
           <Link
             key={label}
             href={href}
-            aria-current={id === current ? "page" : undefined}
+            aria-current={id === current ? (within ? "true" : "page") : undefined}
             className={cn(TAB_LAYOUT, divider, id === current ? "text-blue" : "text-ink-soft")}
           >
             {contents}

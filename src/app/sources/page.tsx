@@ -25,15 +25,18 @@ import { SourceRow } from "./source-row";
  * admin's Sources on the Tour. The two are not a duplication: one is a Person's exchange with the
  * app, this is the Tour's record.
  *
- * **No tab bar, and a chevron back to `/chat` instead.** `/` and `/chat` are the two screens that
- * render `TourNav`; the day editor and the Changeset review both sit off the tab bar with a back
+ * **No tab bar, and a chevron back to `/chat` instead.** `/`, `/people` and `/chat` render
+ * `TourNav`, and since M3-13 so does the Day Sheet, marking DAYS `aria-current="true"` as the
+ * section it sits in; the day editor and the Changeset review both sit off the tab bar with a back
  * link, and this is the third. (The Changeset review did not actually have one until M2-20 — this
  * paragraph described the convention correctly and one of the three screens did not follow it,
  * which somebody found by approving a queue and being stranded on it. The chevron below is the
  * other half of that: it is a 16px target where the Day Sheet's identical one carries
  * `touch-target`, which M2-20 added to the Changeset review's and left here.) Drawing the bar with
  * CHAT marked `aria-current="page"` on a page that is not `/chat` would tell anybody reading by ear
- * they are somewhere they are not.
+ * they are somewhere they are not. That objection is answerable now — `TourNav`'s `within` marks a
+ * section rather than a page — so it is no longer the reason; M3-13's next slice decides how
+ * Sources is reached, and this paragraph with it.
  *
  * **Read entirely through RLS** (docs/adr/0002). The Tour query is the Tour view's own, so a reader
  * on no Tour reaches the same empty state by the same route.
