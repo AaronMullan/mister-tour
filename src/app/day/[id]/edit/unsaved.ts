@@ -20,19 +20,31 @@ import { useEffect, useId, useState } from "react";
  * inputs are left out, because `changed` (`touched.ts`) is re-rendered after the event this reads
  * on, and the rest never change.
  *
- * **The baseline is read a frame after each answer, not when the request is sent.** React resets a
- * form when its action answers (AGENTS.md has the measurement), and the add forms clear themselves
- * on a save, so the fields are only worth reading once both have happened. A frame later is after
- * that commit. On a save the baseline moves to what is now in the fields; on a refusal it stays, so
- * the edit still reads unsaved under the message. What this costs: a character typed while a save
- * is in flight is folded into the baseline when it lands, and reads as saved when it was not sent.
+ * **On a save the baseline becomes what was sent, read at submit**, so a character typed while the
+ * request is in flight still reads unsaved when it lands — PR #128's review found the first version
+ * reading the baseline after the answer, which folded that character in and let `LeaveGuard` wave
+ * the reader off with it unsent. An add form (`clears`) is the exception: it empties itself on a
+ * save, so its baseline is the emptied fields, read a frame after the answer, once React's own form
+ * reset and the clearing have both committed. On a refusal the baseline stays, so the edit still
+ * reads unsaved under the message, and the fields are re-read a frame later in case the reset moved
+ * one.
+ *
+ * **That reset is why the two +1 checkboxes are keyed on the answer count.** The reset restores a
+ * checkbox to its `defaultChecked`, which React sets only at mount for a controlled one, so a ticked
+ * +1 snapped back in the DOM while state still said ticked. Reproduced on `next dev` from PR #128's
+ * review finding: tick +1 on a saved row, save, type a letter and delete it, and the row read
+ * unsaved with `defaultChecked` false. The same shape AGENTS.md measured for a `<select>`, and the
+ * same fix: a remount on every answer rebuilds the box from state. Writing `defaultChecked` in the
+ * change handler was tried first and broke the add row, whose box was cleared by state while its
+ * `defaultChecked` stayed ticked — it read unsaved straight after an ADD.
  */
-export function useUnsaved(state: { status: string }, saved: boolean) {
+export function useUnsaved(state: { status: string }, saved: boolean, clears = false) {
   // State rather than a ref, so the hook's answer can be read in render — the form arrives
   // through a callback ref, and its arrival is a render like any other.
   const [form, setForm] = useState<HTMLFormElement | null>(null);
   const [baseline, setBaseline] = useState<string | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
+  const [submitted, setSubmitted] = useState<string | null>(null);
 
   useEffect(() => {
     // On mount `state` is the resting value, which is a baseline as much as a save is.
@@ -44,15 +56,19 @@ export function useUnsaved(state: { status: string }, saved: boolean) {
 
       const now = fieldsOf(form);
 
-      if (resting || saved) {
+      if (resting || (saved && (clears || submitted === null))) {
         setBaseline(now);
+      } else if (saved) {
+        setBaseline(submitted);
       }
 
       setCurrent(now);
     });
 
     return () => cancelAnimationFrame(frame);
-  }, [form, state, saved]);
+    // `submitted` is read, not reacted to: it changes at submit, and the answer is what this waits on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form, state, saved, clears]);
 
   const dirty = baseline !== null && current !== null && current !== baseline;
 
@@ -66,6 +82,12 @@ export function useUnsaved(state: { status: string }, saved: boolean) {
     onChange() {
       if (form) {
         setCurrent(fieldsOf(form));
+      }
+    },
+    /** On the `<form>`: what is sent, read before React's reset can move anything. */
+    onSubmit() {
+      if (form) {
+        setSubmitted(fieldsOf(form));
       }
     },
   };

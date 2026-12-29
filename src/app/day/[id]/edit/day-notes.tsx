@@ -33,11 +33,13 @@ export function DayNotes({ dayId, notes }: { dayId: string; notes: string | null
     form: trackForm,
     dirty,
     onChange: trackChange,
+    onSubmit: trackSubmit,
   } = useUnsaved(state, state.status === "saved");
 
   return (
     <form
       ref={trackForm}
+      onSubmit={trackSubmit}
       action={formAction}
       onChange={trackChange}
       className="flex flex-col gap-2.5"

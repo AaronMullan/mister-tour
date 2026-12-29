@@ -226,11 +226,13 @@ function AddAssignment({
     form: trackForm,
     dirty,
     onChange: trackChange,
-  } = useUnsaved(state, state.status === "saved");
+    onSubmit: trackSubmit,
+  } = useUnsaved(state, state.status === "saved", true);
 
   return (
     <form
       ref={trackForm}
+      onSubmit={trackSubmit}
       action={formAction}
       onChange={trackChange}
       className="flex flex-col gap-1 pt-1"

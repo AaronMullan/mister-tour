@@ -192,7 +192,8 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
     form: trackForm,
     dirty,
     onChange: trackChange,
-  } = useUnsaved(state, state.status === "saved");
+    onSubmit: trackSubmit,
+  } = useUnsaved(state, state.status === "saved", !event);
 
   const isSet = event?.kind === "set";
 
@@ -278,6 +279,8 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
         <label className="text-dim text-13 flex cursor-pointer items-center gap-1.5 font-mono">
           <input
             form={formId}
+            // Remounted on every answer, as `kind` is: `unsaved.ts` has the reproduction.
+            key={generation}
             type="checkbox"
             name="day_offset"
             value="1"
@@ -292,7 +295,13 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
         </label>
 
         <div className="flex items-center gap-2">
-          <form ref={trackForm} action={formAction} id={formId} className="contents">
+          <form
+            ref={trackForm}
+            onSubmit={trackSubmit}
+            action={formAction}
+            id={formId}
+            className="contents"
+          >
             <input type="hidden" name="day_id" value={dayId} />
             <input type="hidden" name="changed" value={touched.names} />
             {event && <input type="hidden" name="event_id" value={event.id} />}

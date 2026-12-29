@@ -210,7 +210,8 @@ function TravelCard({
     form: trackForm,
     dirty,
     onChange: trackChange,
-  } = useUnsaved(state, state.status === "saved");
+    onSubmit: trackSubmit,
+  } = useUnsaved(state, state.status === "saved", !travel);
   /*
    * CONTROLLED, AND THE REASON IS A DEFECT MEASURED ON THIS CARD RATHER THAN A PREFERENCE.
    *
@@ -282,6 +283,7 @@ function TravelCard({
 
       <form
         ref={trackForm}
+        onSubmit={trackSubmit}
         action={formAction}
         onFocus={touched.onFocus}
         onChange={(event) => {
@@ -413,6 +415,8 @@ function TravelCard({
           </Field>
           <label className="text-dim text-13 flex h-9 cursor-pointer items-center gap-1.5 font-mono">
             <input
+              // Remounted on every answer, as `mode` is: `unsaved.ts` has the reproduction.
+              key={generation}
               type="checkbox"
               name="arrive_day_offset"
               value="1"

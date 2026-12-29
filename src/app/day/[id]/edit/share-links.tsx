@@ -36,7 +36,8 @@ export function ShareLinks({ dayId, links }: { dayId: string; links: AdminShareL
     form: trackForm,
     dirty,
     onChange: trackChange,
-  } = useUnsaved(minted, minted.status === "minted");
+    onSubmit: trackSubmit,
+  } = useUnsaved(minted, minted.status === "minted", true);
 
   return (
     <section className="flex flex-col gap-2.5">
@@ -55,6 +56,7 @@ export function ShareLinks({ dayId, links }: { dayId: string; links: AdminShareL
 
         <form
           ref={trackForm}
+          onSubmit={trackSubmit}
           action={mintAction}
           onChange={trackChange}
           className="flex flex-wrap items-center gap-2.5"

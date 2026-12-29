@@ -160,6 +160,7 @@ function VenueFields({
     form: trackForm,
     dirty,
     onChange: trackChange,
+    onSubmit: trackSubmit,
   } = useUnsaved(state, state.status === "saved");
 
   const addressField = useId();
@@ -170,6 +171,7 @@ function VenueFields({
   return (
     <form
       ref={trackForm}
+      onSubmit={trackSubmit}
       action={formAction}
       onFocus={touched.onFocus}
       onChange={(event) => {
@@ -412,11 +414,13 @@ function AddContact({ dayId, candidates }: { dayId: string; candidates: Director
     form: trackForm,
     dirty,
     onChange: trackChange,
-  } = useUnsaved(state, state.status === "saved");
+    onSubmit: trackSubmit,
+  } = useUnsaved(state, state.status === "saved", true);
 
   return (
     <form
       ref={trackForm}
+      onSubmit={trackSubmit}
       action={formAction}
       onChange={trackChange}
       className="flex flex-col gap-1 pt-1"
