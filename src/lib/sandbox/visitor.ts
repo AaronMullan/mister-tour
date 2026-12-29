@@ -13,7 +13,10 @@ import type { Database } from "@/lib/supabase/database.types";
  *
  * A failed read answers "not a Sandbox". Every caller uses this to add a line or take a control away,
  * never to grant anything — the database refuses what a visitor may not do regardless — so the cost
- * of that answer is a strip missing from the header, not a door left open.
+ * of that answer is a strip missing from the header, not a door left open. **Not on its own a reason
+ * to offer anything a visitor would lose by**: the account menu withholds sign-out on the JWT's
+ * `is_anonymous` as well as on this (PR #126's review), because a failed read here would otherwise
+ * offer the one action that loses a Sandbox for good.
  */
 export async function sandboxExpiresAt(supabase: SupabaseClient<Database>): Promise<Date | null> {
   const { data, error } = await supabase

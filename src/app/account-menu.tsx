@@ -32,6 +32,11 @@ const MENU_ID = "account-menu";
  * and an author class beats it: measured by adding `flex` to the closed panel, which then read
  * `display: flex` at 358px tall. The layout lives on the `div` inside.
  *
+ * **The panel scrolls itself**, capped at the viewport less the header, because it is fixed and
+ * lists every Tour: page scroll does not move it (PR #126's review). Measured with six extra Tours
+ * in a 390×607 popup: the panel ran 60–595px over 714px of content, and scrolled to its end put
+ * Sign out at 582.
+ *
  * **Keyed on the Tour by `TourHeader`**, so choosing one closes the menu — the Tour view's old
  * switcher stayed open offering the Tour just left until it was keyed the same way. Driven on
  * `next dev` with a second Tour on the local stack: choosing it from `/people` redrew that screen on
@@ -75,7 +80,7 @@ export function AccountMenu({
         id={MENU_ID}
         popover="auto"
         aria-label="Account"
-        className="border-rule bg-panel text-ink inset-auto top-15 right-[max(1.125rem,calc((100vw-42rem)/2+1.125rem))] m-0 w-80 max-w-[calc(100vw-2.25rem)] border p-0 shadow-lg"
+        className="border-rule bg-panel text-ink inset-auto top-15 right-[max(1.125rem,calc((100vw-42rem)/2+1.125rem))] m-0 max-h-[calc(100dvh-4.5rem)] w-80 max-w-[calc(100vw-2.25rem)] overflow-y-auto border p-0 shadow-lg"
       >
         <div className="flex flex-col">
           <Section>

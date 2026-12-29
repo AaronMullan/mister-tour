@@ -58,10 +58,10 @@ import { CalendarIcon, ChatIcon, PersonIcon } from "./icons";
 export async function TourHeader() {
   const supabase = await createServerSupabaseClient();
 
-  const [expiresAt, tours, name, chosenId] = await Promise.all([
+  const [expiresAt, tours, account, chosenId] = await Promise.all([
     sandboxExpiresAt(supabase),
     menuTours(supabase),
-    personName(supabase),
+    accountOf(supabase),
     chosenTourId(),
   ]);
 
@@ -77,11 +77,14 @@ export async function TourHeader() {
         </span>
         <AccountMenu
           key={current?.id ?? "none"}
-          name={name}
+          name={account.name}
           current={current}
           others={tours.filter((tour) => tour.id !== current?.id)}
           sources={sources}
-          sandbox={expiresAt !== null}
+          // The claim as well as the row: `sandboxExpiresAt` answers null when its read fails, which
+          // is a missing strip there and here would offer a visitor the sign-out that loses their
+          // Sandbox for good (PR #126's review). Either one is enough to withhold it.
+          sandbox={account.anonymous || expiresAt !== null}
         />
       </header>
       {expiresAt && (
@@ -116,11 +119,17 @@ async function menuTours(supabase: SupabaseClient<Database>): Promise<MenuTour[]
   return data;
 }
 
-/** The oldest Person on this account, the one `findClaimedPersonId` resolves to. */
-async function personName(supabase: SupabaseClient<Database>): Promise<string | null> {
+/**
+ * Whether the session is anonymous, and the name of the oldest Person on the account — the one
+ * `findClaimedPersonId` resolves to.
+ */
+async function accountOf(
+  supabase: SupabaseClient<Database>,
+): Promise<{ anonymous: boolean; name: string | null }> {
   const { data: auth } = await supabase.auth.getClaims();
+  const anonymous = auth?.claims?.is_anonymous === true;
   const sub = auth?.claims?.sub;
-  if (!sub) return null;
+  if (!sub) return { anonymous, name: null };
 
   const { data, error } = await supabase
     .from("person")
@@ -133,10 +142,10 @@ async function personName(supabase: SupabaseClient<Database>): Promise<string | 
 
   if (error) {
     console.error("[account] could not read the person", error.code, error.message);
-    return null;
+    return { anonymous, name: null };
   }
 
-  return data?.full_name ?? null;
+  return { anonymous, name: data?.full_name ?? null };
 }
 
 /**
