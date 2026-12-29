@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 
 /**
- * The Tour this browser last chose from the switcher on the Tour view (M2-55).
+ * The Tour this browser last chose in the account menu (M2-55; on the Tour view until M3-13).
  *
  * A cookie rather than a `/tour/[id]` route, which was the alternative and was asked: `/chat`,
  * `/people` and `/sources` each open on a Tour of their own choosing, and a route would mean

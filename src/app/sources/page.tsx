@@ -9,7 +9,7 @@ import { canAdminTour } from "@/lib/tour/source";
 import { SOURCE_INBOX_LIMIT, sourceInbox } from "@/lib/tour/source-list";
 
 import { ChevronLeftIcon } from "../icons";
-import { TourHeader } from "../tour-chrome";
+import { TourHeader, TourNav } from "../tour-chrome";
 import { SourceRow } from "./source-row";
 
 /**
@@ -25,18 +25,18 @@ import { SourceRow } from "./source-row";
  * admin's Sources on the Tour. The two are not a duplication: one is a Person's exchange with the
  * app, this is the Tour's record.
  *
- * **No tab bar, and a chevron back to `/chat` instead.** `/`, `/people` and `/chat` render
- * `TourNav`, and since M3-13 so does the Day Sheet, marking DAYS `aria-current="true"` as the
- * section it sits in; the day editor and the Changeset review both sit off the tab bar with a back
- * link, and this is the third. (The Changeset review did not actually have one until M2-20 — this
- * paragraph described the convention correctly and one of the three screens did not follow it,
- * which somebody found by approving a queue and being stranded on it. The chevron below is the
- * other half of that: it is a 16px target where the Day Sheet's identical one carries
- * `touch-target`, which M2-20 added to the Changeset review's and left here.) Drawing the bar with
- * CHAT marked `aria-current="page"` on a page that is not `/chat` would tell anybody reading by ear
- * they are somewhere they are not. That objection is answerable now — `TourNav`'s `within` marks a
- * section rather than a page — so it is no longer the reason; M3-13's next slice decides how
- * Sources is reached, and this paragraph with it.
+ * **Reached from the account menu on every screen with the Tour header, and from `/chat`** (M3-13).
+ * Until then the only way in was a link at the foot of `/chat`. The menu offers it to everybody but a
+ * member, for the reason `/chat` gives for its own link: to a member this page is a sentence saying
+ * no.
+ *
+ * **It carries the tab bar with THREAD as its section**, marked `aria-current="true"` through
+ * `TourNav`'s `within`, the way the Day Sheet sits in DAYS — this is the Thread's full record, and
+ * reached from the menu on `/people` it would otherwise be a screen with one way out, a chevron to a
+ * Thread the reader did not come from. The chevron stays, as the Day Sheet's does, and carries
+ * `touch-target` now, which M2-20 gave the Changeset review's identical one and left off here. The
+ * day editor and the Changeset review keep only their back link: they hold unsaved state, and a tab
+ * bar is a way to leave it by accident (owner, 2026-12-29).
  *
  * **Read entirely through RLS** (docs/adr/0002). The Tour query is the Tour view's own, so a reader
  * on no Tour reaches the same empty state by the same route.
@@ -103,7 +103,11 @@ export default async function SourcesPage() {
       <TourHeader />
 
       <div className="bg-panel border-blue px-gutter flex items-center gap-3 border-b-2 pt-4.5 pb-4">
-        <Link href="/chat" aria-label="Back to the Thread" className="text-blue shrink-0">
+        <Link
+          href="/chat"
+          aria-label="Back to the Thread"
+          className="text-blue touch-target shrink-0"
+        >
           <ChevronLeftIcon size={16} />
         </Link>
         <div className="min-w-0">
@@ -179,6 +183,8 @@ export default async function SourcesPage() {
           </p>
         )}
       </div>
+
+      <TourNav current="chat" within />
     </Screen>
   );
 }
