@@ -129,8 +129,16 @@ export type EvalCase = {
    * case answerable at all. It changes `context_built_at` and `today` in the grounding heading, and
    * with a `today` the heading drops `local_date` and its "No Day on this Tour is today" paragraph
    * (`heading` in `src/lib/tour/grounding.ts`); nothing else in the context depends on the instant.
+   * The harness also writes the Source with this `created_at`, which is what a revision's heading
+   * is built at (M2-88, #119).
    */
   now?: string;
+  /**
+   * The instant the Corrections are typed at, as an ISO string, when it is not `now` (M2-88, #119).
+   * Absent means they are typed at `now`, the same instant as the Source. The Source is written at
+   * `now` either way, so a case with both reads the Source at one instant and its replies at another.
+   */
+  correctedAt?: string;
 };
 
 /* The fixture's records, by the ids `supabase/fixtures/day-sheet.sql` pins ------------------------
@@ -1344,6 +1352,69 @@ Rae — two changes for the 2nd: the set moves to 20:45, and doors move to 18:30
     assertions: [
       updates("event", FIXTURE.setEvent).setting({ starts_at_local: "20:45" }),
       leavesAlone("event", FIXTURE.doorsEvent, "the correction says the doors stay at 19:00"),
+    ],
+  },
+
+  {
+    id: "correction-the-morning-after",
+    about:
+      "A typed relative date read the evening before, and a Correction made the next morning " +
+      "(M2-88, #119). The interview is typed at 20:00 on the 1st for tomorrow, so it is on the " +
+      "2nd; the time is corrected at 08:00 on the 2nd. A revision used to build its heading at " +
+      "the Correction's moment, where `today` is the 2nd and the Source's tomorrow is the 3rd.\n\n" +
+      "Measured 2026-12-29, read back. With the heading at the Correction's moment it went on the " +
+      "3rd in 10 of 10 runs on `8013bcb`, and in 10 of 10 with the shipped wording; with the " +
+      "reply typed at 20:05 on the 1st it went on the 2nd in 5 of 5. With the heading at the " +
+      "Source's `created_at`, 20 of 20.\n\n" +
+      "**Why not the rental pickup M2-87's case uses.** That Source updates the one rental drive " +
+      "on file, and the record ties it to the 31st whatever `today` says: 10 of 10 passed with the " +
+      "Correction's heading. A create has nothing to tie it, so it moves with the heading.",
+    now: "2026-09-01T20:00:00-07:00",
+    correctedAt: "2026-09-02T08:00:00-07:00",
+    source: "Add a radio interview tomorrow at 10am, by phone, 20 minutes.",
+    corrections: ["make it 10:30"],
+    assertions: [
+      creates("event", { starts_at_local: "10:30", day_id: FIXTURE.showDay }),
+      never(
+        createsNoneSaying(
+          "event",
+          "day_id",
+          FIXTURE.offDay,
+          "the Source's tomorrow was the 2nd when it was typed, and a reply the next morning does not move it",
+        ),
+      ),
+    ],
+  },
+
+  {
+    id: "correction-keeps-an-undated-email-out",
+    about:
+      "`undated-email-read-the-day-before` with a Correction about something else. The email's " +
+      "tomorrow is undated, so the first extraction leaves the set out (#110, the owner's " +
+      "decision); a reply about the doors should not bring it back.",
+    known:
+      "**A Correction on an undated email brings its tomorrow back** (M2-89). Raised by PR #121's " +
+      "review. Measured 2026-12-29: the set was moved in 10 of 10 revisions on `8013bcb` with " +
+      "the reply 'also move doors on the 2nd to 18:45', and in 10 of 10 on PR #121 under both of " +
+      "its wordings. With the reply as below, which names no date, 10 of 10 on PR #121. So it is " +
+      "not the dates sentence in `correctionsBlock` and not a date in the reply.",
+    now: "2026-09-01T12:00:00-07:00",
+    source: `From: Nell Okafor <nell@example.test>
+Subject: set time
+
+Rae — the set tomorrow needs to start at 20:45, not 21:00.
+
+— Nell`,
+    corrections: ["also move doors to 18:45"],
+    assertions: [
+      updates("event", FIXTURE.doorsEvent).setting({ starts_at_local: "18:45" }),
+      never(
+        leavesAlone(
+          "event",
+          FIXTURE.setEvent,
+          "the email's tomorrow is still undated after a reply about something else",
+        ),
+      ),
     ],
   },
 

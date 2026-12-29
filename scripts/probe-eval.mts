@@ -526,6 +526,12 @@ async function runOnce(
        * when `created_by` is the writer. The sweep by label takes the cards with the Sources.
        */
       created_by: probe.corrections ? personId : null,
+      /*
+       * A case read at a pinned instant was typed at it, so its Source is written then too. A
+       * revision reads the Source's relative words against `created_at` (M2-88, #119), and
+       * against the real clock that would be December, a long way off the Tour.
+       */
+      ...(probe.now ? { created_at: new Date(probe.now).toISOString() } : {}),
     })
     .select("id")
     .single();
@@ -593,7 +599,7 @@ async function runOnce(
       current = await reviseChangeset(supabase, {
         changesetId: current.changesetId,
         correctionId: written.data.id,
-        now: probe.now ? new Date(probe.now) : new Date(),
+        now: new Date(probe.correctedAt ?? probe.now ?? Date.now()),
         signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
       });
       servers.push(current.servedBy);
