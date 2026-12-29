@@ -33,7 +33,7 @@ export const THREAD_LIMIT = 20;
  * `changeset_correction_id_fkey` and its Source's meter rows through `source`.
  */
 // prettier-ignore
-const THREAD_COLUMNS = "id, created_at, kind, content, about_message_id, typed_answers, answer, answered_as, cites, source(id, kind, label, content, created_at, changeset(id, status, created_at, changeset_item(id, sort_order, operation, target, proposed, status, unsure)), model_call(purpose, status, created_at)), correction(id, content, created_at, changeset(id, status), source(model_call(purpose, status, created_at)))";
+const THREAD_COLUMNS = "id, created_at, kind, content, about_message_id, typed_answers, answer, answered_as, cites, source(id, kind, label, content, created_at, changeset(id, status, created_at, unplaced, changeset_item(id, sort_order, operation, target, proposed, status, unsure)), model_call(purpose, status, created_at)), correction(id, content, created_at, changeset(id, status), source(model_call(purpose, status, created_at)))";
 
 type SourceKind = Database["public"]["Enums"]["source_kind"];
 type ChangesetStatus = Database["public"]["Enums"]["changeset_status"];
@@ -71,6 +71,8 @@ export type CardChangeset =
       toLook: number;
       /** "2 Events · 1 Day", in the order the targets first appear in the Changeset. */
       summary: string;
+      /** What the Source names without a Day the extraction could tell, so it proposed nothing (M2-84). */
+      unplaced: number;
     };
 
 /** What a Correction's card says came of it (M2-64). */
@@ -189,6 +191,7 @@ type Row = {
           id: string;
           status: ChangesetStatus;
           created_at: string;
+          unplaced: string[];
           changeset_item: { status: string; target: ChangesetTarget }[] | null;
         }[]
       | null;
@@ -371,6 +374,7 @@ function changesetOf(
     undecided: items.filter((item) => item.status === "proposed").length,
     toLook: setApproval(items as LookItem[]).toLook,
     summary: summaryOf(items.map((item) => item.target)),
+    unplaced: newest.unplaced.length,
   };
 }
 

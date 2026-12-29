@@ -34,7 +34,13 @@
  */
 import { z } from "zod";
 
-import { ANSWER, resolveProposals } from "@/lib/tour/extract";
+import {
+  ANSWER,
+  MAX_UNPLACED,
+  MAX_UNPLACED_LENGTH,
+  resolveProposals,
+  unplacedOf,
+} from "@/lib/tour/extract";
 import type { GroundingIndex } from "@/lib/tour/grounding";
 
 let failed = 0;
@@ -143,6 +149,7 @@ function wire(target: string, operation: string, onDay: string | null, proposed:
         unsure: false,
       },
     ],
+    unplaced: [],
   };
 }
 const SOUNDCHECK: Pair[] = [
@@ -263,6 +270,7 @@ function list(...items: WireItem[]) {
       proposed: item.proposed,
       unsure: false,
     })),
+    unplaced: [],
   };
 }
 const HOTEL: WireItem = {
@@ -371,6 +379,38 @@ function allProposed(answer: unknown): Record<string, unknown>[] | null {
     "an item/<ref> left unresolved is refused as naming no earlier item",
     reason.includes("which is not an item proposed before this one"),
     reason || JSON.stringify(refused),
+  );
+}
+
+/* What was left out for want of a Day (M2-84) ------------------------------------------------- */
+
+{
+  /*
+   * Required on the wire, as `source_quote` and `unsure` are, so it costs no optional parameter
+   * (`WIRE_ITEM`'s comment). That makes an answer without it a refused answer rather than an empty
+   * list, which is the half worth pinning: a model that leaves the key off fails the call.
+   */
+  const said = ANSWER.safeParse({ ...list(), unplaced: ["soundcheck tomorrow at 4:30"] });
+  check(
+    "unplaced survives the wire",
+    said.success && said.data.unplaced[0] === "soundcheck tomorrow at 4:30",
+    JSON.stringify(said.success ? said.data.unplaced : said.error.issues[0]),
+  );
+  const { unplaced: _dropped, ...without } = list();
+  void _dropped;
+  check("an answer without unplaced is refused", !ANSWER.safeParse(without).success);
+
+  const cut = unplacedOf([" set ", "set", "", "  ", "x".repeat(MAX_UNPLACED_LENGTH + 5)]);
+  check(
+    "unplacedOf trims, drops blanks and repeats, and cuts a long entry",
+    cut.length === 2 && cut[0] === "set" && [...cut[1]].length === MAX_UNPLACED_LENGTH,
+    JSON.stringify(cut.map((each) => [...each].length)),
+  );
+  const many = unplacedOf(Array.from({ length: MAX_UNPLACED + 3 }, (_, at) => `thing ${at}`));
+  check(
+    "unplacedOf keeps no more than changeset_unplaced_size admits",
+    many.length === MAX_UNPLACED,
+    String(many.length),
   );
 }
 

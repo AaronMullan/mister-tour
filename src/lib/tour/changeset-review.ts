@@ -72,7 +72,7 @@ import {
  * `person!source_created_by_fkey(full_name)` or it is a PGRST201, not a result (M2-01).
  */
 export const CHANGESET_REVIEW_COLUMNS = `
-  id, status, created_at, refused, revises_id,
+  id, status, created_at, refused, unplaced, revises_id,
   correction(content, created_at),
   source(id, kind, label, content, created_at, tour(id, name)),
   changeset_item(id, sort_order, operation, target, target_id, proposed, status, applied_at, applied_id, unsure, source_quote)
@@ -110,6 +110,8 @@ export type ReviewChangeset = {
   created_at: string;
   /** Raw jsonb. `refusalsOf` is what turns it into something safe to render — never cast it. */
   refused: unknown;
+  /** What the Source names on a Day the extraction could not tell, so proposed nothing for (M2-84). */
+  unplaced: string[];
   /** The version this one replaced, when a Correction made it (M2-64). */
   revises_id: string | null;
   /** What the reader typed to make this revision. Null for an extraction. */

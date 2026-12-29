@@ -605,7 +605,7 @@ async function runOnce(
       servers.push(current.servedBy);
     }
 
-    result = { items: current.items, refused: current.refused };
+    result = { items: current.items, refused: current.refused, unplaced: current.unplaced };
     quotes = {
       items: current.items.length,
       unsure: current.quotes.unsure,

@@ -56,7 +56,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { repairDoubleEncodedProposals } from "@/lib/tour/extract";
+import { repairDoubleEncodedProposals, repairLooseEnvelope } from "@/lib/tour/extract";
 
 /** The capture, read from disk rather than pasted in, so the fixture is the thing under test. */
 const CAPTURED = readFileSync(
@@ -228,7 +228,112 @@ for (const { what, text, items, why } of CASES) {
   );
 }
 
-console.log(`\n${CASES.length - failed} passed, ${failed} failed`);
+/*
+ * `unplaced` (M2-84) on a repaired answer: inside the string, beside it, or neither. Read off the
+ * value rather than counted, since the item count is the same in all three. Each was aimed by
+ * swapping which one the function prefers and watching the case for the other go red.
+ */
+const UNPLACED_CASES: { what: string; text: string; unplaced: string[] | null }[] = [
+  {
+    what: "unplaced inside the encoded string is kept",
+    text: JSON.stringify({ items: JSON.stringify({ items: [ONE_ITEM], unplaced: ["inside"] }) }),
+    unplaced: ["inside"],
+  },
+  {
+    what: "unplaced beside the encoded string is carried in",
+    text: JSON.stringify({ items: JSON.stringify({ items: [ONE_ITEM] }), unplaced: ["beside"] }),
+    unplaced: ["beside"],
+  },
+  {
+    what: "inside wins over beside",
+    text: JSON.stringify({
+      items: JSON.stringify({ items: [ONE_ITEM], unplaced: ["inside"] }),
+      unplaced: ["beside"],
+    }),
+    unplaced: ["inside"],
+  },
+  {
+    what: "unplaced beside that is not a list is refused",
+    text: JSON.stringify({ items: JSON.stringify({ items: [ONE_ITEM] }), unplaced: "beside" }),
+    unplaced: null,
+  },
+];
+
+let unplacedFailed = 0;
+
+for (const { what, text, unplaced } of UNPLACED_CASES) {
+  const repaired = repairDoubleEncodedProposals(text);
+  const actual = repaired === null ? null : repaired.unplaced;
+  const ok = JSON.stringify(actual) === JSON.stringify(unplaced);
+  if (!ok) unplacedFailed += 1;
+  console.log(
+    `${ok ? "ok  " : "FAIL"} ${what.padEnd(52)} -> ${JSON.stringify(actual)}` +
+      (ok ? "" : `  expected ${JSON.stringify(unplaced)}`),
+  );
+}
+
+failed += unplacedFailed;
+
+/*
+ * `repairLooseEnvelope` (M2-84): the two measured answers, and what it must not take. Aimed by
+ * mutation, each run once: filling `unplaced` over one that is present turned "present and wrong"
+ * red; dropping the `$UPPER_CASE` test turned "lowercase single key" red; peeling in a loop turned
+ * "only one layer" red. "A second unknown key", "bare array" and "empty wrapper" are `ANSWER`
+ * refusing rather than this function, and are here so a looser parse in its place would show.
+ */
+const MISSING_CASES: { what: string; text: string; items: number | null }[] = [
+  { what: "the measured {items: []} is read as nothing left out", text: '{"items":[]}', items: 0 },
+  {
+    what: "an answer with items and no unplaced is read",
+    text: JSON.stringify({ items: [ONE_ITEM] }),
+    items: 1,
+  },
+  {
+    what: "an unplaced that is present and wrong is not replaced",
+    text: JSON.stringify({ items: [], unplaced: "soundcheck" }),
+    items: null,
+  },
+  {
+    what: "a second unknown key is still refused",
+    text: JSON.stringify({ items: [], junk: 1 }),
+    items: null,
+  },
+  { what: "a bare array is not an answer", text: "[]", items: null },
+  {
+    what: "the measured $PARAMETER_VALUE wrapper is peeled",
+    text: JSON.stringify({ $PARAMETER_VALUE: { items: [ONE_ITEM], unplaced: [] } }),
+    items: 1,
+  },
+  {
+    what: "the measured empty wrapper is refused",
+    text: JSON.stringify({ $PARAMETER_VALUE: "" }),
+    items: null,
+  },
+  {
+    what: "a lowercase single key is not a placeholder",
+    text: JSON.stringify({ answer: { items: [ONE_ITEM], unplaced: [] } }),
+    items: null,
+  },
+  {
+    what: "only one layer is peeled",
+    text: JSON.stringify({ $A: { $B: { items: [ONE_ITEM], unplaced: [] } } }),
+    items: null,
+  },
+];
+
+for (const { what, text, items } of MISSING_CASES) {
+  const repaired = repairLooseEnvelope(text);
+  const actual = repaired === null ? null : repaired.items.length;
+  const ok = actual === items && (repaired === null || repaired.unplaced.length === 0);
+  if (!ok) failed += 1;
+  console.log(
+    `${ok ? "ok  " : "FAIL"} ${what.padEnd(52)} -> ${actual === null ? "null" : `${actual} item(s)`}` +
+      (ok ? "" : `  expected ${items === null ? "null" : `${items} item(s)`}`),
+  );
+}
+
+const total = CASES.length + UNPLACED_CASES.length + MISSING_CASES.length;
+console.log(`\n${total - failed} passed, ${failed} failed`);
 
 if (failed > 0) {
   process.exitCode = 1;

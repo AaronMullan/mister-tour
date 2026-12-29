@@ -129,14 +129,14 @@ isOneToOne: false
                   ]
                 },"changeset": {
                   Row: {
-                    "applied_at": string | null,"applied_by": string | null,"correction_id": string | null,"created_at": string,"id": string,"organization_id": string,"refused": NonNullable<Json>,"revises_id": string | null,"source_id": string,"status": Database["public"]['Enums']["changeset_status"],"updated_at": string
+                    "applied_at": string | null,"applied_by": string | null,"correction_id": string | null,"created_at": string,"id": string,"organization_id": string,"refused": NonNullable<Json>,"revises_id": string | null,"source_id": string,"status": Database["public"]['Enums']["changeset_status"],"unplaced": (string)[],"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "applied_at"?: string | null,"applied_by"?: string | null,"correction_id"?: string | null,"created_at"?: string,"id"?: string,"organization_id": string,"refused"?: NonNullable<Json>,"revises_id"?: string | null,"source_id": string,"status"?: Database["public"]['Enums']["changeset_status"],"updated_at"?: string
+                    "applied_at"?: string | null,"applied_by"?: string | null,"correction_id"?: string | null,"created_at"?: string,"id"?: string,"organization_id": string,"refused"?: NonNullable<Json>,"revises_id"?: string | null,"source_id": string,"status"?: Database["public"]['Enums']["changeset_status"],"unplaced"?: (string)[],"updated_at"?: string
                   }
                   Update: {
-                    "applied_at"?: string | null,"applied_by"?: string | null,"correction_id"?: string | null,"created_at"?: string,"id"?: string,"organization_id"?: string,"refused"?: NonNullable<Json>,"revises_id"?: string | null,"source_id"?: string,"status"?: Database["public"]['Enums']["changeset_status"],"updated_at"?: string
+                    "applied_at"?: string | null,"applied_by"?: string | null,"correction_id"?: string | null,"created_at"?: string,"id"?: string,"organization_id"?: string,"refused"?: NonNullable<Json>,"revises_id"?: string | null,"source_id"?: string,"status"?: Database["public"]['Enums']["changeset_status"],"unplaced"?: (string)[],"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -789,7 +789,7 @@ isOneToOne: false
 { Args: { "p_token": string }; Returns: string
                            },
 "create_changeset":
-{ Args: { "p_items": Json,"p_refused"?: Json,"p_source_id": string }; Returns: string
+{ Args: { "p_items": Json,"p_refused"?: Json,"p_source_id": string,"p_unplaced"?: (string)[] }; Returns: string
                            },
 "create_person_invite":
 { Args: { "p_email"?: string,"p_expires_in"?: string,"p_person_id": string }; Returns: {
@@ -819,7 +819,7 @@ isOneToOne: false
 { Args: { "p_day_id": string,"p_viewed_at"?: string }; Returns: boolean
                            },
 "revise_changeset":
-{ Args: { "p_changeset_id": string,"p_correction_id": string,"p_items": Json,"p_refused"?: Json }; Returns: string
+{ Args: { "p_changeset_id": string,"p_correction_id": string,"p_items": Json,"p_refused"?: Json,"p_unplaced"?: (string)[] }; Returns: string
                            },
 "share_link_expires_at":
 { Args: Record<PropertyKey, never>; Returns: string

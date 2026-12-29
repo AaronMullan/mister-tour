@@ -394,7 +394,14 @@ function stateOf(
   switch (changeset.status) {
     case "proposed":
       if (changeset.items === 0) {
-        return { line: "Nothing to change", tone: "text-dim" };
+        /*
+         * Not "Nothing to change" when the Source named something it did not say the Day of
+         * (M2-84): read that way, an undated "soundcheck tomorrow" looks already on file and is
+         * never added. Unresolved, because a human has to decide the Day.
+         */
+        return changeset.unplaced > 0
+          ? { line: "Nothing proposed · no Day given", tone: "text-unresolved" }
+          : { line: "Nothing to change", tone: "text-dim" };
       }
       /*
        * Since M2-65 the routine items stay undecided until WRITE approves them with the set, so

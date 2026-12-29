@@ -204,6 +204,9 @@ function describe(changeset: InboxChangeset): string {
   if (changeset.status === "undone") return `${changes} · correction undone`;
 
   if (changeset.items === 0) {
+    // Ahead of "nothing to change", which an undated "tomorrow" left out would otherwise read as
+    // (M2-84): the Source did name a change, and only which Day it is on is missing.
+    if (changeset.unplaced > 0) return "Nothing proposed — no Day given";
     return changeset.refusals > 0
       ? `Nothing usable — ${changeset.refusals} turned down`
       : "Read, and nothing to change";
