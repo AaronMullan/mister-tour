@@ -1542,6 +1542,19 @@ export function repairDoubleEncodedProposals(text: string | undefined): Proposal
  * eval Source: one version copied `instruction-names-a-relative-day`'s Source in and passed it
  * 5 of 5, and that measures the copy and nothing else. That case stayed `known` until M2-69 fixed
  * it in the schema instead — see `ON_DAY`.
+ *
+ * **Two sentences changed in M2-87 (#117), each measured against its own absence on 2026-12-27.**
+ * The instruction half said "Where `today` is absent, read it as you would an email", so a line
+ * typed the evening before the first Day was dropped: `instruction-names-tomorrow-before-the-tour`
+ * proposed nothing in 10 of 10 on `main`, and 10 of 10 right with `local_date` (`grounding.ts`)
+ * named instead. The email half gained "That `today` is a Day on the Tour does not settle it":
+ * `undated-email-read-the-day-before` went from 1 of 10 to 20 of 20. A wider first wording, which
+ * also told the model never to read the date off `context_built_at`, cost
+ * `instruction-names-a-relative-day` and `email-body-names-a-relative-day` placeholder items, so it
+ * was cut back. Dropping "null where the Source does not settle which Day" from `ON_DAY` (#110's
+ * part c) was tried and changed nothing: 70 of 70 on the seven relative-day cases at ten runs
+ * each, against 80 of 80 on the same seven without it, where
+ * `undated-email-read-the-day-before` had twenty. It was left as it was.
  */
 const INSTRUCTIONS = [
   "You read one Source — a forwarded email, a tour advance, an itinerary — and propose the changes",
@@ -1626,12 +1639,14 @@ const INSTRUCTIONS = [
   "none, and the Tour's dates do not make the word unambiguous, leave what it says happens then out",
   "of what you propose rather than resolving it against `today`: an email forwarded on Friday and",
   'read on Monday means something different by "tomorrow", you cannot tell which, and a change',
-  "that cannot say which Day it is on is not one anybody can approve.",
+  "that cannot say which Day it is on is not one anybody can approve. That `today` is a Day on the",
+  'Tour does not settle it, and neither does a record above that "tomorrow" would land on: you',
+  "still do not know the day the email was written.",
   "",
   'An instruction typed to you — "doors back to 7:30", "lobby call tomorrow at 8" — has no',
   "sender, no headers and nothing forwarded, and was written as this context was built. Its today",
-  'is `today` above and its "tomorrow" is the date after that, whether or not the Tour has a Day',
-  "on it. Where `today` is absent, read it as you would an email.",
+  'is `today` above, or `local_date` where `today` is absent, and its "tomorrow" is the date',
+  "after that, whether or not the Tour has a Day on it.",
   "",
   "A relative date decides which Day a thing is on before anything decides which record it is,",
   "which is why every item states `on_day` before `target_id`.",

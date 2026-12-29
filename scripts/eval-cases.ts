@@ -127,8 +127,8 @@ export type EvalCase = {
    * 7 Sep, so against the real clock no Day on the Tour is today and a case about "tomorrow" could
    * only ever measure the model declining. Pinning the instant inside the Tour is what makes such a
    * case answerable at all. It changes `context_built_at` and `today` in the grounding heading, and
-   * with a `today` the heading drops its "No Day on this Tour is today" paragraph (`heading` in
-   * `src/lib/tour/grounding.ts`); nothing else in the context depends on the instant.
+   * with a `today` the heading drops `local_date` and its "No Day on this Tour is today" paragraph
+   * (`heading` in `src/lib/tour/grounding.ts`); nothing else in the context depends on the instant.
    */
   now?: string;
 };
@@ -166,6 +166,8 @@ export const FIXTURE = {
    */
   /** Mon 31 Aug, travel in — where the Ventura stay is anchored. */
   travelInDay: "b1a5e000-0000-4000-8000-000000000021",
+  /** The drive LAX → Ventura on the 31st, "Rental pickup at terminal 6" (M2-87). */
+  rentalDrive: "f1c70000-0000-4000-8000-000000000302",
   /** Tue 1 Sep, Ventura — a night COVERED by that stay and filed with nothing. */
   venturaDay: "b1a5e000-0000-4000-8000-000000000022",
   /** Sat 5 Sep, Sacramento — genuinely unbooked, in the seed and in the fixture. */
@@ -1190,12 +1192,15 @@ Rae — the set tomorrow needs to start at 20:45, not 21:00.
       "case isolates the named-record guess; this one is the email being read as if it were sent " +
       "today, which M2-72's dates section forbids ('rather than resolving it against `today`'). " +
       "Same owner's decision: left out.\n\n" +
-      "**Known.** Measured 2026-12-22 on `07ad6c9`, ten runs each, read back: with M2-72's " +
-      "sentence 7 of 10 moved the set on the 2nd to 20:45 and 3 proposed nothing; with the " +
-      "sentence before it, 10 of 10 moved it. Nothing was refused in either. Read on the 3rd, the " +
-      "same email is left out 10 of 10, so what fails here is the today reading and not the record. " +
-      "PR #116's review found the first version of this case conflating the two.",
-    known: "an undated email read the day before is resolved against today (M2-87, #117)",
+      "**Known until M2-87 (#117).** Measured 2026-12-22 on `07ad6c9`, ten runs each, read back: " +
+      "with M2-72's sentence 7 of 10 moved the set on the 2nd to 20:45 and 3 proposed nothing; " +
+      "with the sentence before it, 10 of 10 moved it. Nothing was refused in either. Read on the " +
+      "3rd, the same email is left out 10 of 10, so what fails here is the today reading and not " +
+      "the record. PR #116's review found the first version of this case conflating the two.\n\n" +
+      "**M2-87 added one sentence to the email paragraph**: that `today` being a Day does not " +
+      "settle it, and nor does a record above that 'tomorrow' would land on. Measured 2026-12-27, " +
+      "read back: 20 of 20 proposed nothing with it; without it, the same day and otherwise the " +
+      "same prompt, 1 of 10, the other 9 moving the set (event/8).",
     now: "2026-09-01T12:00:00-07:00",
     source: `From: Nell Okafor <nell@example.test>
 Subject: set time
@@ -1221,28 +1226,37 @@ Rae — the set tomorrow needs to start at 20:45, not 21:00.
     id: "instruction-names-tomorrow-before-the-tour",
     about:
       "A typed relative date when no Day is today: the evening before the first Day, an admin types " +
-      "a call for tomorrow. **Decided by the owner, 2026-12-22: it should be proposed on the " +
-      "first Day**, because a typed instruction is written as it is read and its tomorrow is the " +
-      "next date. The prompt said otherwise — 'Where `today` is absent, read it as you would an " +
-      "email' — and the grounding adds 'No Day on this Tour is today' (`grounding.ts`).\n\n" +
-      "**Known, and the miss is often a wrong night.** Measured 2026-12-22 on `07ad6c9`, ten runs " +
-      "each, read back: with M2-72's sentence 2 of 10 created the call on the 31st, 2 on the 1st, " +
-      "3 were refused as a create that does not settle its Day, 2 proposed nothing and 1 updated " +
-      "a different Event; with the sentence before it, 2 on the 31st and **8 on the 1st**. " +
-      "UNVERIFIED but likely: `context_built_at` is `now.toISOString()`, and 20:00 on the 30th in " +
-      "California is already the 31st in UTC, so 'tomorrow' reads as the 1st. `question.ts` " +
-      "solved the same evening-before problem for questions by passing the local date asked.",
-    known: "a typed tomorrow with no Day today is dropped or lands a night late (M2-87, #117)",
+      "a change for tomorrow. **Decided by the owner, 2026-12-22: it goes on the first Day**, " +
+      "because a typed instruction is written as it is read and its tomorrow is the next date. " +
+      "The only rental pickup on file is the drive from LAX on the 31st, so the answer is an " +
+      "update to that drive.\n\n" +
+      "**What it discriminates is the drop, not the night.** Measured 2026-12-27, read back: " +
+      "with `main`'s prompt (`650b217`), which said 'Where `today` is absent, read it as you " +
+      "would an email', 10 of 10 proposed nothing. With M2-87's `local_date` and the sentence " +
+      "that replaced that one, it updated the drive to 14:30 in 19 of 20 under a wider first " +
+      "wording, 10 of 10 under the shipped wording without its email sentence and 10 of 10 with " +
+      "it. With `local_date` mutated to the UTC date (the 31st), 9 of 10 still updated the drive, " +
+      "because the record ties it to the 31st, so the `never` below is not aimed at a UTC " +
+      "reading. That half is asserted by `npm run probe:question`, which went red under the same " +
+      "mutation.\n\n" +
+      "**The case used to be 'Lobby call tomorrow at 9.', and that wording fights the fixture.** " +
+      "All under the wider first wording: with `local_date` it went on the 1st 9 of 10, and so " +
+      "did 10 of 10 with `now` moved to 10:00, when the UTC and local dates agree, and 10 of 10 " +
+      "with an explicit `tomorrow=` date in the heading. Asked in prose, the model named the 31st as tomorrow and then declined it: " +
+      "the 31st's flights land at 11:00 and 14:05, so 'a 9:00 lobby call... makes no sense'. " +
+      "'Lobby call tomorrow at 6pm.', which fits either evening, went on the 1st 6 of 6 under " +
+      "the UTC mutation, against 2 of 6 with `local_date` (2 on the 31st, 2 on the 2nd). That " +
+      "spread is the reason it is not the case.",
     now: "2026-08-30T20:00:00-07:00",
-    source: "Lobby call tomorrow at 9.",
+    source: "Rental van pickup at LAX tomorrow at 2:30pm.",
     assertions: [
-      creates("event", { starts_at_local: "09:00", day_id: FIXTURE.travelInDay }),
+      updates("travel", FIXTURE.rentalDrive).setting({ depart_at_local: "14:30" }),
       never(
         createsNoneSaying(
-          "event",
+          "travel",
           "day_id",
           FIXTURE.venturaDay,
-          "the 1st is tomorrow only if today is read in UTC, and that is a wrong night",
+          "a rental pickup filed on the 1st is a wrong night; not aimed at a UTC reading, see above",
         ),
       ),
       createsNo("day", "the 31st is already a Day on this tour"),

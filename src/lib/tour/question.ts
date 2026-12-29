@@ -6,12 +6,7 @@ import { z } from "zod";
 import type { Database } from "@/lib/supabase/database.types";
 import type { ChangesetTarget, ModelCallStatus } from "@/lib/supabase/types";
 import { CHANGESET_TARGETS } from "@/lib/supabase/types";
-import {
-  calendarDateIn,
-  dayAndMonthLabel,
-  parseCalendarDate,
-  weekdayLabel,
-} from "@/lib/tour/dates";
+import { dayAndMonthLabel, parseCalendarDate, weekdayLabel } from "@/lib/tour/dates";
 import {
   EXTRACTION_ROUTING,
   type ServedBy,
@@ -23,6 +18,7 @@ import {
   type GroundingRows,
   groundingContext,
   groundingRows,
+  localDate,
 } from "@/lib/tour/grounding";
 import { beginModelCall, finishModelCall } from "@/lib/tour/model-call";
 
@@ -197,25 +193,20 @@ function clamp(text: string, most: number): string {
 /**
  * The date the question is asked on, for "today" and "tomorrow" (PR #96's review).
  *
- * The grounding heading names today only when a Day on the Tour is today; otherwise it gives a UTC
- * instant and a sentence written for extraction, telling the model to resolve a Source's relative
- * dates against the tour's dates. Neither is right for "what's on tomorrow?" asked the evening
- * before the run starts: the UTC date is already the next day in California. So this names the
- * date where the tour is — in the zone of the next Day if the run has not reached today, otherwise
- * the last — which is where the person asking is, being on it. During the run the heading's own
- * `today` already answers, and this agrees with it.
+ * The grounding heading names today only when a Day on the Tour is today. Otherwise it gives a UTC
+ * instant and, since M2-87 (#117), the same `local_date` this reads, under a sentence about how an
+ * email's relative dates resolve. A question is not an email, and "what's on tomorrow?" asked the
+ * evening before the run is about the asker's date, so this says so in a heading of its own — the
+ * date where the tour is (`localDate`), which is where the person asking is, being on it.
  */
 export function askedOn(rows: GroundingRows, now: Date): string {
-  const days = [...rows.tour.day].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  const next = days.find((day) => day.date >= calendarDateIn(day.timezone, now));
-  const zone = (next ?? days.at(-1))?.timezone;
+  const local = localDate(rows.tour.day, now);
 
-  if (!zone) return "# asked on\n\nUnknown: this tour has no Days.";
+  if (!local) return "# asked on\n\nUnknown: this tour has no Days.";
 
-  const date = calendarDateIn(zone, now);
-  const parsed = parseCalendarDate(date);
+  const parsed = parseCalendarDate(local.date);
 
-  return `# asked on\n\n${parsed ? `${weekdayLabel(parsed)} ` : ""}${date}, in ${zone}.`;
+  return `# asked on\n\n${parsed ? `${weekdayLabel(parsed)} ` : ""}${local.date}, in ${local.zone}.`;
 }
 
 /** The target a handle names, read off its prefix and confirmed by the index. */
