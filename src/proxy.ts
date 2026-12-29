@@ -205,8 +205,8 @@ export async function proxy(request: NextRequest) {
    * to `/`, and they are looking at somebody else's tour with no idea why theirs did not open.
    */
   /*
-   * Nor does it apply to a demo visitor's anonymous session (M3-09). The Tour has no sign-out, so
-   * without this a crew member who tried the demo on their phone could not reach this form in that
+   * Nor does it apply to a demo visitor's anonymous session (M3-09). A visitor has no sign-out —
+   * the account menu withholds it from them since M3-13 — so without this a crew member who tried the demo on their phone could not reach this form in that
    * browser until the account was deleted a day later (PR #78's review; reproduced as a `307` to
    * `/`). A link from this form signs the browser in as the real account in place of the anonymous
    * one, which then waits for the hourly cleanup like any other.
