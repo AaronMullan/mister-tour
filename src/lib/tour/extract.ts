@@ -8,7 +8,7 @@ import type { ChangesetTarget, ModelCallStatus, Tables } from "@/lib/supabase/ty
 import { CHANGESET_TARGETS } from "@/lib/supabase/types";
 import { resolveTimeZone } from "@/lib/tour/dates";
 import type { GroundingIndex } from "@/lib/tour/grounding";
-import { groundingContext, groundingRows } from "@/lib/tour/grounding";
+import { groundingContext, groundingRows, localDate } from "@/lib/tour/grounding";
 import { beginModelCall, finishModelCall } from "@/lib/tour/model-call";
 import {
   SOURCE_BUCKET,
@@ -2062,6 +2062,7 @@ type SourceRow = {
   mime_type: string | null;
   tour_id: string;
   organization_id: string;
+  created_at: string;
 };
 
 /**
@@ -2265,6 +2266,11 @@ export async function extractChangeset(
  * Thread, and `revise_changeset` refuses one whose card is not in the caller's Thread, after the
  * call has been paid for. PR #87's review found this sentence claiming the second check before it
  * existed.
+ *
+ * `now` is when the Correction was typed, and dates the replies only: the context is built at the
+ * Source's `created_at` (M2-88, #119; see `extract`). Every reply is given this one date, so a reply
+ * from a day before this one that said "tomorrow" is read a day late. Nobody has measured how often
+ * an earlier reply carries a relative day.
  */
 export async function reviseChangeset(
   supabase: SupabaseClient<Database>,
@@ -2366,8 +2372,14 @@ async function correctionsSoFar(
  * extraction's request is exactly what it was, which matters because `npm run probe:eval`'s
  * baselines were measured against it. After the Source rather than in `INSTRUCTIONS`, for the same
  * reason and so the cached prefix stays one prefix.
+ *
+ * **The dates sentence is worded carefully, because a first rewording broke the answer's shape.**
+ * M2-88's first version opened "The context above is as it stood when the Source was written…" and
+ * 5 of 26 revisions of `correction-the-morning-after` came back as no valid envelope, such as
+ * `{"ref":"radio-interview"}`. The old sentence over the same heading had 0 in 10, and the wording
+ * below 0 in 20. Why is UNVERIFIED. Run a Correction case 20 times before trusting a change here.
  */
-export function correctionsBlock(corrections: readonly string[]): string {
+export function correctionsBlock(corrections: readonly string[], typedOn: string | null): string {
   return [
     "# corrections",
     "",
@@ -2384,8 +2396,18 @@ export function correctionsBlock(corrections: readonly string[]): string {
       "describes, with the replies applied, not only what the replies touch. Leave something out " +
       "only when a reply says to drop it.",
     "",
-    'A reply was typed by the admin a moment ago, so a relative day in one ("tomorrow") ' +
-      "counts from today, as a typed instruction's does, even when the Source is an email.",
+    ...(typedOn
+      ? [
+          `A reply was typed by the admin on ${typedOn}, after the Source, so a relative day in ` +
+            `one ("tomorrow") counts from ${typedOn}, even when the Source is an email. A ` +
+            "relative day in the Source itself counts from `today` above, or `local_date` where " +
+            "`today` is absent, which are as they stood when the Source was written.",
+        ]
+      : [
+          "A reply was typed by the admin after the Source. A relative day in the Source itself " +
+            "counts from `today` above, or `local_date` where `today` is absent, which are as " +
+            "they stood when the Source was written.",
+        ]),
     "",
     ...corrections.map((each) => `> ${each.trim().replace(/\n/g, "\n> ")}`),
     "",
@@ -2409,7 +2431,7 @@ async function extract(
 
   const { data, error } = await supabase
     .from("source")
-    .select("id, kind, content, storage_path, mime_type, tour_id, organization_id")
+    .select("id, kind, content, storage_path, mime_type, tour_id, organization_id, created_at")
     .eq("id", sourceId)
     .maybeSingle();
 
@@ -2426,14 +2448,30 @@ async function extract(
   const source = data as SourceRow;
 
   const rows = await groundingRows(supabase, source.tour_id);
-  const context = groundingContext(rows, now);
+  /*
+   * **A revision reads the Source as of the moment the Source was written** (M2-88, #119). The
+   * heading's `today`, or `local_date` before a run, is what a typed "tomorrow" in the Source counts
+   * from, and a Correction made the next morning would otherwise move that tomorrow a Day on. So
+   * the heading is built at the Source's `created_at`, and its `context_built_at` names that
+   * instant rather than this one. `/chat` writes a Source and extracts it straight after
+   * (`readCreated` in `src/app/chat/actions.ts`, read and not timed), so this is the instant the
+   * first extraction was built at, near enough. The replies get their own date in
+   * `correctionsBlock`, and the records are still read now. Measured with `npm run probe:eval -- correction-the-morning-after`: an interview
+   * typed at 20:00 on the 1st for "tomorrow", corrected at 08:00 on the 2nd, went on the 3rd in 10
+   * of 10 runs with the heading built at the Correction's moment.
+   */
+  const context = groundingContext(rows, revision === null ? now : new Date(source.created_at));
   const read = await sourceAsPrompt(supabase, source, context.text);
-  const content: UserContent =
+  const corrections =
     revision === null
+      ? null
+      : correctionsBlock(revision.corrections, localDate(rows.tour.day, now)?.date ?? null);
+  const content: UserContent =
+    corrections === null
       ? read
       : typeof read === "string"
-        ? [read, correctionsBlock(revision.corrections)].join("\n\n")
-        : [...read, { type: "text", text: correctionsBlock(revision.corrections) }];
+        ? [read, corrections].join("\n\n")
+        : [...read, { type: "text", text: corrections }];
 
   /*
    * The cap, before anything is spent (M2-66). Reserved after the reads and before the gateway, so
