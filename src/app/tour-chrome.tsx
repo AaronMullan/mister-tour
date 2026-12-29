@@ -97,7 +97,7 @@ const TAB_LAYOUT = "flex h-14 grow flex-col items-center justify-center gap-0.75
  *
  * **`within`**: the Day Sheet belongs to DAYS without being the page DAYS links to, so the tab is
  * marked current as `aria-current="true"` (the current item of a set) rather than `"page"`, which
- * would tell a screen reader that pressing it goes nowhere.
+ * would announce the reader as being on `/` when they are on a Day.
  *
  * **`spacer`**: the bar is pushed to the foot of a short screen by `mt-auto`. The Day Sheet already
  * has an `mt-auto` above it, on its sticky action bar, and two auto margins in one flex column

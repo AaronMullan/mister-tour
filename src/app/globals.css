@@ -301,6 +301,21 @@
  * set time and stays close to itself because it is the one colour on the page that has to be found
  * at a glance. Day-type hues move the same way and for the same reason.
  */
+/*
+ * The day editor's pinned day strip, below `md` (M3-13): it sits over the top 107px of the page, so
+ * a field scrolled to the top edge would be scrolled underneath it. Found by PR #125's review and
+ * measured in a 500px popup: `scrollIntoView({ block: "start" })` on a TRAVEL field put its top at
+ * 0 under a strip ending at 107.5. (Chrome's own `focus()` centres the field and never hit it;
+ * other browsers' focus scrolling was not measured.) The padding is a little more than the strip,
+ * in rem so it grows with the reader's font size as the strip does. `48rem` is Tailwind's `md`,
+ * which this theme does not override.
+ */
+@media (width < 48rem) {
+  html:has(nav[aria-label="Days on this tour"]) {
+    scroll-padding-top: 7.25rem;
+  }
+}
+
 @media print {
   :root {
     /* Surfaces collapse to paper. The tinted bands stay tints, faintly. */
@@ -367,9 +382,9 @@
 
   /*
    * Nothing that is only there to be pressed. The sticky action bar and the back chevron each
-   * carry `print:hidden` where they are declared; what is left for this block is the tab bar —
-   * the Tour view's, and since M3-13 the Day Sheet's, which is the one this rule matters for — which
-   * is navigation rather than content and has no single element to hang a utility on.
+   * carry `print:hidden` where they are declared; what is left for this block is the tab bar — on
+   * the Tour view, and since M3-13 on the Day Sheet, the screen this app expects to be printed —
+   * which is navigation rather than content and has no single element to hang a utility on.
    */
   nav[aria-label="Sections"] {
     display: none;
