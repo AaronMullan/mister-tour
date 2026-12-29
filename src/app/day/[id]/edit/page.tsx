@@ -223,7 +223,7 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
 
   return (
     <div className="flex min-h-dvh flex-col md:flex-row">
-      <DayRail days={days} currentId={id} tourName={day.tour?.name ?? null} />
+      <DayRail days={days} currentId={day.id} tourName={day.tour?.name ?? null} />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="border-rule bg-panel flex flex-wrap items-center gap-4 border-b px-7 py-4.5">

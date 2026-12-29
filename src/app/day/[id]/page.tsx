@@ -172,6 +172,8 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
   /*
    * By the row's own id, not the route's: Postgres accepts an upper-case uuid in the URL, and
    * `adjacentDays` compares with `===` against its own spelling, so the route's would find nothing.
+   * The EDIT link below takes the row's id for the same reason, so the editor it opens is on the
+   * canonical URL and its rail can find the current Day (PR #125's review).
    */
   const { previous, next } = adjacentDays(days, day.id);
 
@@ -219,7 +221,7 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
 
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
-      <TopBar tourName={day.tour?.name ?? null} editHref={mayEdit ? `/day/${id}/edit` : null} />
+      <TopBar tourName={day.tour?.name ?? null} editHref={mayEdit ? `/day/${day.id}/edit` : null} />
 
       <header className="bg-panel border-blue px-gutter border-b-2 pt-5 pb-4">
         <DayPager previous={previous} next={next} />
