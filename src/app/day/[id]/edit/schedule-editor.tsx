@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useId, useRef } from "react";
+import { useActionState, useId, useState } from "react";
 
 import { cn } from "@/lib/cn";
 import type { EventKind } from "@/lib/supabase/types";
@@ -8,6 +8,7 @@ import type { EditorEvent } from "@/lib/tour/day-editor";
 
 import { deleteEvent, saveEvent } from "./actions";
 import { useTouched } from "./touched";
+import { useUnsaved } from "./unsaved";
 import { IDLE, type WriteState } from "./write-state";
 import { SaveState } from "@/components/save-state";
 
@@ -35,8 +36,8 @@ import { SaveState } from "@/components/save-state";
  * than an obvious choice. It was keyed by the row count, so that adding an Event remounted it and
  * cleared the fields — and remounting also threw away its `useActionState`, so a successful add
  * saved silently and drew no confirmation at all. Watched it happen. docs/adr/0004 asks for the
- * opposite of silent, so the form now persists and is cleared by `reset()` once the save lands,
- * which empties the fields and keeps the stamp.
+ * opposite of silent, so the form now persists and its fields are emptied once the save lands,
+ * which keeps the stamp.
  */
 
 const KINDS: { value: "" | EventKind; label: string }[] = [
@@ -136,49 +137,63 @@ export function ScheduleEditor({ dayId, events }: { dayId: string; events: Edito
  * The same fields either way, because they are the same record. The only differences are the
  * hidden `event_id`, the button's word, and whether there is anything to delete.
  */
+type RowFields = { starts_at_local: string; title: string; location: string; day_offset: boolean };
+
+function fieldsOf(event: EditorEvent | null): RowFields {
+  return {
+    starts_at_local: event?.starts_at_local?.slice(0, 5) ?? "",
+    title: event?.title ?? "",
+    location: event?.location ?? "",
+    day_offset: event?.day_offset === 1,
+  };
+}
+
+/**
+ * **Controlled since M3-14, with the kind uncontrolled and keyed** — the shape `travel-editor.tsx`
+ * explains, for the reason `day-city.tsx` measured. React restores a form's controls to their DOM
+ * defaults when its action answers, and that reaches these fields although they sit outside the
+ * form and join it by `form=`. Measured on `next dev` before the change: 600 characters in the add
+ * row's title, ADD, the refusal named the 200-character limit, and the box was empty.
+ *
+ * So the names `touched` holds are forgotten on a save only, as the Venue card and a Travel leg do
+ * (M2-53). Until M3-14 every answer forgot them, because the reset had already emptied every box.
+ */
 function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }) {
   const touched = useTouched();
-  /*
-   * Every answer forgets every name, where the Venue card and a Travel leg forget on a save only
-   * (M2-53). These fields are uncontrolled, so React's reset puts each one back to its default
-   * whatever the answer was, and a name kept past that would describe a box that no longer holds
-   * what was typed.
-   * UNVERIFIED on this row. PR #107's review ran a native `form.reset()` on a scratch DOM in Chrome
-   * 153 and it restored an `<input form=…>` and a `<select form=…>` sitting outside the form, which
-   * is how these fields are attached; the refusal path on the real row has not been driven.
-   */
+  const [values, setValues] = useState(() => fieldsOf(event));
+  const [kind, setKind] = useState<string>(event?.kind ?? "");
+  // Counts answers, which is when React resets the form; `travel-editor.tsx` says why not `kind`.
+  const [generation, setGeneration] = useState(0);
   const [state, formAction, pending] = useActionState(
     async (previous: WriteState, formData: FormData) => {
+      const sentAt = touched.now();
       const next = await saveEvent(previous, formData);
-      touched.forget(Infinity);
+
+      if (next.status === "saved") {
+        touched.forget(sentAt);
+
+        // Empty the add row once its Event exists, so the next one starts blank. Only the add row:
+        // an edited row keeps showing what it now holds, which is what a saved row should show.
+        if (!event) {
+          setValues(fieldsOf(null));
+          setKind("");
+        }
+      }
+
+      setGeneration((was) => was + 1);
+
       return next;
     },
     IDLE,
   );
   const [removeState, removeAction, removing] = useActionState(deleteEvent, IDLE);
   const formId = useId();
-  const fields = useRef<HTMLDivElement>(null);
-
-  /*
-   * Empty the add row once its Event exists, so the next one starts blank — the job the remount
-   * used to do, without taking the confirmation with it. Only the add row: an edited row keeps
-   * showing what it now holds, which is what a saved row should show.
-   *
-   * `reset()` on the inputs rather than on the form element, because these fields are associated
-   * to the form by `form={formId}` and live outside it in the DOM — a grid cell cannot be a form
-   * child without breaking the column layout. Resetting the element itself would miss all of them.
-   */
-  useEffect(() => {
-    if (event || state.status !== "saved" || !fields.current) return;
-    for (const input of fields.current.querySelectorAll("input, select")) {
-      if (input instanceof HTMLInputElement && input.type !== "hidden") {
-        input.value = input.defaultValue;
-        input.checked = input.defaultChecked;
-      } else if (input instanceof HTMLSelectElement) {
-        input.value = "";
-      }
-    }
-  }, [event, state]);
+  const {
+    form: trackForm,
+    dirty,
+    onChange: trackChange,
+    onSubmit: trackSubmit,
+  } = useUnsaved(state, state.status === "saved", !event);
 
   const isSet = event?.kind === "set";
 
@@ -192,7 +207,14 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
         isSet && "bg-band-set",
       )}
     >
-      <div className={GRID} ref={fields} onFocus={touched.onFocus} onChange={touched.onChange}>
+      <div
+        className={GRID}
+        onFocus={touched.onFocus}
+        onChange={(change) => {
+          touched.onChange(change);
+          trackChange();
+        }}
+      >
         {/*
           A text field, not `<input type="time">`, and this is a real decision rather than a
           shortcut. The native control renders in the *browser's* locale, so on a US machine 14:00
@@ -213,7 +235,10 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
           pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
           maxLength={5}
           placeholder="--:--"
-          defaultValue={event?.starts_at_local?.slice(0, 5) ?? ""}
+          value={values.starts_at_local}
+          onChange={(change) =>
+            setValues((was) => ({ ...was, starts_at_local: change.target.value }))
+          }
           aria-label="Time, 24 hour, as HH:MM"
           title="24-hour time, like 21:00"
           className={cn(FIELD, "px-2 font-mono")}
@@ -222,7 +247,8 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
           form={formId}
           name="title"
           required
-          defaultValue={event?.title ?? ""}
+          value={values.title}
+          onChange={(change) => setValues((was) => ({ ...was, title: change.target.value }))}
           placeholder={event ? undefined : "Add a row — soundcheck, doors, load out"}
           aria-label="Event"
           className={cn(FIELD, "px-2")}
@@ -230,14 +256,17 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
         <input
           form={formId}
           name="location"
-          defaultValue={event?.location ?? ""}
+          value={values.location}
+          onChange={(change) => setValues((was) => ({ ...was, location: change.target.value }))}
           aria-label="Location"
           className={cn(FIELD, "px-2")}
         />
         <select
           form={formId}
+          key={generation}
           name="kind"
-          defaultValue={event?.kind ?? ""}
+          defaultValue={kind}
+          onChange={(change) => setKind(change.target.value)}
           aria-label="Kind"
           className={cn(FIELD, "cursor-pointer px-1")}
         >
@@ -250,10 +279,15 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
         <label className="text-dim text-13 flex cursor-pointer items-center gap-1.5 font-mono">
           <input
             form={formId}
+            // Remounted on every answer, as `kind` is: `unsaved.ts` has the reproduction.
+            key={generation}
             type="checkbox"
             name="day_offset"
             value="1"
-            defaultChecked={event?.day_offset === 1}
+            checked={values.day_offset}
+            onChange={(change) =>
+              setValues((was) => ({ ...was, day_offset: change.target.checked }))
+            }
             className="accent-orange h-3.5 w-3.5 cursor-pointer"
           />
           <span aria-hidden>+1</span>
@@ -261,7 +295,13 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
         </label>
 
         <div className="flex items-center gap-2">
-          <form action={formAction} id={formId} className="contents">
+          <form
+            ref={trackForm}
+            onSubmit={trackSubmit}
+            action={formAction}
+            id={formId}
+            className="contents"
+          >
             <input type="hidden" name="day_id" value={dayId} />
             <input type="hidden" name="changed" value={touched.names} />
             {event && <input type="hidden" name="event_id" value={event.id} />}
@@ -296,7 +336,7 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
       */}
       {/* A sibling of the grid, not a cell in it — `col-span-full` here was a class that did nothing. */}
       <div className="pt-1 empty:hidden">
-        <SaveState state={state} />
+        <SaveState state={state} dirty={dirty} />
         <SaveState state={removeState} />
       </div>
     </div>
