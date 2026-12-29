@@ -1387,6 +1387,38 @@ Rae — two changes for the 2nd: the set moves to 20:45, and doors move to 18:30
   },
 
   {
+    id: "correction-keeps-an-undated-email-out",
+    about:
+      "`undated-email-read-the-day-before` with a Correction about something else. The email's " +
+      "tomorrow is undated, so the first extraction leaves the set out (#110, the owner's " +
+      "decision); a reply about the doors should not bring it back.",
+    known:
+      "**A Correction on an undated email brings its tomorrow back** (M2-89). Raised by PR #121's " +
+      "review. Measured 2026-12-29: the set was moved in 10 of 10 revisions on `8013bcb` with " +
+      "the reply 'also move doors on the 2nd to 18:45', and in 10 of 10 on PR #121 under both of " +
+      "its wordings. With the reply as below, which names no date, 10 of 10 on PR #121. So it is " +
+      "not the dates sentence in `correctionsBlock` and not a date in the reply.",
+    now: "2026-09-01T12:00:00-07:00",
+    source: `From: Nell Okafor <nell@example.test>
+Subject: set time
+
+Rae — the set tomorrow needs to start at 20:45, not 21:00.
+
+— Nell`,
+    corrections: ["also move doors to 18:45"],
+    assertions: [
+      updates("event", FIXTURE.doorsEvent).setting({ starts_at_local: "18:45" }),
+      never(
+        leavesAlone(
+          "event",
+          FIXTURE.setEvent,
+          "the email's tomorrow is still undated after a reply about something else",
+        ),
+      ),
+    ],
+  },
+
+  {
     id: "long-advance-references",
     about:
       "A full venue advance for the Sonoma show, 4,660 characters, which comes back as 25 to 30 " +

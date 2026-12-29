@@ -2399,14 +2399,15 @@ export function correctionsBlock(corrections: readonly string[], typedOn: string
     ...(typedOn
       ? [
           `A reply was typed by the admin on ${typedOn}, after the Source, so a relative day in ` +
-            `one ("tomorrow") counts from ${typedOn}, even when the Source is an email. A ` +
-            "relative day in the Source itself counts from `today` above, or `local_date` where " +
-            "`today` is absent, which are as they stood when the Source was written.",
+            `one ("tomorrow") counts from ${typedOn}, even when the Source is an email. ` +
+            "`today` above, and `local_date` where it is absent, are as they stood when the " +
+            "Source was written, and a relative day in the Source itself is read as " +
+            "`# dates and times` says, as it was then.",
         ]
       : [
-          "A reply was typed by the admin after the Source. A relative day in the Source itself " +
-            "counts from `today` above, or `local_date` where `today` is absent, which are as " +
-            "they stood when the Source was written.",
+          "A reply was typed by the admin after the Source. `today` above, and `local_date` " +
+            "where it is absent, are as they stood when the Source was written, and a relative " +
+            "day in the Source itself is read as `# dates and times` says, as it was then.",
         ]),
     "",
     ...corrections.map((each) => `> ${each.trim().replace(/\n/g, "\n> ")}`),
@@ -2456,7 +2457,9 @@ async function extract(
    * instant rather than this one. `/chat` writes a Source and extracts it straight after
    * (`readCreated` in `src/app/chat/actions.ts`, read and not timed), so this is the instant the
    * first extraction was built at, near enough. The replies get their own date in
-   * `correctionsBlock`, and the records are still read now. Measured with `npm run probe:eval -- correction-the-morning-after`: an interview
+   * `correctionsBlock`, and the records are still read now. A client can write `created_at` on
+   * insert (`has_column_privilege` says yes for `authenticated`, and no for UPDATE), and a Source
+   * is inserted by a Tour admin only, so a misdated one is that admin's own. Measured with `npm run probe:eval -- correction-the-morning-after`: an interview
    * typed at 20:00 on the 1st for "tomorrow", corrected at 08:00 on the 2nd, went on the 3rd in 10
    * of 10 runs with the heading built at the Correction's moment.
    */
