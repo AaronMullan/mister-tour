@@ -8,7 +8,7 @@ import { StaffOnlyBadge } from "@/components/staff-only-badge";
 import { UnresolvedChip } from "@/components/unresolved-chip";
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { canAdminDay } from "@/lib/tour/day-editor";
+import { canAdminDay, tourDays } from "@/lib/tour/day-editor";
 import { bookingsForNight } from "@/lib/tour/nights";
 import type { Visibility } from "@/lib/supabase/types";
 import {
@@ -18,7 +18,7 @@ import {
   weekdayFullLabel,
   zoneAbbreviation,
 } from "@/lib/tour/dates";
-import { placeDetailOf, titleOf, unresolvedLabel } from "@/lib/tour/day-list";
+import { adjacentDays, placeDetailOf, titleOf, unresolvedLabel } from "@/lib/tour/day-list";
 import { changedSince, isWarmCrawl, lastViewedAt, markDayViewed } from "@/lib/tour/day-view";
 import { daySheetText } from "@/lib/tour/day-sheet-text";
 import {
@@ -35,7 +35,8 @@ import {
   travelLegs,
 } from "@/lib/tour/day-sheet";
 
-import { ChevronLeftIcon, NoteIcon } from "../../icons";
+import { ChevronLeftIcon, ChevronRightIcon, NoteIcon } from "../../icons";
+import { TourNav } from "../../tour-chrome";
 import { EditLink } from "./edit-link";
 import { Schedule } from "./schedule";
 import { SheetActions } from "./sheet-actions";
@@ -137,13 +138,22 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
    */
   const tourId = anchored.tour?.id ?? null;
 
-  const { data: tourBookings } = tourId
-    ? await supabase
-        .from("accommodation_booking")
-        .select(NIGHT_BOOKING_COLUMNS)
-        .eq("day.tour_id", tourId)
-        .order("created_at")
-    : { data: null };
+  /*
+   * The Tour's Days ride in the same round trip, for the previous/next links (M3-13). Through
+   * `tourDays`, the editor rail's own read, so the two screens agree on what the Tour's Days are and
+   * what each is called. It answers `[]` on a failure rather than throwing, and then there are no
+   * links: navigation, not content, the same call the rail makes.
+   */
+  const [{ data: tourBookings }, days] = await Promise.all([
+    tourId
+      ? supabase
+          .from("accommodation_booking")
+          .select(NIGHT_BOOKING_COLUMNS)
+          .eq("day.tour_id", tourId)
+          .order("created_at")
+      : Promise.resolve({ data: null }),
+    tourId ? tourDays(supabase, tourId) : Promise.resolve([]),
+  ]);
 
   const day: SheetDay = tourBookings
     ? { ...anchored, accommodation_booking: bookingsForNight(tourBookings, anchored) }
@@ -159,6 +169,13 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
   /* The flat list, for the two badge helpers and the empty check — see `travelLegs`. */
   const legs = travelLegs(travel);
   const bookings = bookingLines(day);
+  /*
+   * By the row's own id, not the route's: Postgres accepts an upper-case uuid in the URL, and
+   * `adjacentDays` compares with `===` against its own spelling, so the route's would find nothing.
+   * The EDIT link below takes the row's id for the same reason, so the editor it opens is on the
+   * canonical URL and its rail can find the current Day (PR #125's review).
+   */
+  const { previous, next } = adjacentDays(days, day.id);
 
   /*
    * Changed-since-last-viewed (M1c-09). The read is above the stamp and the `await` is what orders
@@ -204,9 +221,10 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
 
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col">
-      <TopBar tourName={day.tour?.name ?? null} editHref={mayEdit ? `/day/${id}/edit` : null} />
+      <TopBar tourName={day.tour?.name ?? null} editHref={mayEdit ? `/day/${day.id}/edit` : null} />
 
       <header className="bg-panel border-blue px-gutter border-b-2 pt-5 pb-4">
+        <DayPager previous={previous} next={next} />
         <div className="flex items-start justify-between gap-3">
           <div className="flex flex-col gap-0.5">
             <span className="font-label text-dim text-13 tracking-20 uppercase">
@@ -440,6 +458,13 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
         </Section>
       )}
       <SheetActions text={text} />
+      {/*
+        The tabs, here since M3-13 and on no other screen reached from a Day. This is somewhere a
+        reader goes to read, and from it they go on to the rest of the app; the day editor and
+        `/changeset/[id]` are tasks with unsaved state, where a tab bar is a way to lose it, so they
+        keep their single way back. Hidden in print by `globals.css`, which hides every tab bar.
+      */}
+      <TourNav current="days" within spacer={false} />
     </main>
   );
 }
@@ -501,7 +526,66 @@ function entryBadge(records: { visibility: Visibility }[], visibility: Visibilit
 }
 
 /**
- * The bar across the top, and the only way back.
+ * The Day before and the Day after, one tap each (M3-13), at the top of the date header so they sit
+ * beside the date they move away from.
+ *
+ * Links and not swipes. A swipe is invisible until somebody knows to try it, and on this screen a
+ * horizontal drag is also how a long address or phone number gets selected; a link is the thing
+ * the issue's done-when asks for, one tap from any Day Sheet.
+ *
+ * An end of the Tour draws an empty slot rather than a dimmed link, so nothing that cannot be
+ * pressed looks pressable — the rule `tour-chrome.tsx` keeps for its header. The empty `<span>`s
+ * hold the other link to its own side. Hidden in print, where a link is a word that does nothing.
+ */
+function DayPager({
+  previous,
+  next,
+}: {
+  previous: { id: string; date: string } | null;
+  next: { id: string; date: string } | null;
+}) {
+  if (!previous && !next) {
+    return null;
+  }
+
+  return (
+    <nav
+      aria-label="Other days"
+      className="mb-3 flex items-center justify-between gap-3 print:hidden"
+    >
+      {previous ? <PagerLink day={previous} direction="previous" /> : <span />}
+      {next ? <PagerLink day={next} direction="next" /> : <span />}
+    </nav>
+  );
+}
+
+function PagerLink({
+  day,
+  direction,
+}: {
+  day: { id: string; date: string };
+  direction: "previous" | "next";
+}) {
+  const date = parseCalendarDate(day.date);
+  const short = date ? dayAndMonthLabel(date) : day.date;
+  const spoken = date ? fullDateLabel(date) : day.date;
+
+  return (
+    <Link
+      href={`/day/${day.id}`}
+      aria-label={`${direction === "previous" ? "Previous" : "Next"} day, ${spoken}`}
+      className="text-blue hover:text-blue-bright touch-target text-13 flex items-center gap-1 font-mono"
+    >
+      {direction === "previous" && <ChevronLeftIcon size={14} />}
+      {short}
+      {direction === "next" && <ChevronRightIcon size={14} />}
+    </Link>
+  );
+}
+
+/**
+ * The bar across the top, and the way back. It was the only way until M3-13 put the tab bar at the
+ * foot of this screen; the chevron stays, because a long sheet puts the tabs a long scroll away.
  *
  * `design/Main.dc.html` draws the wordmark and the tour's name and neither is a link, because the
  * artboards are standalone states — nothing in them arrives from anywhere. This one does: the Tour

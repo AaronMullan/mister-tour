@@ -91,6 +91,15 @@ export function ChevronLeftIcon(props: IconProps) {
   );
 }
 
+/** Its mirror, for the Day Sheet's next-day link (M3-13). Not in any artboard either. */
+export function ChevronRightIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M9 5l7 7-7 7" />
+    </Icon>
+  );
+}
+
 /** The two glyphs `design/Main.dc.html` puts in its footer, traced from it (M1c-05, M1c-06). */
 export function ClipboardIcon(props: IconProps) {
   return (

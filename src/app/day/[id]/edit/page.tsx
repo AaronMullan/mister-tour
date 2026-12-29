@@ -223,7 +223,7 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
 
   return (
     <div className="flex min-h-dvh flex-col md:flex-row">
-      <DayRail days={days} currentId={id} tourName={day.tour?.name ?? null} />
+      <DayRail days={days} currentId={day.id} tourName={day.tour?.name ?? null} />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="border-rule bg-panel flex flex-wrap items-center gap-4 border-b px-7 py-4.5">
@@ -355,6 +355,24 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
  * Below `md` it becomes a horizontal strip above the editor rather than disappearing: the artboard
  * is the 1280×900 desktop state and this app is read on a phone, which is the same call
  * `src/app/auth/layout.tsx` made about its two columns.
+ *
+ * **Pinned at both widths since M3-13**, because a day list that scrolls away is empty exactly when
+ * somebody editing VENUE or NOTE wants to see what comes next. At `md` and up it is a column the
+ * height of the window, sticky against the top and scrolling inside itself when a Tour has more
+ * Days than fit; `self-start` is what stops the row's stretch from making it as tall as the editor,
+ * which would leave nothing to stick. Below `md` the whole block sticks above the editor, and to
+ * keep that from eating a phone's screen its header is one row there: the wordmark goes and the
+ * tour's name stays, because the name is what says which run these Days belong to.
+ *
+ * Measured on `next dev` against the seeded Tour, opening the editor for 1 Sep in a `window.open`
+ * popup (AGENTS.md's way of driving a width): at 1280×743 the column's top stayed at 0 after
+ * scrolling the page 1,181px; at 500px, where `md` does not match, the strip's top stayed at 0
+ * after 1,500px, and with `position: static` forced on it the same scroll put it at −1,500. The
+ * pinned block is 107px tall there, with the current Day centred in the strip.
+ *
+ * What it does not do: bring the current Day into view in a column that scrolls. `DayRailList`
+ * centres the strip sideways and deliberately touches nothing else, so on a Tour with more Days
+ * than the window holds, the current one can start below the column's fold.
  */
 function DayRail({
   days,
@@ -368,14 +386,14 @@ function DayRail({
   return (
     <nav
       aria-label="Days on this tour"
-      className="border-rule bg-card flex shrink-0 flex-col border-b md:w-59 md:border-r md:border-b-0"
+      className="border-rule bg-card sticky top-0 z-10 flex shrink-0 flex-col border-b md:h-dvh md:w-59 md:self-start md:overflow-y-auto md:border-r md:border-b-0"
     >
-      <div className="border-rule flex items-center gap-3 border-b px-4.5 py-4">
+      <div className="border-rule flex items-center gap-3 border-b px-4.5 py-4 max-md:py-2.5">
         <Link href="/" aria-label="Back to the tour" className="text-blue">
           <ChevronLeftIcon size={16} />
         </Link>
         <div className="flex min-w-0 flex-col gap-2">
-          <span className="font-label text-blue text-13 tracking-22 font-bold uppercase">
+          <span className="font-label text-blue text-13 tracking-22 font-bold uppercase max-md:hidden">
             Mister Tour
           </span>
           {tourName && (
