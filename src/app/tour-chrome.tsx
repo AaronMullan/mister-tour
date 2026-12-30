@@ -1,8 +1,17 @@
 import Link from "next/link";
 
+import type { SupabaseClient } from "@supabase/supabase-js";
+
 import { cn } from "@/lib/cn";
 import { sandboxExpiresAt, sandboxTimeLeft } from "@/lib/sandbox/visitor";
+import type { Database } from "@/lib/supabase/database.types";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { chosenTourId } from "@/lib/tour/chosen-tour";
+import { todayEverywhere } from "@/lib/tour/dates";
+import { tourToOpen } from "@/lib/tour/day-list";
+import { canAdminTour } from "@/lib/tour/source";
+
+import { AccountMenu, type MenuTour } from "./account-menu";
 
 import { CalendarIcon, ChatIcon, PersonIcon } from "./icons";
 
@@ -17,23 +26,16 @@ import { CalendarIcon, ChatIcon, PersonIcon } from "./icons";
  * screens sharing a frame is what a frame is, and the open question is still whether the Day Sheet
  * joins them.
  *
- * One thing on it leads nowhere, and that is the honest state of the app rather than an oversight.
- * The account marker opens whatever eventually holds "you". It is drawn as the artboard draws it,
- * dim, and rendered as plain text rather than as a link or a button, so nothing claims to be
- * pressable that is not. CHAT was the same until M2-07 and PEOPLE until M2-28 item 3, and in both
- * cases what changed was that the screen behind it got built.
+ * The account marker opens the account menu (`account-menu.tsx`, M3-13). Until then it was drawn
+ * dim and rendered as plain text, because the menu it would open did not exist; CHAT was the same
+ * until M2-07 and PEOPLE until M2-28 item 3, and in all three cases what changed was that the
+ * thing behind it got built.
  *
  * Every tab is a real link now, and that was not decoration when only two were. A `<nav>` whose
  * every child is a `<span>` is a navigation landmark with nothing in it to operate: somebody
  * arriving by keyboard or screen reader lands in "Sections, navigation" and finds no way out of it,
  * and an `aria-current="page"` on a paragraph claims a relationship that does not exist. The
  * `href: null` branch below is kept for the next tab that is drawn before it is built.
- *
- * There is deliberately no sign-out here. `/auth/no-access` has one, because an account with
- * nothing to read needs a way to hand the laptop back. This screen is the opposite case: it is
- * read at a load-in, in a venue with no signal (docs/adr/0004), and a one-tap unlabelled sign-out
- * there is unrecoverable until somebody finds a bar of reception. The account menu that carries it
- * properly is a screen, and it is not this one.
  */
 
 /**
@@ -46,12 +48,26 @@ import { CalendarIcon, ChatIcon, PersonIcon } from "./icons";
  * page's own: a page awaits its reads before it returns the JSX this sits in (read, not measured).
  * The offline worker's stored copy of a page carries the strip as it was when stored.
  *
- * Still no sign-out, for the reason above and one more: a visitor who signs out cannot get back to
- * their Sandbox, because the anonymous account is the only key to it. Closing the tab leaves it to
- * expire, which is the ending the start screen describes.
+ * **And the account menu's data, read here for the same reason** (M3-13): the signed-in Person's
+ * name, the Tours, and whether to offer Sources. The first three reads go together with the
+ * Sandbox's; `canAdminTour` needs the Tour's id and is a second round trip. The Tour opened is the
+ * one every screen opens — `tourToOpen` over the same query and cookie — so the menu cannot name a
+ * different Tour from the page under it. All of it decides what to draw and nothing else: the
+ * Server Functions behind the menu check for themselves (`requireSignedInPerson`, and RLS).
  */
 export async function TourHeader() {
-  const expiresAt = await sandboxExpiresAt(await createServerSupabaseClient());
+  const supabase = await createServerSupabaseClient();
+
+  const [expiresAt, tours, account, chosenId] = await Promise.all([
+    sandboxExpiresAt(supabase),
+    menuTours(supabase),
+    accountOf(supabase),
+    chosenTourId(),
+  ]);
+
+  const current = tourToOpen(tours, chosenId, todayEverywhere(new Date()));
+  // `unknown` keeps the link, as `/chat` does: `/sources` answers that state honestly for itself.
+  const sources = current !== null && (await canAdminTour(supabase, current.id)) !== "no";
 
   return (
     <>
@@ -59,9 +75,17 @@ export async function TourHeader() {
         <span className="font-label text-blue text-13 tracking-22 font-bold uppercase">
           Mister Tour
         </span>
-        <span className="border-rule text-blue flex h-8 w-8 items-center justify-center border">
-          <PersonIcon size={16} />
-        </span>
+        <AccountMenu
+          key={current?.id ?? "none"}
+          name={account.name}
+          current={current}
+          others={tours.filter((tour) => tour.id !== current?.id)}
+          sources={sources}
+          // The claim as well as the row: `sandboxExpiresAt` answers null when its read fails, which
+          // is a missing strip there and here would offer a visitor the sign-out that loses their
+          // Sandbox for good (PR #126's review). Either one is enough to withhold it.
+          sandbox={account.anonymous || expiresAt !== null}
+        />
       </header>
       {expiresAt && (
         <p className="border-rule-soft bg-card px-gutter text-dim text-13 border-b py-2 text-pretty">
@@ -73,6 +97,55 @@ export async function TourHeader() {
       )}
     </>
   );
+}
+
+/**
+ * The Tours, in the Tour view's order — `chooseCurrentTour` reads it. A failed read is an empty
+ * list, which draws a menu with no Tour section rather than a header that throws.
+ */
+async function menuTours(supabase: SupabaseClient<Database>): Promise<MenuTour[]> {
+  const { data, error } = await supabase
+    .from("tour")
+    .select("id, name, starts_on, ends_on, act(name)")
+    .is("archived_at", null)
+    .order("starts_on", { ascending: true, nullsFirst: false })
+    .order("id");
+
+  if (error) {
+    console.error("[account] could not read the tours", error.code, error.message);
+    return [];
+  }
+
+  return data;
+}
+
+/**
+ * Whether the session is anonymous, and the name of the oldest Person on the account — the one
+ * `findClaimedPersonId` resolves to.
+ */
+async function accountOf(
+  supabase: SupabaseClient<Database>,
+): Promise<{ anonymous: boolean; name: string | null }> {
+  const { data: auth } = await supabase.auth.getClaims();
+  const anonymous = auth?.claims?.is_anonymous === true;
+  const sub = auth?.claims?.sub;
+  if (!sub) return { anonymous, name: null };
+
+  const { data, error } = await supabase
+    .from("person")
+    .select("full_name")
+    .eq("auth_user_id", sub)
+    .order("created_at")
+    .order("id")
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    console.error("[account] could not read the person", error.code, error.message);
+    return { anonymous, name: null };
+  }
+
+  return { anonymous, name: data?.full_name ?? null };
 }
 
 /**
@@ -92,9 +165,35 @@ export type TourTab = (typeof TABS)[number]["id"];
 
 const TAB_LAYOUT = "flex h-14 grow flex-col items-center justify-center gap-0.75";
 
-export function TourNav({ current }: { current: TourTab }) {
+/**
+ * Two props for the Day Sheet, the one caller that is inside a tab rather than on it (M3-13).
+ *
+ * **`within`**: the Day Sheet belongs to DAYS without being the page DAYS links to, so the tab is
+ * marked current as `aria-current="true"` (the current item of a set) rather than `"page"`, which
+ * would announce the reader as being on `/` when they are on a Day.
+ *
+ * **`spacer`**: the bar is pushed to the foot of a short screen by `mt-auto`. The Day Sheet already
+ * has an `mt-auto` above it, on its sticky action bar, and two auto margins in one flex column
+ * share the free space between them — which would open a gap between that bar and this one. So
+ * there the action bar does the pushing and this bar follows it. Chosen from a table rather than
+ * overridden from outside, because `cn` does not merge conflicting classes.
+ */
+const NAV_SPACER = { true: "mt-auto", false: "" } as const;
+
+export function TourNav({
+  current,
+  within = false,
+  spacer = true,
+}: {
+  current: TourTab;
+  within?: boolean;
+  spacer?: boolean;
+}) {
   return (
-    <nav aria-label="Sections" className="border-rule bg-panel mt-auto flex items-stretch border-t">
+    <nav
+      aria-label="Sections"
+      className={cn("border-rule bg-panel flex items-stretch border-t", NAV_SPACER[`${spacer}`])}
+    >
       {TABS.map(({ id, label, Icon, href }, index) => {
         const divider = index < TABS.length - 1 && "border-rule-soft border-r";
         const contents = (
@@ -108,7 +207,7 @@ export function TourNav({ current }: { current: TourTab }) {
           <Link
             key={label}
             href={href}
-            aria-current={id === current ? "page" : undefined}
+            aria-current={id === current ? (within ? "true" : "page") : undefined}
             className={cn(TAB_LAYOUT, divider, id === current ? "text-blue" : "text-ink-soft")}
           >
             {contents}

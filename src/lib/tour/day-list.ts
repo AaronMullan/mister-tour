@@ -160,6 +160,29 @@ export function titleOf(day: NamedDay): string {
 }
 
 /**
+ * The Day before and the Day after this one on its Tour, for the Day Sheet's previous/next links
+ * (M3-13). Either is `null` at an end of the Tour, and both are when `id` is not in the list.
+ *
+ * **Sorted here and not trusted to arrive sorted.** Today's only caller passes `tourDays`, which
+ * asks for `.order("date")`, and a function correct only because of who calls it is the widening
+ * hazard AGENTS.md describes. A `date` is `YYYY-MM-DD`, so comparing the strings is comparing the
+ * dates, and `day_unique_per_tour` means no two Days of a Tour share one, so the order is total.
+ */
+export function adjacentDays<T extends { id: string; date: string }>(
+  days: readonly T[],
+  id: string,
+): { previous: T | null; next: T | null } {
+  const ordered = [...days].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const at = ordered.findIndex((day) => day.id === id);
+
+  if (at === -1) {
+    return { previous: null, next: null };
+  }
+
+  return { previous: ordered[at - 1] ?? null, next: ordered[at + 1] ?? null };
+}
+
+/**
  * The amber chip: this Day is missing something its own type says it needs.
  *
  * The chip is derived from the record rather than read out of `day.notes`, and that is a decision

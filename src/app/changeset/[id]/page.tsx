@@ -207,9 +207,11 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
             link on any path but the error one. Reported from real use, by somebody who approved a
             queue and found no way off the screen.
 
-            The convention itself is kept rather than replaced with a tab bar: drawing the tabs here
-            would have to mark one `aria-current="page"` on a page that is neither `/` nor `/chat`,
-            which is the objection that put the chevron on `/sources` in the first place.
+            The convention itself is kept rather than replaced with a tab bar. The objection first
+            given — the tabs would have to mark one `aria-current="page"` on a page that is neither
+            `/` nor `/chat` — went away when M3-13 gave `TourNav` a `within` mode for the Day Sheet.
+            The reason that stands is the one M3-13 wrote there: this screen is a task with
+            decisions half made, and a tab bar is a way off it that loses them.
 
             `/chat` rather than `/sources`, because `/chat` is where a Source is dropped and where
             the queue of undecided Changesets lives — the screen a reader most often came from and

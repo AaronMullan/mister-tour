@@ -30,6 +30,7 @@ import { ScheduleEditor } from "./schedule-editor";
 import { ShareLinks } from "./share-links";
 import { TravelEditor } from "./travel-editor";
 import { VenueCard, type DirectoryOption } from "./venue-card";
+import { LeaveGuard } from "./unsaved";
 import { VisibilityToggle } from "./visibility-toggle";
 
 /**
@@ -221,9 +222,17 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
         }
       : null;
 
+  /*
+   * **The whole width of a desktop, where every other screen is a phone column — on purpose**, and
+   * the owner's call on 2026-12-29 (M3-14). This is where a tour manager does the advancing, at a
+   * laptop with an email open beside it. `design/DayEditor.dc.html` is drawn at 1280×900, and the
+   * schedule's six columns and the rail both need the room. Below `md` it is a phone screen like the
+   * rest (`DayRail` says how).
+   */
   return (
     <div className="flex min-h-dvh flex-col md:flex-row">
-      <DayRail days={days} currentId={id} tourName={day.tour?.name ?? null} />
+      <LeaveGuard />
+      <DayRail days={days} currentId={day.id} tourName={day.tour?.name ?? null} />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="border-rule bg-panel flex flex-wrap items-center gap-4 border-b px-7 py-4.5">
@@ -329,10 +338,11 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
         */}
         <div className="border-rule-soft border-t px-7 py-5">
           {sandbox ? (
-            <p className="text-dim text-14 max-w-125 text-pretty">
-              Share Links are off in the demo. One is a public link on this site, and in the demo it
-              would serve whatever was pasted to anybody holding it.
-            </p>
+            /*
+              Off because a Share Link is public, and in the demo it would serve whatever a visitor
+              pasted to anybody holding it (ADR 0007).
+            */
+            <p className="text-dim text-14 text-pretty">Share links are off in the demo.</p>
           ) : (
             <ShareLinks dayId={id} links={shareLinks} />
           )}
@@ -355,6 +365,24 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
  * Below `md` it becomes a horizontal strip above the editor rather than disappearing: the artboard
  * is the 1280×900 desktop state and this app is read on a phone, which is the same call
  * `src/app/auth/layout.tsx` made about its two columns.
+ *
+ * **Pinned at both widths since M3-13**, because a day list that scrolls away is empty exactly when
+ * somebody editing VENUE or NOTE wants to see what comes next. At `md` and up it is a column the
+ * height of the window, sticky against the top and scrolling inside itself when a Tour has more
+ * Days than fit; `self-start` is what stops the row's stretch from making it as tall as the editor,
+ * which would leave nothing to stick. Below `md` the whole block sticks above the editor, and to
+ * keep that from eating a phone's screen its header is one row there: the wordmark goes and the
+ * tour's name stays, because the name is what says which run these Days belong to.
+ *
+ * Measured on `next dev` against the seeded Tour, opening the editor for 1 Sep in a `window.open`
+ * popup (AGENTS.md's way of driving a width): at 1280×743 the column's top stayed at 0 after
+ * scrolling the page 1,181px; at 500px, where `md` does not match, the strip's top stayed at 0
+ * after 1,500px, and with `position: static` forced on it the same scroll put it at −1,500. The
+ * pinned block is 107px tall there, with the current Day centred in the strip.
+ *
+ * What it does not do: bring the current Day into view in a column that scrolls. `DayRailList`
+ * centres the strip sideways and deliberately touches nothing else, so on a Tour with more Days
+ * than the window holds, the current one can start below the column's fold.
  */
 function DayRail({
   days,
@@ -368,14 +396,14 @@ function DayRail({
   return (
     <nav
       aria-label="Days on this tour"
-      className="border-rule bg-card flex shrink-0 flex-col border-b md:w-59 md:border-r md:border-b-0"
+      className="border-rule bg-card sticky top-0 z-10 flex shrink-0 flex-col border-b md:h-dvh md:w-59 md:self-start md:overflow-y-auto md:border-r md:border-b-0"
     >
-      <div className="border-rule flex items-center gap-3 border-b px-4.5 py-4">
+      <div className="border-rule flex items-center gap-3 border-b px-4.5 py-4 max-md:py-2.5">
         <Link href="/" aria-label="Back to the tour" className="text-blue">
           <ChevronLeftIcon size={16} />
         </Link>
         <div className="flex min-w-0 flex-col gap-2">
-          <span className="font-label text-blue text-13 tracking-22 font-bold uppercase">
+          <span className="font-label text-blue text-13 tracking-22 font-bold uppercase max-md:hidden">
             Mister Tour
           </span>
           {tourName && (
@@ -506,8 +534,7 @@ function HotelCard({
             </p>
             {datedElsewhere && (
               <p className="text-unresolved text-14 text-pretty">
-                Filed on this day, but its dates — {stayDates[0]} to {stayDates[1]} — do not include
-                this night, so the sheet does not show it here.
+                Its dates, {stayDates[0]} to {stayDates[1]}, miss this night, so the sheet skips it.
               </p>
             )}
 
@@ -524,9 +551,8 @@ function HotelCard({
                     {filedDate
                       ? `${weekdayLabel(filedDate)} ${dayAndMonthLabel(filedDate)}`
                       : "another day"}
-                  </Link>{" "}
-                  and covers this night. Edit it there — a change to it changes every night of the
-                  stay.
+                  </Link>
+                  , which covers this night. Edit it there.
                 </p>
               </div>
             ) : (

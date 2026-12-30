@@ -3,6 +3,7 @@
 import { useActionState, useState } from "react";
 
 import { setDayCity } from "./actions";
+import { useUnsaved } from "./unsaved";
 import { IDLE } from "./write-state";
 import { SaveState } from "@/components/save-state";
 
@@ -16,19 +17,16 @@ import { SaveState } from "@/components/save-state";
  * derives the chip from the record instead, which only works if the record has a field a human can
  * reach. Until now it did not.
  *
- * **The hint names the limit rather than leaving it to be discovered**, and each of its three
- * sentences is about a different way this field is easy to get wrong. A travel Day's chip goes when
- * this is filled in. A show Day's chip asks for a Venue and this will not clear it. And the TRAVEL
- * section below has its own `Destination` box — that one is a leg of a journey and this is the Day,
- * which is one word doing two jobs on one screen and worth saying out loud once.
- *
- * **The middle sentence said the wrong thing first, and it is the shape AGENTS.md warns about.** It
- * read "a city there is the line under the venue name" — true of a show Day that _has_ a Venue, and
- * that Day has no chip, so it was false for every reader the sentence was written for. With no
- * Venue, `placeDetailOf` returns null and `titleOf` falls through to `placeOf`, so the city becomes
- * the Day's headline on both screens. Established by M2-37's review by running the checked-in
- * helpers: `{day_type: "show", city: "Burbank", venue: null}` gives `titleOf` "Burbank",
- * `placeDetailOf` null, `unresolvedLabel` "Venue?".
+ * **The hint is one line since M3-14, and what it dropped is here instead.** Three ways this field
+ * is easy to get wrong. A travel Day's chip goes when this is filled in — the line keeps that one.
+ * The TRAVEL section below has a leg's own destination, labelled To — the line keeps that too,
+ * because it is one idea doing two jobs on one screen. Until M3-14 the hint called that box
+ * "Destination", which is its column and not its label. And a show Day's chip asks for a Venue,
+ * which this will not clear: with no Venue, `placeDetailOf` returns null and `titleOf` falls through
+ * to `placeOf`, so the city becomes the Day's headline on both screens while the chip stays up.
+ * Established by M2-37's review by running the checked-in helpers: `{day_type: "show", city:
+ * "Burbank", venue: null}` gives `titleOf` "Burbank", `placeDetailOf` null, `unresolvedLabel`
+ * "Venue?".
  *
  * **What is typed here is readable by a Share Link holder and what is typed in the NOTE below is
  * not**, which is worth knowing on a screen that puts the two boxes a few inches apart.
@@ -36,8 +34,7 @@ import { SaveState } from "@/components/save-state";
  * and deliberately excludes `notes`. Not a new exposure — the city is already how the share sheet
  * titles the Day — so it stays a comment rather than a fourth sentence of on-screen hint.
  *
- * **Controlled, where the note below it is not, and that is the one deliberate difference between
- * the two.** React resets a form when its Server Function answers, restoring each control to its DOM
+ * **Controlled, and since M3-14 so is the note below it, for this reason.** React resets a form when its Server Function answers, restoring each control to its DOM
  * default — AGENTS.md has the measurement — so an uncontrolled box snaps back to the value the
  * server rendered and the reader loses what they typed. Measured on this field before it was
  * changed: 201 characters in the box, save, and the box came back holding the 11-character city
@@ -53,9 +50,21 @@ import { SaveState } from "@/components/save-state";
 export function DayCity({ dayId, city }: { dayId: string; city: string | null }) {
   const [state, formAction, pending] = useActionState(setDayCity, IDLE);
   const [value, setValue] = useState(city ?? "");
+  const {
+    form: trackForm,
+    dirty,
+    onChange: trackChange,
+    onSubmit: trackSubmit,
+  } = useUnsaved(state, state.status === "saved");
 
   return (
-    <form action={formAction} className="flex flex-col gap-2.5">
+    <form
+      ref={trackForm}
+      onSubmit={trackSubmit}
+      action={formAction}
+      onChange={trackChange}
+      className="flex flex-col gap-2.5"
+    >
       <div className="flex items-center gap-2.5">
         <label
           htmlFor="day-city"
@@ -83,16 +92,13 @@ export function DayCity({ dayId, city }: { dayId: string; city: string | null })
           disabled={pending}
           className="font-label border-rule text-blue text-12 tracking-16 h-9 cursor-pointer border px-3 font-medium uppercase"
         >
-          {pending ? "Saving" : "Save city"}
+          {pending ? "Saving" : "Save"}
         </button>
-        <SaveState state={state} />
+        <SaveState state={state} dirty={dirty} />
       </div>
 
-      <p className="text-dim text-13 max-w-150 text-pretty">
-        A travel day with nowhere named shows DESTINATION? on the sheet, and this is what answers
-        it. A show day asks for a venue instead: a city there becomes what the day is called, and
-        the chip stays up until a venue is linked. The Destination box under TRAVEL is a different
-        field — that one belongs to the leg.
+      <p className="text-dim text-13 text-pretty">
+        Answers DESTINATION? on a travel day. A leg&rsquo;s own To is under TRAVEL.
       </p>
     </form>
   );

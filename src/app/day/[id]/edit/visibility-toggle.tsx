@@ -138,8 +138,8 @@ export function VisibilityToggle({
       names={accommodationName ?? "the hotel"}
       caption={
         visibility === "staff"
-          ? "Crew and the artist don't get this section at all — not a hidden one."
-          : "Everyone on the tour can read this."
+          ? "Crew and the artist don't get it at all."
+          : "Everyone on the tour sees this."
       }
     />
   );
