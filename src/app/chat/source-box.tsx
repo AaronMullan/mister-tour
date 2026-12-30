@@ -10,6 +10,7 @@ import { ACCEPTED_MIME_TYPES, checkUpload, fileSizeLabel } from "@/lib/tour/uplo
 
 import { UploadIcon, WarningIcon } from "../icons";
 import { readSource } from "./actions";
+import { READ_BY_AI_ID, ReadByAi } from "./read-by-ai";
 import { BOX_ID, type ChipCard, IDLE, ONE_AT_A_TIME, uploadMessage } from "./source-state";
 
 /**
@@ -489,8 +490,11 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
             "resize-y border p-3.5 leading-relaxed",
             dragging && "border-blue",
           )}
+          aria-describedby={READ_BY_AI_ID}
         />
       </label>
+
+      <ReadByAi />
 
       {/*
         Visually hidden rather than absent, so it is still a focusable control and still the thing
