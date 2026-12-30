@@ -10,6 +10,7 @@ import { ACCEPTED_MIME_TYPES, checkUpload, fileSizeLabel } from "@/lib/tour/uplo
 
 import { UploadIcon, WarningIcon } from "../icons";
 import { readSource } from "./actions";
+import { READ_BY_AI_ID, ReadByAi } from "./read-by-ai";
 import { BOX_ID, type ChipCard, IDLE, ONE_AT_A_TIME, uploadMessage } from "./source-state";
 
 /**
@@ -118,8 +119,6 @@ const COUNT_FROM = Math.floor(MAX_SOURCE_CHARACTERS * 0.8);
  * `checkUpload` runs on what was actually chosen.
  */
 const ACCEPT = ACCEPTED_MIME_TYPES.join(",");
-/** The warning under the box, which the textarea names as its description. */
-const READ_BY_AI_ID = "source-read-by-ai";
 
 /**
  * How long the box says how it read a message before it acts on it (M2-64, ADR 0008).
@@ -495,18 +494,7 @@ export function SourceBox({ tourId, pending: cards }: { tourId: string; pending:
         />
       </label>
 
-      {/*
-        M3-20 (#70). Vercel's AI Product Terms §3.4 forbid government-issued identifiers in anything
-        sent through AI Gateway, and every Source goes there, a file as well as text. Nothing in the
-        terms exempts our own Anthropic key, and a failed call can be retried on Vercel's keys (the
-        fallback M3-16 left on). Redacting before the call cannot cover an image or a PDF, so the
-        reader is told instead. The same line is the advance notice that AI reads it, which §8.3
-        asks for. Always shown, a file attached or not, because the file is the likelier carrier.
-      */}
-      <p id={READ_BY_AI_ID} className="text-dim text-13 text-pretty">
-        Read by AI. Leave out passport numbers and other ID numbers, and don&rsquo;t attach ID
-        documents.
-      </p>
+      <ReadByAi />
 
       {/*
         Visually hidden rather than absent, so it is still a focusable control and still the thing

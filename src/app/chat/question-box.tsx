@@ -8,6 +8,7 @@ import { MAX_QUESTION_CHARACTERS } from "@/lib/tour/paste";
 
 import { WarningIcon } from "../icons";
 import { askAboutTour } from "./actions";
+import { READ_BY_AI_ID, ReadByAi } from "./read-by-ai";
 import { IDLE } from "./source-state";
 
 /**
@@ -76,8 +77,11 @@ export function QuestionBox({ tourId }: { tourId: string }) {
             "bg-panel border-rule focus:border-blue text-ink-soft text-15 placeholder:text-faint",
             "resize-y border p-3.5 leading-relaxed",
           )}
+          aria-describedby={READ_BY_AI_ID}
         />
       </label>
+
+      <ReadByAi />
 
       <PanelButton type="submit" variant="primary" size="form" disabled={pending}>
         {pending ? "Answering" : "Ask"}
