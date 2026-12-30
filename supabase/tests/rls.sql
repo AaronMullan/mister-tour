@@ -2045,9 +2045,9 @@ begin
   select r.who || ' may execute ' || r.fn, r.expected,
          case when has_function_privilege(r.who, 'public.' || r.fn, 'execute') then 'yes' else 'no' end
   from (values
-    ('authenticated', 'revise_changeset(uuid, uuid, jsonb, jsonb)', 'yes'),
+    ('authenticated', 'revise_changeset(uuid, uuid, jsonb, jsonb, text[])', 'yes'),
     ('authenticated', 'undo_revision(uuid)', 'yes'),
-    ('anon', 'revise_changeset(uuid, uuid, jsonb, jsonb)', 'no'),
+    ('anon', 'revise_changeset(uuid, uuid, jsonb, jsonb, text[])', 'no'),
     ('anon', 'undo_revision(uuid)', 'no')
   ) as r(who, fn, expected);
 
@@ -2221,7 +2221,7 @@ begin
   insert into _writes values (
     'authenticated may execute create_changeset', 'yes',
     case when has_function_privilege(
-           'authenticated', 'public.create_changeset(uuid, jsonb, jsonb)', 'execute')
+           'authenticated', 'public.create_changeset(uuid, jsonb, jsonb, text[])', 'execute')
          then 'yes' else 'no' end);
   insert into _writes values (
     'anon may execute apply_changeset', 'no',

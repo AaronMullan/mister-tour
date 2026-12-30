@@ -1415,6 +1415,37 @@ begin
   end;
   insert into _results values ('An item keeps its doubt and its quote',
                                'true · Load in at the Hall', outcome);
+
+  /*
+   * M2-84: what the extraction left out for want of a Day is kept on the Changeset, and an empty
+   * list when the caller does not pass one, so code from before the column still writes. Mutation:
+   * dropping `unplaced` from the function's insert answered '0 · 0'.
+   */
+  declare
+    made uuid;
+    bare uuid;
+  begin
+    made := public.create_changeset(src, '[]'::jsonb, '[]'::jsonb,
+                                    array['soundcheck tomorrow at 4:30']);
+    bare := public.create_changeset(src, '[]'::jsonb);
+    select (select pg_catalog.cardinality(c.unplaced) from public.changeset c where c.id = made)::text
+           || ' · ' ||
+           (select pg_catalog.cardinality(c.unplaced) from public.changeset c where c.id = bare)::text
+      into outcome;
+    delete from public.changeset where id in (made, bare);
+  end;
+  insert into _results values ('A Changeset keeps what was left out for want of a Day',
+                               '1 · 0', outcome);
+
+  -- `changeset_unplaced_size`: twenty entries, which `unplacedOf` in `extract.ts` cuts to.
+  begin
+    perform public.create_changeset(src, '[]'::jsonb, '[]'::jsonb,
+                                    array(select 'x' from pg_catalog.generate_series(1, 21)));
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A Changeset leaving out more than twenty things', 'refused',
+                               outcome);
 end;
 $$;
 

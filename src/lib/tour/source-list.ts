@@ -41,7 +41,7 @@ import { sourceFilePath } from "./upload";
 const INBOX_COLUMNS =
   "id, kind, label, mime_type, storage_path, created_at, " +
   "person!source_created_by_fkey(full_name), " +
-  "changeset(id, status, created_at, refused, changeset_item(status))";
+  "changeset(id, status, created_at, refused, unplaced, changeset_item(status))";
 
 /**
  * How many Sources the inbox shows.
@@ -69,6 +69,8 @@ export type InboxChangeset = {
    * showing is decided once, in the function the review screen renders from.
    */
   refusals: number;
+  /** What the Source names on a Day the extraction could not tell, so proposed nothing for (M2-84). */
+  unplaced: number;
 };
 
 export type InboxSource = {
@@ -109,6 +111,7 @@ type Row = {
         status: Database["public"]["Enums"]["changeset_status"];
         created_at: string;
         refused: unknown;
+        unplaced: string[];
         changeset_item: { status: Database["public"]["Enums"]["changeset_item_status"] }[] | null;
       }[]
     | null;
@@ -174,6 +177,7 @@ export async function sourceInbox(
           items: items.length,
           undecided: items.filter((item) => item.status === "proposed").length,
           refusals: refusalsOf(changeset.refused).length,
+          unplaced: changeset.unplaced.length,
         };
       }),
     })),

@@ -326,6 +326,8 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
           {items.length === 0 ? (
             <p className="text-dim text-15 px-6 py-12 text-pretty">
               Nothing was proposed from this source.
+              {changeset.unplaced.length > 0 &&
+                " It names a change without saying which Day it is on — see below."}
               {refused.length > 0 && " Everything the model returned was refused — see below."}
             </p>
           ) : (
@@ -362,6 +364,8 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
               )}
             />
           )}
+
+          <Unplaced unplaced={changeset.unplaced} />
 
           <Refusals refused={refused} />
 
@@ -928,6 +932,40 @@ function SourceQuote({
         {quote}
       </blockquote>
     </figure>
+  );
+}
+
+/**
+ * What the Source names on a Day nobody can tell, so nothing was proposed for it (M2-84, #109).
+ *
+ * An email that says "soundcheck tomorrow" and states no date of its own could have been sent on
+ * any day, so the extraction leaves it out rather than guess the night (M2-72). Without this the
+ * screen said only "Nothing was proposed", which reads as "already on file", and the soundcheck
+ * was never added. No controls, as with refusals: there is no item to approve, only a Day a human
+ * has to supply, which they do by sending the change again with its date.
+ */
+function Unplaced({ unplaced }: { unplaced: string[] }) {
+  if (unplaced.length === 0) {
+    return null;
+  }
+
+  return (
+    <section className="border-rule-soft border-t px-6 py-4.5">
+      <h2 className="font-label text-unresolved text-12 tracking-20 font-semibold uppercase">
+        No Day given · {unplaced.length}
+      </h2>
+      <p className="text-dim text-13 mt-2 text-pretty">
+        The source names these but not which Day they are on, so nothing was proposed for them. To
+        add one, send it again with its date.
+      </p>
+      <ul className="mt-3 flex flex-col gap-2.5">
+        {unplaced.map((entry) => (
+          <li key={entry} className="text-ink-soft text-14 text-pretty">
+            {entry}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

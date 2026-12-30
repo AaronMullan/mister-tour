@@ -1203,6 +1203,7 @@ const PROPOSALS = z.strictObject({
   items: z
     .array(ITEM)
     .describe("Every change this Source describes, in the order they should be applied"),
+  unplaced: z.array(z.string()),
 });
 
 export type Proposals = z.infer<typeof PROPOSALS>;
@@ -1325,7 +1326,7 @@ const WIRE_ITEM = z.strictObject({
 
 /** The list form back to the object form, or an issue. Never a cast: `PROPOSALS` judges after. */
 function toProposals(
-  wire: { items: z.infer<typeof WIRE_ITEM>[] },
+  wire: { items: z.infer<typeof WIRE_ITEM>[]; unplaced: string[] },
   context: z.RefinementCtx,
 ): unknown {
   /*
@@ -1351,6 +1352,7 @@ function toProposals(
   };
 
   return {
+    unplaced: wire.unplaced,
     items: wire.items.map((named, index) => {
       // `ref` is the wire's alone: `PROPOSALS` is strict and has no such key.
       const item: Omit<typeof named, "ref"> & { ref?: string } = { ...named };
@@ -1407,12 +1409,29 @@ function toProposals(
  * The schema handed to the model: the list form in, `Proposals` out. The AI SDK converts a zod
  * schema with `io: "input"` (`zod4Schema` in `@ai-sdk/provider-utils`), so the model is shown
  * `WIRE_ITEM` and the value returned is what `PROPOSALS` admitted.
+ *
+ * **`unplaced` is what the dates section leaves out, said out loud (M2-84, #109).** Since M2-72 an
+ * undated email's "tomorrow" is left out of `items`, and the card then said "Nothing to change",
+ * which reads as "already on file". It is a list of short phrases rather than items because there
+ * is nothing to approve: no Day, so no record. Required and not nullable, so it costs no optional
+ * and no union-typed parameter (`WIRE_ITEM`'s comment), and after `items` so the model has decided
+ * what it proposes before it says what it did not. Measured 2026-12-29 with the raw answers logged
+ * (`EXTRACT_LOG_PROPOSALS=1 npm run probe:eval`): the soundcheck in 10 of 10 runs of the two undated
+ * soundcheck emails, the set in 15 of 15 runs of the two undated set emails, and an empty list in
+ * 30 of 30 runs of the three typed cases and 5 of 5 of `nothing-changed`.
  */
 export const ANSWER = z
   .strictObject({
     items: z
       .array(WIRE_ITEM)
       .describe("Every change this Source describes, in the order they should be applied"),
+    unplaced: z
+      .array(z.string())
+      .describe(
+        "What the Source says happens on a day you could not tell, and so left out of `items`: " +
+          "each in a few words, as the Source puts it. Empty when nothing was left out for that " +
+          "reason",
+      ),
   })
   .transform(toProposals)
   .pipe(PROPOSALS);
@@ -1477,10 +1496,13 @@ export function repairDoubleEncodedProposals(text: string | undefined): Proposal
    * an approver — but "one layer of encoding, nothing else" was not what the code said, and the
    * probe had a case for a second key on the inner envelope and none on this one.
    */
-  const keys = Object.keys(envelope as Record<string, unknown>);
-  if (keys.length !== 1 || keys[0] !== "items") return null;
+  const outer = envelope as Record<string, unknown>;
+  const keys = Object.keys(outer);
+  if (!keys.includes("items") || keys.some((key) => key !== "items" && key !== "unplaced")) {
+    return null;
+  }
 
-  const encoded = (envelope as Record<string, unknown>).items;
+  const encoded = outer.items;
   if (typeof encoded !== "string") return null;
 
   let unwrapped: unknown;
@@ -1490,7 +1512,71 @@ export function repairDoubleEncodedProposals(text: string | undefined): Proposal
     return null;
   }
 
+  /*
+   * **`unplaced` (M2-84) may be inside the string, beside it, or in neither**, and which one the
+   * model writes when it double-encodes this shape has not been seen: the one captured response
+   * predates the key. Inside wins, then beside; in neither it is an empty list. That last is the
+   * one value this function supplies rather than finds, and it is safe for the reason the rest is:
+   * `unplaced` is a note to the reader and never written to the Tour, so the worst it costs is the
+   * note, where refusing would cost a correct set of items. Whatever is supplied still goes through
+   * `ANSWER` below, so a non-array beside the string is refused as before.
+   */
+  if (
+    typeof unwrapped === "object" &&
+    unwrapped !== null &&
+    !Array.isArray(unwrapped) &&
+    !Object.hasOwn(unwrapped, "unplaced")
+  ) {
+    unwrapped = { ...unwrapped, unplaced: Object.hasOwn(outer, "unplaced") ? outer.unplaced : [] };
+  }
+
   const validated = ANSWER.safeParse(unwrapped);
+  return validated.success ? validated.data : null;
+}
+
+/**
+ * Two envelope slips the two-key answer brought with it (M2-84), each read exactly or not at all.
+ *
+ * **A missing `unplaced`, read as an empty list.** `correction-picks-the-second-hotel` answered
+ * `{"items":[]}` to its first extraction in 5 of 5 runs of a full `probe:eval` pass and 3 of 3
+ * replayed, on a Source that rightly proposes nothing ("we'll only use one of them"). `unplaced` is
+ * required, the forced tool does not enforce `required`, and on `main`, where that object is the
+ * whole schema, the same answer was valid. Required is kept, because it is what makes the model
+ * write the list; the empty list supplied here is the one value a note can safely default to, since
+ * nothing in it is ever written to the Tour.
+ *
+ * **One placeholder key around the answer, peeled.** `instruction-names-tomorrow-before-the-tour`
+ * answered `{"$PARAMETER_VALUE":{"items":[…],"unplaced":[]}}`, or the same under
+ * `$PARAMETER_NAME`, in 7 of 16 runs, with a correct answer inside; on `main` at `844f01f` it did
+ * so in 0 of 16. It is the tool-call template leaking, the same family as M2-71's
+ * `"$FUNCTION_NAME":"json"`, and a second top-level key is what brought it back. Only a single key
+ * of the `$UPPER_CASE` shape, and only one layer.
+ *
+ * Everything still goes through `ANSWER`, so an `unplaced` present and wrong, a second unknown key,
+ * or an empty wrapper like `{"$PARAMETER_VALUE":""}` (seen once) is refused and reported as before.
+ * A call answered this way is recorded as `repaired`, so the rate stays countable.
+ */
+export function repairLooseEnvelope(text: string | undefined): Proposals | null {
+  if (text == null) return null;
+
+  let answer: unknown;
+  try {
+    answer = JSON.parse(text);
+  } catch {
+    return null;
+  }
+
+  if (typeof answer !== "object" || answer === null || Array.isArray(answer)) return null;
+
+  const keys = Object.keys(answer);
+  if (keys.length === 1 && /^\$[A-Z_]+$/.test(keys[0])) {
+    answer = (answer as Record<string, unknown>)[keys[0]];
+    if (typeof answer !== "object" || answer === null || Array.isArray(answer)) return null;
+  }
+
+  const validated = ANSWER.safeParse(
+    Object.hasOwn(answer, "unplaced") ? answer : { ...answer, unplaced: [] },
+  );
   return validated.success ? validated.data : null;
 }
 
@@ -1637,11 +1723,11 @@ const INSTRUCTIONS = [
   "An email — a From or Subject line, a greeting, a sign-off, anything forwarded — was written on a",
   "day you are not told. Resolve its relative dates against a date it states itself. Where it states",
   "none, and the Tour's dates do not make the word unambiguous, leave what it says happens then out",
-  "of what you propose rather than resolving it against `today`: an email forwarded on Friday and",
-  'read on Monday means something different by "tomorrow", you cannot tell which, and a change',
-  "that cannot say which Day it is on is not one anybody can approve. That `today` is a Day on the",
-  'Tour does not settle it, and neither does a record above that "tomorrow" would land on: you',
-  "still do not know the day the email was written.",
+  "of `items` and name it in `unplaced` rather than resolving it against `today`: an email",
+  'forwarded on Friday and read on Monday means something different by "tomorrow", you cannot',
+  "tell which, and a change that cannot say which Day it is on is not one anybody can approve.",
+  "That `today` is a Day on the Tour does not settle it, and neither does a record above that",
+  '"tomorrow" would land on: you still do not know the day the email was written.',
   "",
   'An instruction typed to you — "doors back to 7:30", "lobby call tomorrow at 8" — has no',
   "sender, no headers and nothing forwarded, and was written as this context was built. Its today",
@@ -2037,6 +2123,8 @@ export type Extraction = {
   sourceId: string;
   items: ResolvedItem[];
   refused: RefusedProposal[];
+  /** What the Source names on a Day the model could not tell, so proposed nothing for (M2-84). */
+  unplaced: string[];
   /** `groundQuotes`' tally, for the eval: the model's own doubts, and quotes not in the Source. */
   quotes: { unsure: number; notFound: string[] };
   /** Rows the model was shown, per target — the log line beside the call (M2-03). */
@@ -2622,7 +2710,9 @@ async function extract(
      * error. Reading the local instead would report a call this file knows the cost of as free.
      */
     const answeredUsage = schemaViolation ? (thrown.usage ?? usage) : usage;
-    const repaired = schemaViolation ? repairDoubleEncodedProposals(thrown.text) : null;
+    const repaired = schemaViolation
+      ? (repairDoubleEncodedProposals(thrown.text) ?? repairLooseEnvelope(thrown.text))
+      : null;
 
     if (repaired) {
       proposals = repaired;
@@ -2705,6 +2795,31 @@ async function extract(
  * insert loses the whole Changeset over a sentence nobody needs all of.
  */
 export const MAX_QUOTE = 600;
+
+/** `changeset_unplaced_size`'s limits (M2-84): twenty entries, 300 characters each fits under it. */
+export const MAX_UNPLACED = 20;
+export const MAX_UNPLACED_LENGTH = 300;
+
+/**
+ * The model's `unplaced`, trimmed, without blanks or repeats, and cut to what the column admits.
+ * Cut rather than refused, as a quote is: a long list is still worth showing, and a write the
+ * check refused would lose the whole Changeset over a note.
+ */
+export function unplacedOf(said: readonly string[]): string[] {
+  const kept: string[] = [];
+  for (const each of said) {
+    const trimmed = each.trim();
+    if (trimmed === "" || kept.includes(trimmed)) continue;
+    const chars = [...trimmed];
+    kept.push(
+      chars.length > MAX_UNPLACED_LENGTH
+        ? `${chars.slice(0, MAX_UNPLACED_LENGTH - 1).join("")}…`
+        : trimmed,
+    );
+    if (kept.length === MAX_UNPLACED) break;
+  }
+  return kept;
+}
 
 /**
  * What a quote and a Source are compared as: runs of spacing, typographic quote marks, and the
@@ -2837,6 +2952,7 @@ async function writeChangeset(
       : null,
   );
   const items = quotes.items;
+  const unplaced = unplacedOf(proposals.unplaced);
 
   // The two casts are the ones `proposed` and `refused` have always needed: the generated `Json`
   // type does not accept a plain object or array type without one. A revision is written by its own
@@ -2847,12 +2963,14 @@ async function writeChangeset(
           p_source_id: source.id,
           p_items: items as unknown as Json,
           p_refused: refused as unknown as Json,
+          p_unplaced: unplaced,
         })
       : await supabase.rpc("revise_changeset", {
           p_changeset_id: revision.changesetId,
           p_correction_id: revision.correctionId,
           p_items: items as unknown as Json,
           p_refused: refused as unknown as Json,
+          p_unplaced: unplaced,
         });
 
   if (error) {
@@ -2864,6 +2982,7 @@ async function writeChangeset(
     sourceId: source.id,
     items,
     refused,
+    unplaced,
     quotes: { unsure: quotes.unsure, notFound: quotes.notFound },
     shown,
     usage: {

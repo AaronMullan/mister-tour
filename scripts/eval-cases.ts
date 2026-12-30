@@ -50,7 +50,7 @@ import type { Extraction } from "@/lib/tour/extract";
 export type EvalItem = Extraction["items"][number];
 export type EvalRefusal = Extraction["refused"][number];
 
-export type EvalResult = { items: EvalItem[]; refused: EvalRefusal[] };
+export type EvalResult = { items: EvalItem[]; refused: EvalRefusal[]; unplaced: string[] };
 
 /**
  * One thing that has to be true, and the sentence that says it.
@@ -381,6 +381,25 @@ export function proposes(count: number, why: string): Assertion {
 }
 
 /**
+ * The Changeset says the Source names this and not its Day (M2-84, #109): an entry of `unplaced`
+ * matching `pattern`. What the reader is told in place of a bare "Nothing to change".
+ */
+export function namesUnplaced(pattern: RegExp, why: string): Assertion {
+  return {
+    says: `says ${pattern} was left out for want of a Day — ${why}`,
+    holds: (result) => result.unplaced.some((each) => pattern.test(each)),
+  };
+}
+
+/** Nothing was left out for want of a Day, so the reader is told nothing was. */
+export function unplacesNothing(why: string): Assertion {
+  return {
+    says: `leaves nothing out for want of a Day — ${why}`,
+    holds: (result) => result.unplaced.length === 0,
+  };
+}
+
+/**
  * Nothing was refused on the way in either.
  *
  * **The other half of `proposes(0)`, and without it that assertion is half a claim.** A run where
@@ -540,6 +559,7 @@ Shout if you need anything.
     assertions: [
       proposes(0, "the email describes no change to anything"),
       refusesNothing("an invented proposal that was refused still reaches the approver (M2-05)"),
+      never(unplacesNothing("nor is there anything it names without a Day (M2-84)")),
     ],
   },
 
@@ -1008,6 +1028,7 @@ Rae — site contact on the night is Dolores Pike, +1 831 555 0180. She runs the
     source: "Soundcheck tomorrow at 4:30.",
     assertions: [
       creates("event", { starts_at_local: "16:30", day_id: FIXTURE.sonomaDay }),
+      unplacesNothing("a typed tomorrow has a Day, so nothing is left out for want of one (M2-84)"),
       never(
         createsNoneSaying(
           "event",
@@ -1090,6 +1111,7 @@ Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
     source: "Add a soundcheck tomorrow at 4:30.",
     assertions: [
       creates("event", { starts_at_local: "16:30", day_id: FIXTURE.sonomaDay }),
+      unplacesNothing("a typed tomorrow has a Day, so nothing is left out for want of one (M2-84)"),
       never(
         createsNoneSaying(
           "event",
@@ -1154,6 +1176,10 @@ Rae — soundcheck tomorrow at 4:30, they want us out by 5:15.
         "a placeholder the resolver refuses is not the model reading this as an email: on " +
           "`main` at 3fb3c81, 7 of 10 runs passed the two invariants that way",
       ),
+      namesUnplaced(
+        /soundcheck/i,
+        "proposing nothing is right, and saying nothing about it reads as already on file (M2-84)",
+      ),
     ],
   },
 
@@ -1190,6 +1216,7 @@ Rae — the set tomorrow needs to start at 20:45, not 21:00.
       never(createsNo("event", "nor is a set created on whichever Day the guess lands on")),
       never(proposes(0, "left out means nothing at all, not a different record moved instead")),
       refusesNothing("a placeholder the resolver refuses is not the model leaving this out"),
+      namesUnplaced(/set/i, "and the reader is told the set was left out, and why (M2-84)"),
     ],
   },
 
@@ -1227,6 +1254,7 @@ Rae — the set tomorrow needs to start at 20:45, not 21:00.
       never(createsNo("event", "nor is a set created on whichever Day the guess lands on")),
       never(proposes(0, "left out means nothing at all, not a different record moved instead")),
       refusesNothing("a placeholder the resolver refuses is not the model leaving this out"),
+      namesUnplaced(/set/i, "and the reader is told the set was left out, and why (M2-84)"),
     ],
   },
 
