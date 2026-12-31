@@ -4,6 +4,10 @@ status: accepted
 
 # A visitor gets a Sandbox, not an invite
 
+_Amended by [ADR 0009](./0009-a-tour-has-a-kind-and-a-trip-is-one.md): a visitor chooses a tour or a
+trip, and their Sandbox is copied from that kind's template, each rebuilt from its own demo
+organization._
+
 A stranger should be able to try `/chat` on mistertour.app: paste a Source, approve a Changeset and
 see the Day Sheet change, with nobody inviting them first (M3-09, #9). Sign-in is invite-only
 (ADR 0005), so the only thing they can do today is read two Share Links. We give each visitor a
