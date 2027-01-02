@@ -407,6 +407,8 @@ function DayRail({
   return (
     <nav
       aria-label={`Days on this ${TOUR_WORD[kind]}`}
+      // What `globals.css` pins the scroll padding to below `md`. Not the label, which varies by kind.
+      data-day-rail=""
       className="border-rule bg-card sticky top-0 z-10 flex shrink-0 flex-col border-b md:h-dvh md:w-59 md:self-start md:overflow-y-auto md:border-r md:border-b-0"
     >
       <div className="border-rule flex items-center gap-3 border-b px-4.5 py-4 max-md:py-2.5">

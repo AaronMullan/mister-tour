@@ -3,6 +3,8 @@
 import { useActionState, useState } from "react";
 
 import { SaveState } from "@/components/save-state";
+import type { TourKind } from "@/lib/supabase/types";
+import { TOUR_WORD } from "@/lib/tour/kind";
 
 import { NoteIcon } from "./icons";
 import { setTourNotes } from "./tour-actions";
@@ -77,10 +79,13 @@ import { IDLE } from "./write-state";
  */
 export function TourNotes({
   tourId,
+  kind,
   notes,
   mayEdit,
 }: {
   tourId: string;
+  /** The Tour's kind, for the word the copy uses: tour or trip (M3-23). */
+  kind: TourKind;
   notes: string | null;
   /** `can_admin_tour`, already asked. `false` covers "no" and "the check did not come back". */
   mayEdit: boolean;
@@ -129,7 +134,8 @@ export function TourNotes({
             </p>
           ) : (
             <p className="text-dim text-13 text-pretty">
-              Nothing about the tour as a whole yet — the things that are true every day of it.
+              Nothing about the {TOUR_WORD[kind]} as a whole yet — the things that are true every
+              day of it.
             </p>
           )}
 
@@ -150,6 +156,7 @@ export function TourNotes({
   return (
     <TourNoteForm
       tourId={tourId}
+      kind={kind}
       draft={draft}
       setDraft={setDraft}
       onClose={() => setEditing(false)}
@@ -194,11 +201,13 @@ export function TourNotes({
  */
 function TourNoteForm({
   tourId,
+  kind,
   draft,
   setDraft,
   onClose,
 }: {
   tourId: string;
+  kind: TourKind;
   draft: string;
   setDraft: (value: string) => void;
   onClose: () => void;
@@ -235,7 +244,7 @@ function TourNoteForm({
        * login or a reader PIN does not.
        */}
       <p className="text-dim text-12 text-pretty">
-        Everybody on the tour can read this. No passwords or PINs.
+        Everybody on the {TOUR_WORD[kind]} can read this. No passwords or PINs.
       </p>
 
       <div className="flex items-center gap-4">

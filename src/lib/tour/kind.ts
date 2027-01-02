@@ -41,12 +41,6 @@ export const RESTRICTED_LABEL: Record<TourKind, string> = {
   trip: "Organisers only",
 };
 
-/** What `tour_person.access = 'admin'` is called beside a Person's name. */
-export const ADMIN_LABEL: Record<TourKind, string> = {
-  touring: "Tour admin",
-  trip: "Organiser",
-};
-
 /**
  * The day types a Tour of this kind accepts, in the order the day editor offers them.
  *

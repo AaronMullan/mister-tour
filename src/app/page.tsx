@@ -371,7 +371,12 @@ export default async function TourPage() {
         below the dates". The rows are what the screen is for; the note is what is true of all of
         them, which is looked up rather than read on the way past.
       */}
-      <TourNotes tourId={tour.id} notes={tour.notes} mayEdit={mayEditTour === "yes"} />
+      <TourNotes
+        tourId={tour.id}
+        kind={tour.kind}
+        notes={tour.notes}
+        mayEdit={mayEditTour === "yes"}
+      />
 
       <TourNav current="days" />
     </Screen>

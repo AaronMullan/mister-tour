@@ -309,9 +309,12 @@
  * other browsers' focus scrolling was not measured.) The padding is a little more than the strip,
  * in rem so it grows with the reader's font size as the strip does. `48rem` is Tailwind's `md`,
  * which this theme does not override.
+ *
+ * Matched on `data-day-rail` and not on the nav's label, which it was until PR #140's review: M3-23
+ * made the label say "trip" on a trip, and the selector stopped matching there.
  */
 @media (width < 48rem) {
-  html:has(nav[aria-label="Days on this tour"]) {
+  html:has(nav[data-day-rail]) {
     scroll-padding-top: 7.25rem;
   }
 }
