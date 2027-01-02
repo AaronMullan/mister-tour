@@ -11,10 +11,11 @@
 --      in the day type by kind when a write names none. The column default is dropped for that.
 --   4. A trigger on `event` refusing a `kind` (set, van call) on a trip's Event.
 --   5. A trigger on `changeset_item` refusing a `venue` or `venue_person` item on a trip's
---      Changeset. Those rows are organization-wide and carry no Tour, so nothing on the Day sees them.
+--      Changeset, and one on `changeset` refusing a move onto a trip's Source while it holds one.
+--      Those rows are organization-wide and carry no Tour, so nothing on the Day sees them.
 --   6. `copy_organization` copying `kind`, and `tour.kind` granted to `anon`.
 --
--- The three lookup triggers are `security definer`. An invoker trigger would read the Tour under
+-- The lookup triggers are `security definer`. An invoker trigger would read the Tour under
 -- the writer's RLS, and a Tour the writer cannot see would come back as no kind at all and be let
 -- through, so the check would fail open. It also could not reach `private` (AGENTS.md).
 
@@ -177,6 +178,41 @@ comment on function private.changeset_item_fits_tour_kind() is
 create trigger changeset_item_fits_tour_kind
   before insert or update of target, changeset_id on public.changeset_item
   for each row execute function private.changeset_item_fits_tour_kind();
+
+-- The same rule from the Changeset's side. `changeset.source_id` is updatable, so a Changeset holding
+-- a Venue item could be moved onto a trip's Source after the item trigger above had passed it
+-- (PR #139's review, reproduced: the item then read as a trip's `venue`).
+create or replace function private.changeset_fits_tour_kind()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if exists (
+    select 1
+    from public.source s
+    join public.tour t on t.id = s.tour_id
+    where s.id = new.source_id and t.kind = 'trip'
+  ) and exists (
+    select 1 from public.changeset_item ci
+    where ci.changeset_id = new.id and ci.target in ('venue', 'venue_person')
+  ) then
+    raise exception 'A trip''s Changeset writes no Venue or Venue contact'
+      using errcode = 'check_violation';
+  end if;
+
+  return new;
+end;
+$$;
+
+comment on function private.changeset_fits_tour_kind() is
+  'Refuses moving a Changeset that holds a venue or venue_person item onto a trip''s Source '
+  '(ADR 0009).';
+
+create trigger changeset_fits_tour_kind
+  before update of source_id on public.changeset
+  for each row execute function private.changeset_fits_tour_kind();
 
 -- 6: the copy, and the Share Link ------------------------------------------------------------------
 

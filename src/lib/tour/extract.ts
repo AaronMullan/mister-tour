@@ -877,6 +877,14 @@ export type _EveryNumericColumnMatchesTheSchema = Assert<
  * `ERROR: null value in column "day_type" of relation "day" violates not-null constraint`, and the
  * same insert with `day_type` absent returns `show`.
  *
+ * **`day_type` is no longer that example since M3-22.** The column has no default now, and a
+ * trigger supplies one by the Tour's kind (`show` on a touring Tour, `off` on a trip). A trigger
+ * cannot tell an absent key from an explicit null, so a null `day_type` on a create is filled in
+ * as well, not refused. Measured on the local stack: an explicit null returned `show` on a touring
+ * Tour and `off` on a trip, and an absent key returned `show`. The entry stays in `NOT_NULL`
+ * because the column is still NOT NULL, and an update to null is still refused. Nothing proposes
+ * a null here: `DAY_TYPE` is `.optional()`, not nullable.
+ *
  * **`REQUIRED_ON_CREATE` further down is the near-twin of this list and answers a different
  * question** — what a create must CARRY, which is a subset: this one includes the NOT NULL columns
  * that have a default, and that one leaves out the ones a default can honestly supply.
@@ -980,9 +988,10 @@ export const REFERENCE_COLUMNS = {
  * at proposal time rather than left to M2-06 so that "the model forgot the title" is a refusal a
  * human sees now, next to the email it came from, instead of a failed apply a fortnight later.
  *
- * **`day.day_type` is here despite being `not null default`**, which is the distinction worth
- * keeping. A missing `title` fails loudly at M2-06; a missing day type does not fail at all, since
- * it defaults to `'show'`, so an approver sees nothing missing and the Day is written as the wrong
+ * **`day.day_type` is here even though the database supplies one**, which is the distinction
+ * worth keeping. A missing `title` fails loudly at M2-06; a missing day type does not fail at all,
+ * since a trigger fills in `show` on a touring Tour (`off` on a trip, since M3-22, which dropped
+ * the column default), so an approver sees nothing missing and the Day is written as the wrong
  * kind. `day.timezone` was the same case, defaulting to `'UTC'`, until M2-58 dropped that default
  * because its CHECK refuses `UTC`. A missing zone now fails at M2-06 instead (measured: `23502`, through
  * `apply_changeset` on the local stack), and failing the whole apply is the other thing this list exists to spare the approver. Before that, a silently-UTC Day
@@ -1024,7 +1033,7 @@ const REQUIRED_ON_CREATE = {
  *
  * **This asserts the containment and deliberately not the difference.** A column required on create
  * and not NOT NULL is a contradiction and fails here. The other direction is a judgement the
- * docstring above makes case by case — `day.day_type` is in both DESPITE having a default, because a
+ * docstring above makes case by case — `day.day_type` is in both DESPITE the database supplying one, because a
  * default nobody chose is worse than a refusal a human can act on — so a rule saying "NOT NULL and
  * defaulted implies absent" would be false by design on that row. (`day.timezone` was a second
  * such row until M2-58 dropped its default.)

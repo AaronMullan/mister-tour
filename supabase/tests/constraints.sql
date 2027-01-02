@@ -2462,6 +2462,31 @@ begin
   end;
   insert into _results values ('A trip''s Changeset item edited into a Venue', 'refused', outcome);
 
+  -- The same item arriving by the other door: written on a touring Changeset, which is allowed,
+  -- and then the Changeset moved onto the trip's Source.
+  declare
+    trip_src uuid := src;
+    tour_src uuid;
+    tour_cs  uuid;
+  begin
+    insert into public.source (organization_id, tour_id, kind, content)
+      values (org_a, tour_a, 'text', 'Touring email, moved') returning id into tour_src;
+    insert into public.changeset (organization_id, source_id) values (org_a, tour_src)
+      returning id into tour_cs;
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, proposed)
+    values (org_a, tour_cs, 0, 'create', 'venue', jsonb_build_object('name', 'Moved Venue'));
+    begin
+      update public.changeset set source_id = trip_src where id = tour_cs;
+      outcome := 'accepted';
+      raise exception 'undo' using errcode = 'P0001';
+    exception
+      when check_violation then outcome := 'refused';
+      when sqlstate 'P0001' then null;
+    end;
+  end;
+  insert into _results values ('A Changeset with a Venue moved onto a trip', 'refused', outcome);
+
   insert into public.source (organization_id, tour_id, kind, content)
     values (org_a, tour_a, 'text', 'Touring email') returning id into src;
   insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
