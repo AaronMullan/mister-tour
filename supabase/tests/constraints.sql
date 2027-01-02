@@ -2145,6 +2145,392 @@ begin
 end;
 $$;
 
+-- M3-22: a trip is held to its kind ----------------------------------------------------------------
+-- ADR 0009. A Tour is `touring` or `trip`, and on a trip the database refuses every touring-only
+-- value: a show, press or rehearsal Day, a Day's Venue, an Event's kind, an Act, and a Venue or Venue
+-- contact written through the trip's Changeset. Each refusal is paired with the touring case that
+-- must still be accepted, so a rule that refused everything would fail here too.
+--
+-- Each refusal was run with its rule removed and seen to go red; the PR for M3-22 lists them. The
+-- fixtures are chosen so that only the rule named can refuse: the kind change sets `act_id` to match
+-- the new kind, so the CHECK passes and only the trigger can say no; the moved Day is an `off` Day
+-- with no Venue, so only the Event rule can refuse it. A write that should be refused and is not
+-- raises `P0001` straight after, which takes it back, so a missing rule fails its own case and
+-- leaves the fixtures the later cases read as they were.
+
+do $$
+declare
+  org_a    uuid := (select v from _fx where k = 'org_a');
+  tour_a   uuid := (select v from _fx where k = 'tour_a');
+  person_a uuid := (select v from _fx where k = 'person_a');
+  venue_a  uuid;
+  act_a    uuid;
+  trip     uuid;
+  trip_day uuid;
+  tour_day uuid;
+  src      uuid;
+  cs       uuid;
+  got      text;
+  outcome  text;
+begin
+  select t.act_id into act_a from public.tour t where t.id = tour_a;
+  -- Its own, because an earlier block deletes the fixture's Venue.
+  insert into public.venue (organization_id, name) values (org_a, 'Kind Venue')
+    returning id into venue_a;
+
+  -- The Tour and its Act ------------------------------------------------------------------------
+
+  begin
+    insert into public.tour (organization_id, kind, name) values (org_a, 'trip', 'Trip')
+      returning id into trip;
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A trip with no Act', 'accepted', outcome);
+
+  begin
+    insert into public.tour (organization_id, kind, act_id, name)
+      values (org_a, 'trip', act_a, 'Trip with an Act');
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip with an Act', 'refused', outcome);
+
+  begin
+    insert into public.tour (organization_id, kind, name) values (org_a, 'touring', 'No Act');
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A touring Tour with no Act', 'refused', outcome);
+
+  select t.kind::text into got from public.tour t where t.id = tour_a;
+  insert into _results values ('A Tour that names no kind is touring', 'touring', got);
+
+  begin
+    update public.tour set kind = 'touring', act_id = act_a where id = trip;
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip becoming touring', 'refused', outcome);
+
+  begin
+    update public.tour set kind = 'trip', act_id = null where id = tour_a;
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A touring Tour becoming a trip', 'refused', outcome);
+
+  -- Days --------------------------------------------------------------------------------------
+
+  insert into public.day (organization_id, tour_id, date, day_type, timezone)
+    values (org_a, trip, date '2027-03-01', 'off', 'Europe/Rome') returning id into trip_day;
+  insert into public.day (organization_id, tour_id, date, day_type, timezone)
+    values (org_a, tour_a, date '2027-03-05', 'show', 'Europe/Rome') returning id into tour_day;
+
+  begin
+    insert into public.day (organization_id, tour_id, date, timezone)
+      values (org_a, trip, date '2027-02-01', 'Europe/Rome') returning day_type::text into got;
+  exception when check_violation then got := 'refused';
+  end;
+  insert into _results values ('A trip''s Day that names no type', 'off', got);
+
+  begin
+    insert into public.day (organization_id, tour_id, date, timezone)
+      values (org_a, tour_a, date '2027-02-01', 'Europe/Rome') returning day_type::text into got;
+  exception when check_violation then got := 'refused';
+  end;
+  insert into _results values ('A touring Day that names no type', 'show', got);
+
+  begin
+    insert into public.day (organization_id, tour_id, date, day_type, timezone)
+      values (org_a, trip, date '2027-03-02', 'travel', 'Europe/Rome');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A trip''s travel Day', 'accepted', outcome);
+
+  begin
+    insert into public.day (organization_id, tour_id, date, day_type, timezone)
+      values (org_a, trip, date '2027-03-03', 'show', 'Europe/Rome');
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip''s show Day', 'refused', outcome);
+
+  begin
+    insert into public.day (organization_id, tour_id, date, day_type, timezone)
+      values (org_a, trip, date '2027-03-03', 'press', 'Europe/Rome');
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip''s press Day', 'refused', outcome);
+
+  begin
+    insert into public.day (organization_id, tour_id, date, day_type, timezone)
+      values (org_a, trip, date '2027-03-03', 'rehearsal', 'Europe/Rome');
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip''s rehearsal Day', 'refused', outcome);
+
+  begin
+    update public.day set day_type = 'show' where id = trip_day;
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip''s Day edited to show', 'refused', outcome);
+
+  begin
+    insert into public.day (organization_id, tour_id, date, day_type, venue_id, timezone)
+      values (org_a, tour_a, date '2027-03-04', 'press', venue_a, 'Europe/Rome');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A touring press Day at a Venue', 'accepted', outcome);
+
+  begin
+    insert into public.day (organization_id, tour_id, date, day_type, venue_id, timezone)
+      values (org_a, trip, date '2027-03-04', 'off', venue_a, 'Europe/Rome');
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip''s Day at a Venue', 'refused', outcome);
+
+  begin
+    update public.day set venue_id = venue_a where id = trip_day;
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip''s Day edited to a Venue', 'refused', outcome);
+
+  -- Events ------------------------------------------------------------------------------------
+
+  begin
+    insert into public.event (organization_id, day_id, title, kind, starts_at_local)
+      values (org_a, tour_day, 'Set', 'set', '21:00');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A touring set', 'accepted', outcome);
+
+  begin
+    insert into public.event (organization_id, day_id, title, starts_at_local)
+      values (org_a, trip_day, 'Dinner', '20:00');
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A trip''s Event with no kind', 'accepted', outcome);
+
+  begin
+    insert into public.event (organization_id, day_id, title, kind, starts_at_local)
+      values (org_a, trip_day, 'The show at 8', 'set', '20:00');
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip''s set', 'refused', outcome);
+
+  begin
+    insert into public.event (organization_id, day_id, title, kind, starts_at_local)
+      values (org_a, trip_day, 'Check out', 'van_call', '11:00');
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip''s van call', 'refused', outcome);
+
+  begin
+    update public.event set kind = 'set' where day_id = trip_day;
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip''s Event edited to a set', 'refused', outcome);
+
+  begin
+    update public.event set day_id = trip_day where day_id = tour_day and kind = 'set';
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A touring set moved onto a trip''s Day', 'refused', outcome);
+
+  -- The Day the set is on is made `off` first, and is on a date the trip has no Day on, so only the
+  -- rule about its Events can refuse the move.
+  update public.day set day_type = 'off' where id = tour_day;
+  begin
+    update public.day set tour_id = trip where id = tour_day;
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A touring Day with a set moved onto a trip', 'refused', outcome);
+
+  -- Changesets --------------------------------------------------------------------------------
+
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, trip, 'text', 'Trip email') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, proposed)
+    values (org_a, cs, 1, 'create', 'venue', jsonb_build_object('name', 'Trattoria'));
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip''s Changeset creating a Venue', 'refused', outcome);
+
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, target_id, proposed)
+    values (org_a, cs, 2, 'update', 'venue', venue_a, jsonb_build_object('name', 'Renamed'));
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip''s Changeset editing a Venue', 'refused', outcome);
+
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, proposed)
+    values (org_a, cs, 3, 'create', 'venue_person',
+            jsonb_build_object('venue_id', venue_a, 'person_id', person_a));
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip''s Changeset creating a Venue contact', 'refused', outcome);
+
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed)
+  values (org_a, cs, 0, 'create', 'accommodation', jsonb_build_object('name', 'Pensione'));
+  begin
+    update public.changeset_item set target = 'venue' where changeset_id = cs;
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('A trip''s Changeset item edited into a Venue', 'refused', outcome);
+
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, tour_a, 'text', 'Touring email') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  begin
+    insert into public.changeset_item
+      (organization_id, changeset_id, sort_order, operation, target, proposed)
+    values (org_a, cs, 0, 'create', 'venue', jsonb_build_object('name', 'A touring Venue'));
+    outcome := 'accepted';
+  exception when check_violation then outcome := 'refused';
+  end;
+  insert into _results values ('A touring Changeset creating a Venue', 'accepted', outcome);
+
+  -- Through `apply_changeset`, the writer this exists for: a proposal a model wrote and a human
+  -- approved. A Day with no type lands as `off`; a show Day or a set takes the whole apply back.
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, trip, 'text', 'Trip email, applied') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values (org_a, cs, 0, 'create', 'day',
+          jsonb_build_object('date', '2027-03-10', 'timezone', 'Europe/Rome'), 'approved');
+  begin
+    perform public.apply_changeset(cs);
+    select d.day_type::text into got
+      from public.day d join public.changeset_item ci on ci.applied_id = d.id
+     where ci.changeset_id = cs;
+  exception when check_violation then got := 'refused';
+  end;
+  insert into _results values ('Apply writes a trip''s untyped Day as', 'off', coalesce(got, 'nothing'));
+
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, trip, 'text', 'Theatre tickets') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values (org_a, cs, 0, 'create', 'day',
+          jsonb_build_object('date', '2027-03-11', 'day_type', 'show', 'timezone', 'Europe/Rome'),
+          'approved');
+  begin
+    perform public.apply_changeset(cs);
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('Apply writing a trip''s show Day', 'refused', outcome);
+
+  insert into public.source (organization_id, tour_id, kind, content)
+    values (org_a, trip, 'text', 'The show at 8') returning id into src;
+  insert into public.changeset (organization_id, source_id) values (org_a, src) returning id into cs;
+  insert into public.changeset_item
+    (organization_id, changeset_id, sort_order, operation, target, proposed, status)
+  values (org_a, cs, 0, 'create', 'event',
+          jsonb_build_object('day_id', trip_day, 'title', 'Show', 'kind', 'set',
+                             'starts_at_local', '20:00'),
+          'approved');
+  begin
+    perform public.apply_changeset(cs);
+    outcome := 'accepted';
+    raise exception 'undo' using errcode = 'P0001';
+  exception
+    when check_violation then outcome := 'refused';
+    when sqlstate 'P0001' then null;
+  end;
+  insert into _results values ('Apply writing a trip''s set', 'refused', outcome);
+end;
+$$;
+
 create temporary table _report on commit drop as
 select subject, expected, actual, actual = expected as ok from _results;
 

@@ -1465,6 +1465,9 @@ begin
     -- with it, which is more than the one example that comment used to give.
     ('event', 'notes'),
     ('tour', 'id'), ('tour', 'name'), ('act', 'id'), ('act', 'name'),
+    -- Not in the share sheet's select yet: M3-23 (#132) reads it to say Trip, and it is granted
+    -- ahead of that so adding it to the select is not a 42501 (M3-22).
+    ('tour', 'kind'),
     ('tour_person', 'id'), ('tour_person', 'role'), ('tour_person', 'access'),
     ('person', 'id'), ('person', 'full_name'), ('person', 'phone'),
     -- Drawn nowhere and load-bearing everywhere: the composite half of every foreign key M1a-09
@@ -3186,7 +3189,7 @@ begin
   from information_schema.columns c
   join (values
     ('act',                          array['name']),
-    ('tour',                         array['act_id', 'name', 'starts_on', 'ends_on', 'archived_at', 'notes']),
+    ('tour',                         array['kind', 'act_id', 'name', 'starts_on', 'ends_on', 'archived_at', 'notes']),
     ('day',                          array['tour_id', 'date', 'day_type', 'leg', 'venue_id', 'city', 'country', 'timezone', 'notes']),
     ('event',                        array['day_id', 'title', 'kind', 'starts_at_local', 'ends_at_local', 'day_offset', 'timezone', 'location', 'notes', 'sort_order']),
     ('venue',                        array['name', 'address', 'city', 'country', 'timezone', 'capacity', 'notes']),
