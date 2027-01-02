@@ -241,7 +241,7 @@ isOneToOne: false
                   }
                   ComputedFields: never
                   Insert: {
-                    "city"?: string | null,"country"?: string | null,"created_at"?: string,"date": string,"day_type"?: Database["public"]['Enums']["day_type"],"id"?: string,"leg"?: string | null,"notes"?: string | null,"organization_id": string,"source_id"?: string | null,"timezone": string,"tour_id": string,"updated_at"?: string,"venue_id"?: string | null
+                    "city"?: string | null,"country"?: string | null,"created_at"?: string,"date": string,"day_type": Database["public"]['Enums']["day_type"],"id"?: string,"leg"?: string | null,"notes"?: string | null,"organization_id": string,"source_id"?: string | null,"timezone": string,"tour_id": string,"updated_at"?: string,"venue_id"?: string | null
                   }
                   Update: {
                     "city"?: string | null,"country"?: string | null,"created_at"?: string,"date"?: string,"day_type"?: Database["public"]['Enums']["day_type"],"id"?: string,"leg"?: string | null,"notes"?: string | null,"organization_id"?: string,"source_id"?: string | null,"timezone"?: string,"tour_id"?: string,"updated_at"?: string,"venue_id"?: string | null
@@ -569,14 +569,14 @@ isOneToOne: false
                   ]
                 },"tour": {
                   Row: {
-                    "act_id": string,"archived_at": string | null,"created_at": string,"ends_on": string | null,"id": string,"name": string,"notes": string | null,"organization_id": string,"starts_on": string | null,"updated_at": string
+                    "act_id": string | null,"archived_at": string | null,"created_at": string,"ends_on": string | null,"id": string,"kind": Database["public"]['Enums']["tour_kind"],"name": string,"notes": string | null,"organization_id": string,"starts_on": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "act_id": string,"archived_at"?: string | null,"created_at"?: string,"ends_on"?: string | null,"id"?: string,"name": string,"notes"?: string | null,"organization_id": string,"starts_on"?: string | null,"updated_at"?: string
+                    "act_id"?: string | null,"archived_at"?: string | null,"created_at"?: string,"ends_on"?: string | null,"id"?: string,"kind"?: Database["public"]['Enums']["tour_kind"],"name": string,"notes"?: string | null,"organization_id": string,"starts_on"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "act_id"?: string,"archived_at"?: string | null,"created_at"?: string,"ends_on"?: string | null,"id"?: string,"name"?: string,"notes"?: string | null,"organization_id"?: string,"starts_on"?: string | null,"updated_at"?: string
+                    "act_id"?: string | null,"archived_at"?: string | null,"created_at"?: string,"ends_on"?: string | null,"id"?: string,"kind"?: Database["public"]['Enums']["tour_kind"],"name"?: string,"notes"?: string | null,"organization_id"?: string,"starts_on"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -829,7 +829,7 @@ isOneToOne: false
                            }
           }
           Enums: {
-            "changeset_item_status": "proposed"|"approved"|"rejected","changeset_operation": "create"|"update","changeset_status": "proposed"|"applied"|"discarded"|"superseded"|"undone","changeset_target": "day"|"event"|"venue"|"accommodation"|"accommodation_booking"|"travel"|"person"|"venue_person"|"travel_person"|"accommodation_booking_person","day_type": "show"|"travel"|"off"|"press"|"rehearsal","event_kind": "set"|"van_call","model_call_purpose": "extraction"|"correction"|"question"|"sort","model_call_status": "ok"|"repaired"|"schema_violation"|"truncated"|"error"|"started","source_kind": "text"|"image"|"pdf","thread_message_kind": "source"|"correction"|"clarification"|"question","tour_access": "admin"|"member","travel_mode": "flight"|"drive"|"bus"|"train"|"ferry"|"other","visibility": "tour"|"staff"
+            "changeset_item_status": "proposed"|"approved"|"rejected","changeset_operation": "create"|"update","changeset_status": "proposed"|"applied"|"discarded"|"superseded"|"undone","changeset_target": "day"|"event"|"venue"|"accommodation"|"accommodation_booking"|"travel"|"person"|"venue_person"|"travel_person"|"accommodation_booking_person","day_type": "show"|"travel"|"off"|"press"|"rehearsal","event_kind": "set"|"van_call","model_call_purpose": "extraction"|"correction"|"question"|"sort","model_call_status": "ok"|"repaired"|"schema_violation"|"truncated"|"error"|"started","source_kind": "text"|"image"|"pdf","thread_message_kind": "source"|"correction"|"clarification"|"question","tour_access": "admin"|"member","tour_kind": "touring"|"trip","travel_mode": "flight"|"drive"|"bus"|"train"|"ferry"|"other","visibility": "tour"|"staff"
           }
           CompositeTypes: {
             [_ in never]: never
@@ -945,7 +945,7 @@ export type CompositeTypes<
 export const Constants = {
   "public": {
           Enums: {
-            "changeset_item_status": ["proposed", "approved", "rejected"],"changeset_operation": ["create", "update"],"changeset_status": ["proposed", "applied", "discarded", "superseded", "undone"],"changeset_target": ["day", "event", "venue", "accommodation", "accommodation_booking", "travel", "person", "venue_person", "travel_person", "accommodation_booking_person"],"day_type": ["show", "travel", "off", "press", "rehearsal"],"event_kind": ["set", "van_call"],"model_call_purpose": ["extraction", "correction", "question", "sort"],"model_call_status": ["ok", "repaired", "schema_violation", "truncated", "error", "started"],"source_kind": ["text", "image", "pdf"],"thread_message_kind": ["source", "correction", "clarification", "question"],"tour_access": ["admin", "member"],"travel_mode": ["flight", "drive", "bus", "train", "ferry", "other"],"visibility": ["tour", "staff"]
+            "changeset_item_status": ["proposed", "approved", "rejected"],"changeset_operation": ["create", "update"],"changeset_status": ["proposed", "applied", "discarded", "superseded", "undone"],"changeset_target": ["day", "event", "venue", "accommodation", "accommodation_booking", "travel", "person", "venue_person", "travel_person", "accommodation_booking_person"],"day_type": ["show", "travel", "off", "press", "rehearsal"],"event_kind": ["set", "van_call"],"model_call_purpose": ["extraction", "correction", "question", "sort"],"model_call_status": ["ok", "repaired", "schema_violation", "truncated", "error", "started"],"source_kind": ["text", "image", "pdf"],"thread_message_kind": ["source", "correction", "clarification", "question"],"tour_access": ["admin", "member"],"tour_kind": ["touring", "trip"],"travel_mode": ["flight", "drive", "bus", "train", "ferry", "other"],"visibility": ["tour", "staff"]
           }
         }
 } as const
