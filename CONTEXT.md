@@ -1,23 +1,30 @@
 # Mister Tour
 
 A simplified tour-management system for live music: a chat-first way to get touring logistics
-_in_, and a filtered read-only way for everyone else to see them.
+_in_, and a filtered read-only way for everyone else to see them. It plans a group trip too, as a
+second use of the same model.
 
 ## Language
 
 ### Touring structure
 
 **Act**:
-The performing entity a tour exists to move around — a band, an artist, a DJ.
+The performing entity a touring Tour exists to move around — a band, an artist, a DJ. A trip has
+none.
 _Avoid_: Artist, band, client
 
 **Tour**:
-A named run of work for a single Act, owning an ordered set of Days.
-_Avoid_: Run, campaign
+A named, ordered set of Days that one party travels through and reads together, of one **kind**:
+**touring**, a run of work for a single Act, or **trip**, travel with no Act, such as a vacation.
+The kind is fixed when the Tour is created and decides which touring-only parts apply. Readers of
+a trip see it called a Trip; the term here stays Tour for both.
+_Avoid_: Run, campaign, plan, itinerary
 
 **Day**:
 One working date on a Tour, and the unit the touring party talks in. Carries a **day type** —
 show, travel, off, press, rehearsal — and optionally a free **leg** label used only for grouping.
+A trip's Days are travel or off only, and an off Day in a trip is an ordinary day, not a rest from
+work.
 _Avoid_: Date, show, gig
 
 **Event**:
@@ -28,11 +35,13 @@ the deadline that ends it, and a Day Sheet draws both differently from every oth
 are the two values of `event.kind`, and every other Event carries none (M1c-04). The vehicle is
 whatever the tour is on, so a bus tour writes "Bus call" in the Event's own title and that is what
 renders; the enum is spelled `van_call` because that is the word the approved artboards use, and it
-names the role rather than the vehicle.
+names the role rather than the vehicle. The set and the van call are touring-only: no Event on a
+trip is either.
 _Avoid_: Schedule item, appointment, activity
 
 **Venue**:
 A place an Act performs, surviving across Tours and accumulating local knowledge with each visit.
+Touring-only: a place on a trip is an Event's location, visited once.
 _Avoid_: Room, house, building
 
 **Accommodation**:
@@ -64,7 +73,8 @@ _Avoid_: User, contact, crew member, member
 
 **Visibility**:
 Whether a sensitive record appears to everyone on a Tour or only to its staff. Applies to whole
-records, never to individual fields.
+records, never to individual fields. A Tour's **staff** are its admins; on a trip they are called
+its **organisers**, and are the same thing.
 _Avoid_: Permission, privacy setting, access level
 
 **Share Link**:
@@ -72,8 +82,8 @@ An expiring URL granting a logged-out outsider read access to exactly one Day.
 _Avoid_: Public link, guest access, invite
 
 **Sandbox**:
-An organization of one anonymous visitor's own, holding a temporary copy of the demo Tour so they
-can try the app without being invited. It expires and is deleted, along with everything dropped
+An organization of one anonymous visitor's own, holding a temporary copy of a demo Tour of the
+kind they chose, touring or trip, so they can try the app without being invited. It expires and is deleted, along with everything dropped
 into it.
 _Avoid_: Trial, guest account, playground, demo account
 
