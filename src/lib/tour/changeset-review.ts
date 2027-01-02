@@ -1092,6 +1092,11 @@ function orderedColumns(target: ChangesetTarget, proposed: Record<string, unknow
  * its column list from the keys of `proposed`, so an absent column takes its default and a present
  * null is written as null — measured against the seeded Tour, where a `day` inserted with
  * `day_type` absent came back `show` and the same insert with `day_type` null was refused.
+ * **Not true of `day_type` since M3-22**, which replaced its column default with a trigger that
+ * also fills in an explicit null on a create (`show` on a touring Tour, `off` on a trip; measured
+ * on the local stack). So a null `day_type` on a create is flagged here and then applied with a
+ * type nobody chose. Nothing proposes one, because `DAY_TYPE` is `.optional()` and not nullable,
+ * and an update to null is still refused. `NOT_NULL` in `extract.ts` records the same thing.
  */
 function clearedValue(target: ChangesetTarget, column: string, value: unknown): Rendered {
   return {
