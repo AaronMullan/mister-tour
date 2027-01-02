@@ -1,6 +1,6 @@
-import type { TravelMode } from "@/lib/supabase/types";
+import type { TourKind, TravelMode } from "@/lib/supabase/types";
 import type { ReadinessSlot, ReadinessState, Requirement } from "@/lib/tour/readiness";
-import { REQUIREMENTS } from "@/lib/tour/readiness";
+import { REQUIREMENTS_OF } from "@/lib/tour/readiness";
 
 /**
  * The five marks on the end of a Tour view row (M2-44) — is this Day ready, and if not, where.
@@ -391,7 +391,8 @@ function Mark({
 }
 
 /**
- * The trailing cluster: five slots, 14px each, 6px apart, right edge on the gutter.
+ * The trailing cluster: five slots on a tour and three on a trip (`REQUIREMENTS_OF`), 14px
+ * each, 6px apart, right edge on the gutter.
  *
  * 94px of the row, which is what it costs the venue name — the artboard measures
  * `Alder Creek Estate Winery` as about the longest that still fits beside it. What it buys is a
@@ -443,7 +444,7 @@ export function ReadinessCluster({ slots, dayId }: { slots: ReadinessSlot[]; day
  */
 const TRAVEL_MODES = Object.keys(MODE) as TravelMode[];
 
-export function ReadinessLegend() {
+export function ReadinessLegend({ kind }: { kind: TourKind }) {
   const states: { state: ReadinessState; label: string }[] = [
     { state: "done", label: "Done" },
     { state: "partial", label: "Half done" },
@@ -458,7 +459,8 @@ export function ReadinessLegend() {
 
       <div className="text-ink-soft text-14 mt-3 flex flex-col gap-3">
         <ul className="flex flex-wrap gap-x-4 gap-y-2">
-          {REQUIREMENTS.map((requirement) => (
+          {/* Only the slots this Tour's rows draw: a trip's legend explains three (M3-23). */}
+          {REQUIREMENTS_OF[kind].map((requirement) => (
             <li key={requirement} className="flex items-center gap-1.5">
               {(requirement === "travel" ? TRAVEL_MODES : [null]).map((mode) => (
                 <ReadinessMark
@@ -476,8 +478,9 @@ export function ReadinessLegend() {
         <ul className="flex flex-wrap gap-x-4 gap-y-2">
           {states.map(({ state, label }) => (
             <li key={label} className="flex items-center gap-1.5">
+              {/* The example glyph is one this Tour's rows draw: a trip has no schedule slot. */}
               <ReadinessMark
-                requirement="schedule"
+                requirement={kind === "trip" ? "accommodation" : "schedule"}
                 state={state}
                 mode={null}
                 id={`ko-legend-state-${state}`}

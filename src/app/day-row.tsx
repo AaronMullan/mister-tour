@@ -7,6 +7,7 @@ import { dayOfMonthLabel, fullDateLabel, parseCalendarDate, weekdayLabel } from 
 import type { TourDay } from "@/lib/tour/day-list";
 import { placeDetailOf, placeOf, titleOf, unresolvedLabel } from "@/lib/tour/day-list";
 import type { ReadinessSlot } from "@/lib/tour/readiness";
+import type { TourKind } from "@/lib/supabase/types";
 
 import { ReadinessCluster } from "./readiness-marks";
 import { ReadinessTrigger } from "./readiness-sheet";
@@ -91,12 +92,15 @@ const STACK = { today: "gap-0.75", other: "gap-0.5" } as const;
 const TITLE = { today: "text-16 font-semibold", other: "text-15" } as const;
 
 export function DayRow({
+  kind,
   day,
   isToday,
   setTime,
   changed,
   readiness,
 }: {
+  /** The Tour's kind, which decides whether an off Day draws a chip and a colour (M3-23). */
+  kind: TourKind;
   day: TourDay;
   isToday: boolean;
   /**
@@ -180,7 +184,7 @@ export function DayRow({
         {/* The day type, as a colour. The word for it is in the chip below. */}
         <span
           aria-hidden
-          className={cn("w-1 shrink-0", BAR[state], dayTypeFillClass(day.day_type))}
+          className={cn("w-1 shrink-0", BAR[state], dayTypeFillClass(day.day_type, kind))}
         />
 
         <span className={cn("flex min-w-0 grow flex-col", STACK[state])}>
@@ -192,7 +196,7 @@ export function DayRow({
             {titleOf(day)}
           </span>
           <span className="flex min-w-0 items-center gap-2">
-            <DayTypeChip dayType={day.day_type} variant="inline" />
+            <DayTypeChip dayType={day.day_type} kind={kind} variant="inline" />
             {/*
              * On today's row the set time takes the slot the city has on every other row, which is
              * what `design/TourView.dc.html` draws — and it is the right trade rather than a

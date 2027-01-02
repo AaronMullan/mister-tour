@@ -4,7 +4,6 @@ import { useActionState } from "react";
 
 import { cn } from "@/lib/cn";
 import type { DayType } from "@/lib/supabase/types";
-import { DAY_TYPES } from "@/lib/supabase/types";
 
 import { setDayType } from "./actions";
 import { IDLE } from "./write-state";
@@ -48,13 +47,26 @@ const UNSELECTED: Record<DayType, string> = {
   rehearsal: "border-rule text-day-rehearsal border",
 };
 
-export function DayTypePicker({ dayId, dayType }: { dayId: string; dayType: DayType }) {
+/**
+ * `types` is the Tour's kind's list (`DAY_TYPES_OF`): all five on a tour, travel and off on a trip
+ * (M3-23). The database refuses the other three on a trip, so offering them would be offering a
+ * failed save.
+ */
+export function DayTypePicker({
+  dayId,
+  dayType,
+  types,
+}: {
+  dayId: string;
+  dayType: DayType;
+  types: readonly DayType[];
+}) {
   const [state, formAction, pending] = useActionState(setDayType, IDLE);
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2.5">
-        {DAY_TYPES.map((candidate) => {
+        {types.map((candidate) => {
           const selected = candidate === dayType;
 
           return (

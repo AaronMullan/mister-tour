@@ -18,6 +18,7 @@ import {
   travelGroups,
   travelLegs,
 } from "@/lib/tour/day-sheet";
+import { RESTRICTED_LABEL, drawsDayTypeChip, kindOf } from "@/lib/tour/kind";
 
 /**
  * The Day Sheet as plain text, for the clipboard (M1c-05).
@@ -50,6 +51,11 @@ import {
  */
 export function daySheetText(day: SheetDay, tourName: string | null): string {
   const blocks: string[] = [];
+  const kind = kindOf(day.tour);
+  /* STAFF ONLY, or ORGANISERS ONLY on a trip (M3-23): the marker the screen's badge carries. */
+  const restricted = RESTRICTED_LABEL[kind].toUpperCase();
+  /* No day type on a trip's off Day, where the screen draws no chip (ADR 0009). */
+  const dayType = drawsDayTypeChip(kind, day.day_type) ? ` · ${day.day_type.toUpperCase()}` : "";
 
   const date = parseCalendarDate(day.date);
   const zone = date ? zoneAbbreviation(day.timezone, date) : null;
@@ -71,8 +77,8 @@ export function daySheetText(day: SheetDay, tourName: string | null): string {
        * text somebody typed and not a date.
        */
       date
-        ? `${weekdayFullLabel(date).toUpperCase()} ${dayAndMonthLabel(date).toUpperCase()} ${yearLabel(date)} · ${day.day_type.toUpperCase()}`
-        : `${day.date} · ${day.day_type.toUpperCase()}`,
+        ? `${weekdayFullLabel(date).toUpperCase()} ${dayAndMonthLabel(date).toUpperCase()} ${yearLabel(date)}${dayType}`
+        : `${day.date}${dayType}`,
       /*
        * `placeOf` and not `titleOf`, which is the difference between naming the place and naming
        * the day. When a Day names nowhere, `titleOf` falls back to the day type — and the day type
@@ -232,7 +238,7 @@ export function daySheetText(day: SheetDay, tourName: string | null): string {
                   leg.headline,
                   leg.times,
                   leg.arrivesNextDay ? "(arrives next day)" : null,
-                  entryMarker(legs, leg.visibility),
+                  entryMarker(legs, leg.visibility, restricted),
                 ],
                 " ",
               ),
@@ -252,7 +258,7 @@ export function daySheetText(day: SheetDay, tourName: string | null): string {
                       leg.details
                         .map((entry) => joinParts([entry.name, entry.detail], " "))
                         .join(" · "),
-                      entryMarker(legs, leg.visibility),
+                      entryMarker(legs, leg.visibility, restricted),
                     ],
                     " ",
                   ),
@@ -263,10 +269,12 @@ export function daySheetText(day: SheetDay, tourName: string | null): string {
              * without one it sits unlabelled below a labelled headline — and the whole claim of
              * this export is that the marker travels with the data rather than with the layout.
              */
-            ...(leg.notes ? [joinParts([leg.notes, entryMarker(legs, leg.visibility)], " ")] : []),
+            ...(leg.notes
+              ? [joinParts([leg.notes, entryMarker(legs, leg.visibility, restricted)], " ")]
+              : []),
           ]),
         ]),
-        isAllStaff(legs),
+        isAllStaff(legs) ? restricted : null,
       ),
     );
   }
@@ -279,27 +287,31 @@ export function daySheetText(day: SheetDay, tourName: string | null): string {
         "Hotel",
         bookings.flatMap((booking) => [
           joinParts([
-            joinParts([booking.headline, entryMarker(bookings, booking.visibility)], " "),
+            joinParts(
+              [booking.headline, entryMarker(bookings, booking.visibility, restricted)],
+              " ",
+            ),
             booking.meta,
           ]),
           ...(booking.people.length > 0
             ? [
                 joinParts(
-                  [booking.people.join(" · "), entryMarker(bookings, booking.visibility)],
+                  [
+                    booking.people.join(" · "),
+                    entryMarker(bookings, booking.visibility, restricted),
+                  ],
                   " ",
                 ),
               ]
             : []),
         ]),
-        isAllStaff(bookings),
+        isAllStaff(bookings) ? restricted : null,
       ),
     );
   }
 
   return blocks.join("\n\n");
 }
-
-const STAFF_ONLY = "STAFF ONLY";
 
 /**
  * `SCHEDULE` over its lines, with the staff marker on the heading when it speaks for all of them.
@@ -308,14 +320,18 @@ const STAFF_ONLY = "STAFF ONLY";
  * `joinParts` cannot have come back empty. It can: `event.title` is `not null` and still permitted
  * to be an empty string, and a blank line in a pasted message is a worse answer than one fewer.
  */
-function section(label: string, lines: (string | null)[], allStaff = false): string {
-  const heading = allStaff ? `${label.toUpperCase()} (${STAFF_ONLY})` : label.toUpperCase();
+function section(label: string, lines: (string | null)[], marker: string | null = null): string {
+  const heading = marker ? `${label.toUpperCase()} (${marker})` : label.toUpperCase();
   return [heading, ...lines.filter((line): line is string => Boolean(line))].join("\n");
 }
 
 /** …and on the line itself when the section is mixed, exactly as the screen does it. */
-function entryMarker(records: { visibility: Visibility }[], visibility: Visibility) {
-  return !isAllStaff(records) && visibility === "staff" ? `(${STAFF_ONLY})` : null;
+function entryMarker(
+  records: { visibility: Visibility }[],
+  visibility: Visibility,
+  marker: string,
+) {
+  return !isAllStaff(records) && visibility === "staff" ? `(${marker})` : null;
 }
 
 /** `tour manager` → `Tour manager`, leaving anything already capitalised alone. */

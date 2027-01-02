@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 
 import { PastedAt } from "@/components/pasted-at";
 import { StaffOnlyBadge } from "@/components/staff-only-badge";
+import type { TourKind } from "@/lib/supabase/types";
+import { kindOf } from "@/lib/tour/kind";
 import { UnresolvedChip } from "@/components/unresolved-chip";
 import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -344,6 +346,7 @@ export default async function ChangesetPage({ params }: PageProps<"/changeset/[i
                       decidable={changeset.status === "proposed"}
                       look={lookReason(item, rejected)}
                       sourceKind={changeset.source?.kind ?? null}
+                      tourKind={kindOf(changeset.source?.tour)}
                       mark={mark}
                       before={
                         mark?.kind === "changed"
@@ -674,6 +677,7 @@ function ItemCard({
   decidable,
   look,
   sourceKind,
+  tourKind,
   mark,
   before,
 }: {
@@ -685,6 +689,8 @@ function ItemCard({
   look: LookReason | null;
   /** What the Source is, which decides whether its quote was checked (`groundQuotes`). */
   sourceKind: ReviewSource["kind"] | null;
+  /** The Tour's kind, for the visibility badge's words (M3-23). */
+  tourKind: TourKind;
   /** How this item stands against the version a Correction replaced; null on an extraction. */
   mark: VersionMark | null;
   /** For a `changed` item, what each changed column said before the Correction. */
@@ -780,7 +786,7 @@ function ItemCard({
               noticed is the one that reads as ordinary.
             */}
             {field.after.visibility === "staff" ? (
-              <StaffOnlyBadge />
+              <StaffOnlyBadge kind={tourKind} />
             ) : (
               <span
                 className={cn(

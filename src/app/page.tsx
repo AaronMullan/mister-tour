@@ -25,6 +25,8 @@ import {
   READINESS_BOOKING_COLUMNS,
   dayReadiness,
 } from "@/lib/tour/readiness";
+import { TOUR_WORD } from "@/lib/tour/kind";
+import type { TourKind } from "@/lib/supabase/types";
 import { canAdminTour } from "@/lib/tour/source";
 import { type DayViewStamps, changedSince, lastViewedAt } from "@/lib/tour/day-view";
 
@@ -75,7 +77,7 @@ export default async function TourPage() {
 
   const { data: tours, error: toursError } = await supabase
     .from("tour")
-    .select("id, name, starts_on, ends_on, notes, act(name)")
+    .select("id, name, kind, starts_on, ends_on, notes, act(name)")
     .is("archived_at", null)
     // `chooseCurrentTour` reads this order — the first future Tour is the next one to start.
     .order("starts_on", { ascending: true, nullsFirst: false })
@@ -153,7 +155,11 @@ export default async function TourPage() {
   const { data: days, error: daysError } = daysResult;
 
   if (daysError) {
-    return <Message title="Could not load the tour">{loadFailure("days", daysError)}</Message>;
+    return (
+      <Message title={`Could not load the ${TOUR_WORD[tour.kind]}`}>
+        {loadFailure("days", daysError, tour.kind)}
+      </Message>
+    );
   }
 
   const today = days.find((day) => day.id === todayDayId(days, now)) ?? null;
@@ -296,7 +302,7 @@ export default async function TourPage() {
             ? { ...row, accommodation_booking: bookingsForNight(tourBookings, day) }
             : row;
 
-          readiness.set(day.id, dayReadiness(covered, day, day.id === lastDayId));
+          readiness.set(day.id, dayReadiness(covered, day, day.id === lastDayId, tour.kind));
         }
       }
     }
@@ -343,10 +349,12 @@ export default async function TourPage() {
 
       {days.length === 0 ? (
         <p className="text-dim px-gutter text-15 py-8 text-pretty">
-          No days on this tour yet. They turn up here as soon as the routing is in.
+          No days on this {TOUR_WORD[tour.kind]} yet. They turn up here as soon as the{" "}
+          {tour.kind === "trip" ? "plan" : "routing"} is in.
         </p>
       ) : (
         <DayList
+          kind={tour.kind}
           days={days}
           todayId={today?.id ?? null}
           setTime={setTime}
@@ -356,14 +364,19 @@ export default async function TourPage() {
       )}
 
       {/* Only for a reader whose rows carry marks: a crew reader's list has none to explain. */}
-      {readiness.size > 0 && <ReadinessLegend />}
+      {readiness.size > 0 && <ReadinessLegend kind={tour.kind} />}
 
       {/*
         Below the days and not above them, asked for directly: "notes on the main page should be
         below the dates". The rows are what the screen is for; the note is what is true of all of
         them, which is looked up rather than read on the way past.
       */}
-      <TourNotes tourId={tour.id} notes={tour.notes} mayEdit={mayEditTour === "yes"} />
+      <TourNotes
+        tourId={tour.id}
+        kind={tour.kind}
+        notes={tour.notes}
+        mayEdit={mayEditTour === "yes"}
+      />
 
       <TourNav current="days" />
     </Screen>
@@ -392,12 +405,14 @@ export default async function TourPage() {
  * above the first row would just repeat the blue border the tour panel already draws.
  */
 function DayList({
+  kind,
   days,
   todayId,
   setTime,
   viewed,
   readiness,
 }: {
+  kind: TourKind;
   days: TourDay[];
   todayId: string | null;
   setTime: string | null;
@@ -445,6 +460,7 @@ function DayList({
                 {group.days.map((day) => (
                   <DayRow
                     key={day.id}
+                    kind={kind}
                     day={day}
                     isToday={day.id === todayId}
                     setTime={day.id === todayId ? setTime : null}
@@ -582,13 +598,13 @@ function SignOutButton() {
  * miss shows this sentence to everybody on the tour and leaves nothing behind to work out why —
  * the same shape of finding M1c-01's review landed on `findClaimedPersonId`.
  */
-function loadFailure(what: string, error: PostgrestError) {
+function loadFailure(what: string, error: PostgrestError, kind: TourKind = "touring") {
   console.error(`[tour] could not read ${what}`, error.code, error.message);
 
   return (
     <p className="text-dim text-15 text-pretty">
-      Something went wrong reading the tour. This is not about your access — reload the page and it
-      will most likely be here.
+      Something went wrong reading the {TOUR_WORD[kind]}. This is not about your access — reload the
+      page and it will most likely be here.
     </p>
   );
 }

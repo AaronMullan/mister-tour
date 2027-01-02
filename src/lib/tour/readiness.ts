@@ -1,4 +1,4 @@
-import type { DayType, EventKind, TravelMode } from "@/lib/supabase/types";
+import type { DayType, EventKind, TourKind, TravelMode } from "@/lib/supabase/types";
 import { inTravelOrder, setTimeOf } from "@/lib/tour/day-sheet";
 
 /**
@@ -172,6 +172,23 @@ const NOT_ASKED: Record<Requirement, string> = {
 export const REQUIREMENTS = ["travel", "accommodation", "schedule", "venue", "assigned"] as const;
 
 export type Requirement = (typeof REQUIREMENTS)[number];
+
+/**
+ * The slots a Tour of each kind draws (M3-23, decided on #132).
+ *
+ * **A trip draws three: travel, accommodation and assigned.** Schedule and venue ask about a show:
+ * a set time and a Venue with an address and a contact. A trip has no show Day, no set and no
+ * Venue (ADR 0009), so on a trip those two slots could only ever be empty. Five slots with two
+ * always blank would be a column of gaps that never mean anything. "A slot never moves" still
+ * holds inside one Tour, because a Tour's kind never changes.
+ *
+ * The three that stay ask the same questions on a trip as on a tour. Travel on a travel Day, a bed
+ * on every night but the last, and somebody on every Travel and booking.
+ */
+export const REQUIREMENTS_OF: Record<TourKind, readonly Requirement[]> = {
+  touring: REQUIREMENTS,
+  trip: ["travel", "accommodation", "assigned"],
+};
 
 /**
  * `null` is the fifth state and the one that makes the column readable: a requirement that does not
@@ -463,7 +480,7 @@ function firstMode(day: ReadinessDay, dated: ReadinessOf): TravelMode | null {
 }
 
 /**
- * The five slots for one Day, in order, always five of them.
+ * The slots for one Day, in order: five on a tour, three on a trip (`REQUIREMENTS_OF`).
  *
  * Which ones apply is per day type and is the design's call rather than a reading of the schema.
  * Two of them are worth stating because they are the ones somebody will want to overturn, and both
@@ -493,6 +510,7 @@ export function dayReadiness(
   day: ReadinessDay,
   dated: ReadinessOf,
   isLastDay: boolean,
+  kind: TourKind,
 ): ReadinessSlot[] {
   const dayType = dated.day_type;
 
@@ -512,7 +530,7 @@ export function dayReadiness(
     assigned: assignedState(day),
   };
 
-  return REQUIREMENTS.map((requirement) => ({
+  return REQUIREMENTS_OF[kind].map((requirement) => ({
     requirement,
     state: applies[requirement].state,
     detail: applies[requirement].detail,

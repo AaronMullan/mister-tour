@@ -74,7 +74,7 @@ import {
 export const CHANGESET_REVIEW_COLUMNS = `
   id, status, created_at, refused, unplaced, revises_id,
   correction(content, created_at),
-  source(id, kind, label, content, created_at, tour(id, name)),
+  source(id, kind, label, content, created_at, tour(id, name, kind)),
   changeset_item(id, sort_order, operation, target, target_id, proposed, status, applied_at, applied_id, unsure, source_quote)
 ` as const;
 
@@ -101,7 +101,8 @@ export type ReviewSource = {
   label: string | null;
   content: string | null;
   created_at: string;
-  tour: { id: string; name: string } | null;
+  /** `kind` decides the visibility badge's words: ORGANISERS ONLY on a trip (M3-23). */
+  tour: { id: string; name: string; kind: Database["public"]["Enums"]["tour_kind"] } | null;
 };
 
 export type ReviewChangeset = {

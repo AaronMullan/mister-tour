@@ -19,6 +19,9 @@ import { dayAndMonthLabel, fullDateLabel, parseCalendarDate, weekdayLabel } from
 import { placeOf, titleOf } from "@/lib/tour/day-list";
 import { inScheduleOrder, inTravelOrder } from "@/lib/tour/day-sheet";
 import { coversNight, editorBookingForNight } from "@/lib/tour/nights";
+import { DAY_TYPES_OF, TOUR_WORD, hasTouringFields, kindOf } from "@/lib/tour/kind";
+import type { TourKind } from "@/lib/supabase/types";
+import { dayTypeFillClass } from "@/components/day-type-chip";
 
 import { ChevronLeftIcon } from "../../../icons";
 import { AssignmentList, type Candidate } from "./assignment-list";
@@ -113,6 +116,7 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
   }
 
   const tourId = day.tour?.id ?? null;
+  const kind = kindOf(day.tour);
 
   const [days, shareLinks, members, directory, tourBookings, sandbox] = await Promise.all([
     tourDays(supabase, day.tour?.id ?? ""),
@@ -232,7 +236,7 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
   return (
     <div className="flex min-h-dvh flex-col md:flex-row">
       <LeaveGuard />
-      <DayRail days={days} currentId={day.id} tourName={day.tour?.name ?? null} />
+      <DayRail days={days} currentId={day.id} tourName={day.tour?.name ?? null} kind={kind} />
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="border-rule bg-panel flex flex-wrap items-center gap-4 border-b px-7 py-4.5">
@@ -262,7 +266,7 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
           <h2 className="font-label text-dim text-12 tracking-20 font-semibold uppercase">
             Day type
           </h2>
-          <DayTypePicker dayId={id} dayType={day.day_type} />
+          <DayTypePicker dayId={id} dayType={day.day_type} types={DAY_TYPES_OF[kind]} />
         </div>
 
         {/*
@@ -292,7 +296,7 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
             when a row is updated — so without this every save reshuffled the table under the
             person typing into it. See `inScheduleOrder`.
           */}
-          <ScheduleEditor dayId={id} events={inScheduleOrder(day.event, day)} />
+          <ScheduleEditor dayId={id} events={inScheduleOrder(day.event, day)} kind={kind} />
         </section>
 
         {/*
@@ -313,12 +317,17 @@ export default async function DayEditorPage({ params }: PageProps<"/day/[id]/edi
             dayTimezone={day.timezone ?? "UTC"}
             travel={inTravelOrder(day.travel, day)}
             candidates={candidates}
+            kind={kind}
           />
         </section>
 
         <div className="grid gap-6 px-7 pt-4 pb-8 md:grid-cols-2">
-          <VenueCard dayId={id} venue={day.venue} place={placeOf(day)} directory={contacts} />
+          {/* No VENUE on a trip (M3-23): the database refuses a trip's Day a Venue (ADR 0009). */}
+          {hasTouringFields(kind) && (
+            <VenueCard dayId={id} venue={day.venue} place={placeOf(day)} directory={contacts} />
+          )}
           <HotelCard
+            kind={kind}
             dayId={id}
             booking={booking}
             filedOn={filedOn}
@@ -388,18 +397,22 @@ function DayRail({
   days,
   currentId,
   tourName,
+  kind,
 }: {
   days: Awaited<ReturnType<typeof tourDays>>;
   currentId: string;
   tourName: string | null;
+  kind: TourKind;
 }) {
   return (
     <nav
-      aria-label="Days on this tour"
+      aria-label={`Days on this ${TOUR_WORD[kind]}`}
+      // What `globals.css` pins the scroll padding to below `md`. Not the label, which varies by kind.
+      data-day-rail=""
       className="border-rule bg-card sticky top-0 z-10 flex shrink-0 flex-col border-b md:h-dvh md:w-59 md:self-start md:overflow-y-auto md:border-r md:border-b-0"
     >
       <div className="border-rule flex items-center gap-3 border-b px-4.5 py-4 max-md:py-2.5">
-        <Link href="/" aria-label="Back to the tour" className="text-blue">
+        <Link href="/" aria-label={`Back to the ${TOUR_WORD[kind]}`} className="text-blue">
           <ChevronLeftIcon size={16} />
         </Link>
         <div className="flex min-w-0 flex-col gap-2">
@@ -432,7 +445,10 @@ function DayRail({
                 {/* The day-type bar the artboard draws beside every row except the selected one,
                     which trades it for the blue selection edge. */}
                 {!current && (
-                  <span aria-hidden className={cn("h-5.5 w-0.75", DAY_BAR[day.day_type])} />
+                  <span
+                    aria-hidden
+                    className={cn("h-5.5 w-0.75", dayTypeFillClass(day.day_type, kind))}
+                  />
                 )}
                 <span
                   className={cn("text-13 w-11.5 font-mono", current ? "text-blue" : "text-dim")}
@@ -451,14 +467,6 @@ function DayRail({
   );
 }
 
-const DAY_BAR = {
-  show: "bg-day-show",
-  travel: "bg-day-travel",
-  off: "bg-day-off",
-  press: "bg-day-press",
-  rehearsal: "bg-day-rehearsal",
-} as const;
-
 /**
  * The HOTEL card and the STAFF ONLY switch beside its heading.
  *
@@ -474,12 +482,14 @@ const DAY_BAR = {
  * that Day's editor, which owns it.
  */
 function HotelCard({
+  kind,
   dayId,
   booking,
   filedOn,
   datedElsewhere,
   candidates,
 }: {
+  kind: TourKind;
   dayId: string;
   booking: EditorNightBooking | null;
   filedOn: { id: string; date: string | null } | null;
@@ -506,6 +516,7 @@ function HotelCard({
         <span className="bg-rule h-px flex-1" />
         {booking && editable && (
           <VisibilityToggle
+            kind={kind}
             dayId={dayId}
             bookingId={booking.id}
             visibility={booking.visibility}

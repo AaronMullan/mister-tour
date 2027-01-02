@@ -3,7 +3,8 @@
 import { useActionState } from "react";
 
 import { cn } from "@/lib/cn";
-import type { Visibility } from "@/lib/supabase/types";
+import type { TourKind, Visibility } from "@/lib/supabase/types";
+import { RESTRICTED_LABEL, TOUR_WORD } from "@/lib/tour/kind";
 
 import { setBookingVisibility } from "./actions";
 import { IDLE, type WriteState } from "./write-state";
@@ -35,12 +36,15 @@ import { SaveState } from "@/components/save-state";
  * itself, the visible label and the `aria-pressed` state, and those are here once.
  */
 export function StaffOnlySwitch({
+  kind,
   action,
   visibility,
   hidden,
   caption,
   names,
 }: {
+  /** The Tour's kind: the switch reads "Organisers only" on a trip (M3-23). */
+  kind: TourKind;
   action: (previous: WriteState, formData: FormData) => Promise<WriteState>;
   visibility: Visibility;
   /** The ids the Server Function reads, posted as hidden fields — `day_id` and the record's own. */
@@ -97,7 +101,9 @@ export function StaffOnlySwitch({
           >
             <span className="bg-ground h-3 w-3" />
           </span>
-          <span className="sr-only">Staff only — {names}</span>
+          <span className="sr-only">
+            {RESTRICTED_LABEL[kind]} — {names}
+          </span>
         </button>
         <span
           aria-hidden
@@ -106,7 +112,7 @@ export function StaffOnlySwitch({
             staffOnly ? "text-green" : "text-dim",
           )}
         >
-          Staff only
+          {RESTRICTED_LABEL[kind]}
         </span>
       </form>
 
@@ -118,12 +124,28 @@ export function StaffOnlySwitch({
 }
 
 /** The booking's switch, which is what M1c-07 built and what the artboard draws. */
+/**
+ * Who does not get a staff-only record, in each kind's words. On a tour that is the crew and the
+ * artist; on a trip it is everybody on it who is not an organiser.
+ */
+export function restrictedCaption(kind: TourKind, visibility: Visibility, what: string): string {
+  if (visibility === "tour") {
+    return `Everyone on the ${TOUR_WORD[kind]} sees ${what}.`;
+  }
+
+  return kind === "trip"
+    ? "Only the organisers get it."
+    : "Crew and the artist don't get it at all.";
+}
+
 export function VisibilityToggle({
+  kind,
   dayId,
   bookingId,
   visibility,
   accommodationName,
 }: {
+  kind: TourKind;
   dayId: string;
   bookingId: string;
   visibility: Visibility;
@@ -132,15 +154,12 @@ export function VisibilityToggle({
 }) {
   return (
     <StaffOnlySwitch
+      kind={kind}
       action={setBookingVisibility}
       visibility={visibility}
       hidden={{ day_id: dayId, booking_id: bookingId }}
       names={accommodationName ?? "the hotel"}
-      caption={
-        visibility === "staff"
-          ? "Crew and the artist don't get it at all."
-          : "Everyone on the tour sees this."
-      }
+      caption={restrictedCaption(kind, visibility, "this")}
     />
   );
 }

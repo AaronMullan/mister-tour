@@ -1,7 +1,9 @@
 import Link from "next/link";
 
 import { PanelButton } from "@/components/panel-button";
+import type { TourKind } from "@/lib/supabase/types";
 import { dateRangeLabel } from "@/lib/tour/dates";
+import { TOUR_LABEL, TOUR_WORD } from "@/lib/tour/kind";
 
 import { signOut } from "./auth/actions";
 import { PersonIcon } from "./icons";
@@ -10,6 +12,7 @@ import { chooseTour } from "./tour-actions";
 export type MenuTour = {
   id: string;
   name: string;
+  kind: TourKind;
   starts_on: string | null;
   ends_on: string | null;
   act: { name: string } | null;
@@ -90,11 +93,11 @@ export function AccountMenu({
 
           {current && (
             <Section>
-              <Label>Tour</Label>
+              <Label>{TOUR_LABEL[current.kind]}</Label>
               <TourLines tour={current} />
               {others.length > 0 && (
                 <ul
-                  aria-label="Switch tour"
+                  aria-label={`Switch ${switchWord(current, others)}`}
                   className="border-rule-soft mt-2 flex flex-col border-t"
                 >
                   {others.map((other) => (
@@ -123,7 +126,7 @@ export function AccountMenu({
               href="/sources"
               className="border-rule-soft px-gutter min-h-touch text-blue hover:text-blue-bright text-15 flex items-center border-b"
             >
-              Every source on this tour
+              Every source on this {current ? TOUR_WORD[current.kind] : "tour"}
             </Link>
           )}
 
@@ -139,8 +142,8 @@ export function AccountMenu({
                   Sign out…
                 </summary>
                 <p className="text-dim text-13 mb-3 text-pretty">
-                  This also removes the tour saved on this device for offline, and getting back in
-                  needs a signal and your email.
+                  This also removes the {current ? TOUR_WORD[current.kind] : "tour"} saved on this
+                  device for offline, and getting back in needs a signal and your email.
                 </p>
                 <form action={signOut}>
                   <PanelButton type="submit" tone="dim">
@@ -154,6 +157,16 @@ export function AccountMenu({
       </div>
     </>
   );
+}
+
+/**
+ * What the switch list holds: `tour`, `trip`, or `tour or trip` when a reader is on both kinds.
+ * Each entry's own lines carry its name, so the word only has to not be wrong about any of them.
+ */
+function switchWord(current: MenuTour, others: MenuTour[]): string {
+  const kinds = new Set([current, ...others].map((tour) => tour.kind));
+
+  return kinds.size > 1 ? "tour or trip" : TOUR_WORD[current.kind];
 }
 
 function Section({ children }: { children: React.ReactNode }) {

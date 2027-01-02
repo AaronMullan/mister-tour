@@ -1,6 +1,7 @@
 import { calendarDateIn, clockTimeIn, dayAndMonthLabel, parseCalendarDate } from "@/lib/tour/dates";
 import type { TourDay } from "@/lib/tour/day-list";
 import type { SheetContact, SheetEvent } from "@/lib/tour/day-sheet";
+import type { TourKind } from "@/lib/supabase/types";
 
 /**
  * What a logged-out Share Link holder's sheet is made of (M1c-08) — `design/ShareLink.dc.html`.
@@ -31,7 +32,7 @@ import type { SheetContact, SheetEvent } from "@/lib/tour/day-sheet";
 export const SHARE_SHEET_COLUMNS = `
   id, date, day_type, leg, city, timezone, updated_at,
   venue(name, city, address, updated_at),
-  tour(name, act(name), tour_person(id, role, access, person(full_name, phone))),
+  tour(name, kind, act(name), tour_person(id, role, access, person(full_name, phone))),
   event(id, title, starts_at_local, day_offset, timezone, location, notes, sort_order, kind,
         updated_at)
 `;
@@ -55,6 +56,8 @@ export type ShareDay = TourDay & {
   } | null;
   tour: {
     name: string;
+    /** Granted to `anon` by `20270101120000_tour_kind.sql`, so a trip's sheet can read as one. */
+    kind: TourKind;
     act: { name: string } | null;
     tour_person: {
       id: string;
