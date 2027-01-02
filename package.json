@@ -28,6 +28,7 @@
     "probe:dates": "node --import ./scripts/at-register.mjs scripts/probe-dates.mts",
     "probe:travel": "node --import ./scripts/at-register.mjs scripts/probe-travel.mts",
     "probe:readiness": "node --import ./scripts/at-register.mjs scripts/probe-readiness.mts",
+    "probe:kind": "node --import ./scripts/at-register.mjs scripts/probe-kind.mts",
     "probe:changed": "node --import ./scripts/at-register.mjs scripts/probe-changed.mts",
     "probe:tour": "node --import ./scripts/at-register.mjs scripts/probe-tour.mts",
     "probe:nights": "node --import ./scripts/at-register.mjs scripts/probe-nights.mts",

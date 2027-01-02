@@ -22,6 +22,10 @@ export type { Enums, Tables, TablesInsert, TablesUpdate };
 export type DayType = Enums<"day_type">;
 export const DAY_TYPES = Constants.public.Enums.day_type;
 
+/** `touring` or `trip`, fixed when the Tour is created (ADR 0009). `src/lib/tour/kind.ts` says what each allows. */
+export type TourKind = Enums<"tour_kind">;
+export const TOUR_KINDS = Constants.public.Enums.tour_kind;
+
 /** Whole-record visibility. 'staff' resolves to Tour admins — see M1a-03. */
 export type Visibility = Enums<"visibility">;
 export const VISIBILITIES = Constants.public.Enums.visibility;

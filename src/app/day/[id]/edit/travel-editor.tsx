@@ -4,7 +4,7 @@ import { useActionState, useState } from "react";
 
 import { SaveState } from "@/components/save-state";
 import { cn } from "@/lib/cn";
-import { TRAVEL_MODES, type TravelMode } from "@/lib/supabase/types";
+import { TRAVEL_MODES, type TourKind, type TravelMode } from "@/lib/supabase/types";
 import type { EditorTravel } from "@/lib/tour/day-editor";
 
 import { deleteTravel, saveTravel, setTravelVisibility } from "./actions";
@@ -12,7 +12,7 @@ import { AssignmentList, type Candidate } from "./assignment-list";
 import { useTouched } from "./touched";
 import { useUnsaved } from "./unsaved";
 import { IDLE, type WriteState } from "./write-state";
-import { StaffOnlySwitch } from "./visibility-toggle";
+import { StaffOnlySwitch, restrictedCaption } from "./visibility-toggle";
 
 /**
  * The TRAVEL section of the day editor (M2-28 item 4), and the thing M2-22 was raised from.
@@ -67,11 +67,13 @@ export function TravelEditor({
   dayTimezone,
   travel,
   candidates,
+  kind,
 }: {
   dayId: string;
   dayTimezone: string;
   travel: EditorTravel[];
   candidates: Candidate[];
+  kind: TourKind;
 }) {
   return (
     <div className="flex flex-col gap-4">
@@ -82,6 +84,7 @@ export function TravelEditor({
           dayTimezone={dayTimezone}
           travel={leg}
           candidates={candidates}
+          kind={kind}
         />
       ))}
 
@@ -91,6 +94,7 @@ export function TravelEditor({
         dayTimezone={dayTimezone}
         travel={null}
         candidates={candidates}
+        kind={kind}
       />
     </div>
   );
@@ -154,11 +158,13 @@ function TravelCard({
   dayTimezone,
   travel,
   candidates,
+  kind,
 }: {
   dayId: string;
   dayTimezone: string;
   travel: EditorTravel | null;
   candidates: Candidate[];
+  kind: TourKind;
 }) {
   const [values, setValues] = useState(() => fieldsOf(travel));
   /** Bumped once per action answer, which is when React resets the form — see the mode select. */
@@ -262,6 +268,7 @@ function TravelCard({
         <span className="bg-rule-soft h-px flex-1" />
         {travel && (
           <StaffOnlySwitch
+            kind={kind}
             action={setTravelVisibility}
             visibility={travel.visibility}
             hidden={{ day_id: dayId, travel_id: travel.id }}
@@ -272,11 +279,7 @@ function TravelCard({
               [travel.carrier, travel.reference].filter(Boolean).join(" ") ||
               MODE_LABEL[travel.mode].toLowerCase()
             }
-            caption={
-              travel.visibility === "staff"
-                ? "Crew and the artist don't get it at all."
-                : "Everyone on the tour sees this leg."
-            }
+            caption={restrictedCaption(kind, travel.visibility, "this leg")}
           />
         )}
       </div>

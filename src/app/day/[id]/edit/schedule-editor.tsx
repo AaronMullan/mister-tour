@@ -3,7 +3,8 @@
 import { useActionState, useId, useState } from "react";
 
 import { cn } from "@/lib/cn";
-import type { EventKind } from "@/lib/supabase/types";
+import type { EventKind, TourKind } from "@/lib/supabase/types";
+import { hasTouringFields } from "@/lib/tour/kind";
 import type { EditorEvent } from "@/lib/tour/day-editor";
 
 import { deleteEvent, saveEvent } from "./actions";
@@ -59,8 +60,27 @@ const KINDS: { value: "" | EventKind; label: string }[] = [
  * Invisible unless you measure it — it looks like loose tracking — so it was found with
  * `getComputedStyle(...).gridTemplateColumns` on both rows rather than by eye.
  */
-const GRID =
-  "grid grid-cols-[84px_minmax(0,1fr)_minmax(0,180px)_104px_52px_152px] items-center gap-3";
+/*
+ * Two grids, chosen by the Tour's kind (M3-23). A trip has no set or van call, so its rows have no
+ * KIND column: the same tracks with the 104px one taken out. Each is a whole literal, because
+ * Tailwind reads class names as strings and a template would compile to nothing.
+ */
+const GRID = {
+  touring:
+    "grid grid-cols-[84px_minmax(0,1fr)_minmax(0,180px)_104px_52px_152px] items-center gap-3",
+  trip: "grid grid-cols-[84px_minmax(0,1fr)_minmax(0,180px)_52px_152px] items-center gap-3",
+} as const;
+
+const HEADINGS = {
+  touring: ["Time", "Event", "Location", "Kind", "+1", ""],
+  trip: ["Time", "Event", "Location", "+1", ""],
+} as const;
+
+/** What the empty row suggests, in each kind's own words. */
+const ADD_PLACEHOLDER = {
+  touring: "Add a row — soundcheck, doors, load out",
+  trip: "Add a row — check out, dinner, pick-up",
+} as const;
 
 /*
  * Everything a field shares *except* its horizontal padding, which each one chooses for itself
@@ -106,12 +126,20 @@ const FIELD =
  * This is containment, not a phone layout. There is no artboard for a phone editor, and inventing
  * one here would be a design decision made in a bug fix — M1d-04 records the question instead.
  */
-export function ScheduleEditor({ dayId, events }: { dayId: string; events: EditorEvent[] }) {
+export function ScheduleEditor({
+  dayId,
+  events,
+  kind,
+}: {
+  dayId: string;
+  events: EditorEvent[];
+  kind: TourKind;
+}) {
   return (
     <div className="overflow-x-auto">
       <div className="flex min-w-fit flex-col">
-        <div className={cn(GRID, "border-rule-soft border-b py-2")}>
-          {["Time", "Event", "Location", "Kind", "+1", ""].map((heading, index) => (
+        <div className={cn(GRID[kind], "border-rule-soft border-b py-2")}>
+          {HEADINGS[kind].map((heading, index) => (
             <span
               key={heading || index}
               className="font-label text-dim text-11 tracking-16 uppercase"
@@ -122,10 +150,10 @@ export function ScheduleEditor({ dayId, events }: { dayId: string; events: Edito
         </div>
 
         {events.map((event) => (
-          <EventRow key={event.id} dayId={dayId} event={event} />
+          <EventRow key={event.id} dayId={dayId} event={event} kind={kind} />
         ))}
 
-        <EventRow key="add" dayId={dayId} event={null} />
+        <EventRow key="add" dayId={dayId} event={null} kind={kind} />
       </div>
     </div>
   );
@@ -158,7 +186,15 @@ function fieldsOf(event: EditorEvent | null): RowFields {
  * So the names `touched` holds are forgotten on a save only, as the Venue card and a Travel leg do
  * (M2-53). Until M3-14 every answer forgot them, because the reset had already emptied every box.
  */
-function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }) {
+function EventRow({
+  dayId,
+  event,
+  kind: tourKind,
+}: {
+  dayId: string;
+  event: EditorEvent | null;
+  kind: TourKind;
+}) {
   const touched = useTouched();
   const [values, setValues] = useState(() => fieldsOf(event));
   const [kind, setKind] = useState<string>(event?.kind ?? "");
@@ -208,7 +244,7 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
       )}
     >
       <div
-        className={GRID}
+        className={GRID[tourKind]}
         onFocus={touched.onFocus}
         onChange={(change) => {
           touched.onChange(change);
@@ -249,7 +285,7 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
           required
           value={values.title}
           onChange={(change) => setValues((was) => ({ ...was, title: change.target.value }))}
-          placeholder={event ? undefined : "Add a row — soundcheck, doors, load out"}
+          placeholder={event ? undefined : ADD_PLACEHOLDER[tourKind]}
           aria-label="Event"
           className={cn(FIELD, "px-2")}
         />
@@ -261,21 +297,27 @@ function EventRow({ dayId, event }: { dayId: string; event: EditorEvent | null }
           aria-label="Location"
           className={cn(FIELD, "px-2")}
         />
-        <select
-          form={formId}
-          key={generation}
-          name="kind"
-          defaultValue={kind}
-          onChange={(change) => setKind(change.target.value)}
-          aria-label="Kind"
-          className={cn(FIELD, "cursor-pointer px-1")}
-        >
-          {KINDS.map((kind) => (
-            <option key={kind.value} value={kind.value}>
-              {kind.label}
-            </option>
-          ))}
-        </select>
+        {/*
+          No KIND on a trip (M3-23). Left out of the form, `saveEvent` reads an absent `kind` as an
+          ordinary row, and an update leaves the column alone because `changed` never names it.
+        */}
+        {hasTouringFields(tourKind) && (
+          <select
+            form={formId}
+            key={generation}
+            name="kind"
+            defaultValue={kind}
+            onChange={(change) => setKind(change.target.value)}
+            aria-label="Kind"
+            className={cn(FIELD, "cursor-pointer px-1")}
+          >
+            {KINDS.map((kind) => (
+              <option key={kind.value} value={kind.value}>
+                {kind.label}
+              </option>
+            ))}
+          </select>
+        )}
         <label className="text-dim text-13 flex cursor-pointer items-center gap-1.5 font-mono">
           <input
             form={formId}

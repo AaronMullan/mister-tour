@@ -3,7 +3,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { Database } from "@/lib/supabase/database.types";
-import type { DayType, EventKind, TravelMode, Visibility } from "@/lib/supabase/types";
+import type { DayType, EventKind, TourKind, TravelMode, Visibility } from "@/lib/supabase/types";
 import type { TourDay } from "@/lib/tour/day-list";
 import { TOUR_DAY_COLUMNS } from "@/lib/tour/day-list";
 
@@ -23,7 +23,7 @@ import { TOUR_DAY_COLUMNS } from "@/lib/tour/day-list";
 
 export const DAY_EDITOR_COLUMNS = `
   id, date, day_type, leg, city, timezone, notes, venue_id,
-  tour(id, name),
+  tour(id, name, kind),
   venue(id, name, city, address, capacity, notes, timezone,
         venue_person(id, role, person(id, full_name, phone))),
   event(id, title, starts_at_local, ends_at_local, day_offset, timezone,
@@ -145,7 +145,7 @@ export type EditorDay = {
   timezone: string;
   notes: string | null;
   venue_id: string | null;
-  tour: { id: string; name: string } | null;
+  tour: { id: string; name: string; kind: TourKind } | null;
   venue: {
     id: string;
     name: string;

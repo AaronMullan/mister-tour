@@ -10,6 +10,7 @@ import {
   zoneAbbreviation,
 } from "@/lib/tour/dates";
 import { placeDetailOf, titleOf } from "@/lib/tour/day-list";
+import { kindOf } from "@/lib/tour/kind";
 import { joinParts, scheduleRows } from "@/lib/tour/day-sheet";
 import {
   SHARE_SHEET_COLUMNS,
@@ -105,7 +106,13 @@ export default async function ShareLinkPage({ params }: PageProps<"/s/[token]">)
    */
   const placeLine = joinParts([joinParts([titleOf(day), placeDetailOf(day)], ", "), zone]);
   const address = day.venue?.address?.trim() || null;
-  const actName = day.tour?.act?.name?.trim() || null;
+  const kind = kindOf(day.tour);
+  /*
+   * The line under the date names who the day is for. On a tour that is the Act. A trip has no Act
+   * (ADR 0009), so it names the trip instead, which is what a house-sitter sent this link needs in
+   * order to know which family's week they are looking at (M3-23).
+   */
+  const forWhom = (kind === "trip" ? day.tour?.name?.trim() : day.tour?.act?.name?.trim()) || null;
   const updated = updatedStampOf(day);
   /*
    * In the Day's zone through the same helper the admin's list uses, which is a correction: this
@@ -162,7 +169,7 @@ export default async function ShareLinkPage({ params }: PageProps<"/s/[token]">)
               <span aria-hidden>{date ? dayAndMonthLabel(date) : day.date}</span>
             </h1>
           </div>
-          <DayTypeChip dayType={day.day_type} />
+          <DayTypeChip dayType={day.day_type} kind={kind} />
         </div>
 
         <div className="mt-3 flex flex-col gap-0.75">
@@ -172,7 +179,7 @@ export default async function ShareLinkPage({ params }: PageProps<"/s/[token]">)
            * work in and wants to know who is playing it. `titleOf` then names the place on the line
            * below, so the two screens still agree about what this Day is called.
            */}
-          {actName && <p className="text-17 font-semibold">{actName}</p>}
+          {forWhom && <p className="text-17 font-semibold">{forWhom}</p>}
           {placeLine && <p className="text-dim text-14">{placeLine}</p>}
         </div>
       </header>
@@ -187,8 +194,9 @@ export default async function ShareLinkPage({ params }: PageProps<"/s/[token]">)
            * signed-in sheet makes with a different audience in mind.
            */
           <p className="text-dim px-gutter text-15 pt-1 pb-4 text-pretty">
-            No times on this day yet. They will appear here as the advance comes together — this
-            page shows whatever is current each time you open it.
+            No times on this day yet. They will appear here as{" "}
+            {kind === "trip" ? "plans come" : "the advance comes"} together — this page shows
+            whatever is current each time you open it.
           </p>
         ) : (
           /*

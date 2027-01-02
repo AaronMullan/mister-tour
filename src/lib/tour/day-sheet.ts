@@ -1,4 +1,4 @@
-import type { EventKind, TravelMode, Visibility } from "@/lib/supabase/types";
+import type { EventKind, TourKind, TravelMode, Visibility } from "@/lib/supabase/types";
 import {
   instantOfWallTime,
   parseCalendarDate,
@@ -41,7 +41,7 @@ import type { TourDay } from "@/lib/tour/day-list";
 export const DAY_SHEET_COLUMNS = `
   id, date, day_type, leg, city, timezone, notes, updated_at,
   venue(name, city, address, notes, venue_person(id, role, person(id, full_name, phone))),
-  tour(id, name, tour_person(id, person_id, role, access, person(id, full_name, phone))),
+  tour(id, name, kind, tour_person(id, person_id, role, access, person(id, full_name, phone))),
   event(id, title, starts_at_local, day_offset, timezone, location, notes, sort_order, kind,
         updated_at),
   travel(id, mode, reference, carrier, origin, destination,
@@ -242,6 +242,8 @@ export type SheetDay = TourDay & {
   tour: {
     id: string;
     name: string;
+    /** Decides the chip, the badge's words and the empty schedule's copy (M3-23). */
+    kind: TourKind;
     tour_person: {
       id: string;
       /** Who is on the Tour, which is what `travelGroups` measures `Everyone` against. */

@@ -106,7 +106,7 @@ export async function TourHeader() {
 async function menuTours(supabase: SupabaseClient<Database>): Promise<MenuTour[]> {
   const { data, error } = await supabase
     .from("tour")
-    .select("id, name, starts_on, ends_on, act(name)")
+    .select("id, name, kind, starts_on, ends_on, act(name)")
     .is("archived_at", null)
     .order("starts_on", { ascending: true, nullsFirst: false })
     .order("id");

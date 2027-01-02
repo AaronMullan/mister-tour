@@ -10,7 +10,8 @@ import { cn } from "@/lib/cn";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { canAdminDay, tourDays } from "@/lib/tour/day-editor";
 import { bookingsForNight } from "@/lib/tour/nights";
-import type { Visibility } from "@/lib/supabase/types";
+import type { TourKind, Visibility } from "@/lib/supabase/types";
+import { kindOf } from "@/lib/tour/kind";
 import {
   dayAndMonthLabel,
   fullDateLabel,
@@ -209,6 +210,7 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
   }
 
   const unresolved = unresolvedLabel(day);
+  const kind = kindOf(day.tour);
   /*
    * Built here, on the server, from the same rows the screen below renders — so the clipboard gets
    * exactly the Day this reader was shown and the client component never decides anything about
@@ -241,7 +243,7 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
               <span aria-hidden>{date ? dayAndMonthLabel(date) : day.date}</span>
             </h1>
           </div>
-          <DayTypeChip dayType={day.day_type} />
+          <DayTypeChip dayType={day.day_type} kind={kind} />
         </div>
 
         <div className="mt-3.5 flex flex-col gap-0.75">
@@ -283,8 +285,9 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
         <SectionHeading id="schedule-heading" label="Schedule" />
         {rows.length === 0 ? (
           <p className="text-dim px-gutter text-15 pt-1 pb-4 text-pretty">
-            No schedule on this day yet. Times arrive from the advance — load-in, soundcheck, doors
-            and the set — and turn up here as soon as they are in.
+            {kind === "trip"
+              ? "No schedule on this day yet. Times turn up here as soon as they are in."
+              : "No schedule on this day yet. Times arrive from the advance — load-in, soundcheck, doors and the set — and turn up here as soon as they are in."}
           </p>
         ) : (
           <Schedule rows={rows} viewedAt={viewedAt} />
@@ -341,7 +344,7 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
        * saying STAFF ONLY over a booking the whole tour can read is worse than no badge at all.
        */}
       {legs.length > 0 && (
-        <Section label="Travel" badge={sectionBadge(legs)}>
+        <Section label="Travel" badge={sectionBadge(legs, kind)}>
           {travel.map((group) => (
             <div key={group.key} className="flex flex-col gap-1.5">
               {/*
@@ -385,7 +388,7 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
                       <span className="text-dim text-13">arrives next day</span>
                     )}
                     {changedSince(leg.updated_at, viewedAt) && <ChangedChip />}
-                    {entryBadge(legs, leg.visibility)}
+                    {entryBadge(legs, leg.visibility, kind)}
                   </p>
                   {leg.meta && <p className="text-dim text-13 font-mono">{leg.meta}</p>}
                   {/*
@@ -431,7 +434,7 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
       )}
 
       {bookings.length > 0 && (
-        <Section label="Hotel" badge={sectionBadge(bookings)}>
+        <Section label="Hotel" badge={sectionBadge(bookings, kind)}>
           {bookings.map((booking) => (
             <div key={booking.id} className="flex flex-col gap-1">
               <p className="text-15 flex flex-wrap items-baseline gap-2 text-pretty">
@@ -447,7 +450,7 @@ export default async function DaySheetPage({ params }: PageProps<"/day/[id]">) {
                   )}
                 </span>
                 {changedSince(booking.updated_at, viewedAt) && <ChangedChip />}
-                {entryBadge(bookings, booking.visibility)}
+                {entryBadge(bookings, booking.visibility, kind)}
               </p>
               {booking.meta && <p className="text-dim text-14 font-mono">{booking.meta}</p>}
               {booking.people.length > 0 && (
@@ -516,13 +519,13 @@ function ChangedBand() {
 }
 
 /** STAFF ONLY on the rule, but only while it is true of everything under it. */
-function sectionBadge(records: { visibility: Visibility }[]) {
-  return isAllStaff(records) ? <StaffOnlyBadge /> : undefined;
+function sectionBadge(records: { visibility: Visibility }[], kind: TourKind) {
+  return isAllStaff(records) ? <StaffOnlyBadge kind={kind} /> : undefined;
 }
 
 /** …and on the record itself when the section is mixed, where the rule cannot speak for it. */
-function entryBadge(records: { visibility: Visibility }[], visibility: Visibility) {
-  return !isAllStaff(records) && visibility === "staff" ? <StaffOnlyBadge /> : null;
+function entryBadge(records: { visibility: Visibility }[], visibility: Visibility, kind: TourKind) {
+  return !isAllStaff(records) && visibility === "staff" ? <StaffOnlyBadge kind={kind} /> : null;
 }
 
 /**

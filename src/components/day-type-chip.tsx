@@ -1,5 +1,6 @@
 import { cn } from "@/lib/cn";
-import type { DayType } from "@/lib/supabase/types";
+import type { DayType, TourKind } from "@/lib/supabase/types";
+import { drawsDayTypeChip } from "@/lib/tour/kind";
 
 /**
  * The one place a day type becomes a colour.
@@ -24,12 +25,18 @@ const DAY_TYPE_CLASSES: Record<DayType, { solid: string; inline: string }> = {
  * a `Record<DayType, …>`: two lists of five colours in two files is exactly the drift M1a-10 spent
  * a migration deleting from the other end.
  */
-export function dayTypeFillClass(dayType: DayType) {
-  return DAY_TYPE_CLASSES[dayType].solid;
+/*
+ * A Day that draws no chip draws no colour either (M3-23): an off Day on a trip gets the rule's grey,
+ * because a green bar with no word beside it would still be saying "off".
+ */
+export function dayTypeFillClass(dayType: DayType, kind: TourKind) {
+  return drawsDayTypeChip(kind, dayType) ? DAY_TYPE_CLASSES[dayType].solid : "bg-rule";
 }
 
 type DayTypeChipProps = {
   dayType: DayType;
+  /** The Tour's kind. An off Day on a trip draws nothing at all (`drawsDayTypeChip`). */
+  kind: TourKind;
   /**
    * `solid` is the filled block that labels the day at the top of a Day Sheet. `inline` is the
    * coloured word that sits under a venue name in the Tour view, where the day's colour is
@@ -48,7 +55,11 @@ type DayTypeChipProps = {
  * The label is the enum value uppercased in CSS, not in the string, so it stays a word for
  * anything that reads the page aloud.
  */
-export function DayTypeChip({ dayType, variant = "solid", className }: DayTypeChipProps) {
+export function DayTypeChip({ dayType, kind, variant = "solid", className }: DayTypeChipProps) {
+  if (!drawsDayTypeChip(kind, dayType)) {
+    return null;
+  }
+
   const classes = DAY_TYPE_CLASSES[dayType];
 
   return (

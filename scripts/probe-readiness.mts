@@ -127,7 +127,7 @@ function state(
 }
 
 function slotsOf(rows: ReadinessDay, dayType: DayType, isLastDay = false): ReadinessSlot[] {
-  return dayReadiness(rows, dated(dayType), isLastDay);
+  return dayReadiness(rows, dated(dayType), isLastDay, "touring");
 }
 
 /* The five slots are five slots ----------------------------------------------------------------- */
@@ -148,6 +148,29 @@ check(
   "a day off answers accommodation and nothing else",
   off.map((slot) => slot.state),
   [null, "missing", null, null, null],
+);
+
+/*
+ * A trip draws three slots, not five (M3-23, #132). Schedule and venue ask about a show, and a trip
+ * has none, so those two slots would only ever be blank there. The three that stay answer as they
+ * do on a tour: the same travel Day with the same leg, the same night with no bed.
+ */
+const tripTravel = dayReadiness(day({ travel: [leg()] }), dated("travel"), false, "trip");
+
+check(
+  "a trip draws travel, accommodation and assigned",
+  tripTravel.map((slot) => slot.requirement),
+  ["travel", "accommodation", "assigned"],
+);
+check(
+  "a trip's travel Day answers travel as a tour's does",
+  tripTravel.map((slot) => slot.state),
+  ["done", "missing", "done"],
+);
+check(
+  "a trip's off Day asks for a bed",
+  dayReadiness(EMPTY, dated("off"), false, "trip").map((slot) => slot.state),
+  [null, "missing", null],
 );
 
 /* Travel ---------------------------------------------------------------------------------------- */
@@ -187,8 +210,9 @@ check("travel is not asked of a show day", state("travel", day({ travel: [leg()]
  * flight that is fully booked.
  */
 const modeOf = (rows: ReadinessDay, timezone?: string) =>
-  dayReadiness(rows, dated("travel", timezone), false).find((slot) => slot.requirement === "travel")
-    ?.mode;
+  dayReadiness(rows, dated("travel", timezone), false, "touring").find(
+    (slot) => slot.requirement === "travel",
+  )?.mode;
 
 check(
   "the earliest departure names the glyph",
